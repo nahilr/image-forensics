@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Digital Image Forensics Studio</title>
+  <!-- Tailwind CSS CDN (with fallback in styles.css) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    if (typeof tailwind !== 'undefined') {
+      tailwind.config = {
+        darkMode: 'class',
+        theme: {
+          extend: {
+            colors: {
+              brand: {
+                50: '#fafafa',
+                100: '#f4f4f5',
+                200: '#e4e4e7',
+                300: '#d4d4d8',
+                400: '#a1a1aa',
+                500: '#71717a',
+                600: '#52525b',
+                700: '#3f3f46',
+                800: '#27272a',
+                900: '#18181b',
+                950: '#09090b',
+              }
+            }
+          }
+        }
+      };
+    }
+  </script>
+  <!-- Leaflet.js for GPS Maps -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- Custom Stylesheet (Monochrome) -->
+  <link rel="stylesheet" href="/static/css/styles.css">
+</head>
+<body class="bg-[#09090b] text-zinc-100 flex flex-col h-screen overflow-hidden selection:bg-zinc-700 selection:text-white">
+
+  <!-- TOP APP BAR WITH IMAGE RIBBON & RUN FULL INSPECTION -->
+  <header class="app-navbar">
+    <!-- Brand -->
+    <div class="flex items-center gap-2.5 flex-shrink-0">
+      <div class="brand-icon">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
+        </svg>
+      </div>
+      <div>
+        <h1 class="brand-title">
+          Forensic Studio
+          <span class="version-pill">v1.2</span>
+        </h1>
+      </div>
+    </div>
+
+    <!-- Hidden file inputs -->
+    <input type="file" id="file-input" class="hidden" accept="image/*">
+    <input type="file" id="compare-file-input" class="hidden" accept="image/*">
+    <input type="file" id="ref-files-input" class="hidden" multiple accept="image/*">
+
+    <!-- UPLOAD IMAGE RIBBON SECTION -->
+    <div id="session-image-ribbon-bar" class="session-ribbon-bar">
+      <!-- Quick Upload Buttons -->
+      <div class="flex items-center gap-2 flex-shrink-0">
+        <button id="btn-upload-suspect" class="btn-ribbon-upload primary btn-upload-prominent" title="Upload Image for Forensic Inspection" onclick="document.getElementById('file-input').click()">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+          </svg>
+          <span>Upload image</span>
+        </button>
+
+        <button id="btn-upload-compare" class="btn-ribbon-upload" title="Upload Secondary Image for Alignment/Comparison" onclick="document.getElementById('compare-file-input').click()">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+          </svg>
+          <span>+ Compare</span>
+        </button>
+
+        <button id="btn-upload-prnu" class="btn-ribbon-upload" title="Upload PRNU Camera Reference Frame Set" onclick="document.getElementById('ref-files-input').click()">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+          </svg>
+          <span>+ PRNU Set</span>
+        </button>
+      </div>
+
+      <div class="ribbon-divider"></div>
+
+      <!-- Filmstrip of Images in Session -->
+      <div id="ribbon-filmstrip" class="ribbon-filmstrip">
+        <div id="ribbon-empty-hint" class="ribbon-empty-hint">
+          <span>No images in session. Click <strong class="text-white">Upload image</strong> or drop an image.</span>
+        </div>
+      </div>
+
+      <!-- PRIMARY ACTION: RUN FULL INSPECTION (Moved to Top Ribbon) -->
+      <div class="flex items-center gap-2 flex-shrink-0 ml-auto">
+        <button id="btn-run-all" class="btn-ribbon-run" title="Execute all forensic analysis modules on active target">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/>
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+          </svg>
+          <span>Run full inspection</span>
+        </button>
+
+        <div id="ribbon-progress-container" class="hidden flex items-center gap-2 px-2.5 py-1 rounded bg-[#18181b] border border-white/10 text-xs font-mono">
+          <svg class="w-3 h-3 text-white animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+          </svg>
+          <span id="ribbon-progress-pct" class="text-white font-medium">0%</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- 3-PANEL WORKSTATION CONTAINER -->
+  <div class="app-container">
+
+    <!-- =================================================================== -->
+    <!-- 1. LEFT SIDEBAR: "TECHNIQUES" (With Direct Invoke & Alerts)         -->
+    <!-- =================================================================== -->
+    <aside id="sidebar-tools" class="sidebar-tools">
+      <div class="sidebar-header">
+        <span class="sidebar-header-title">Techniques</span>
+        <span id="sidebar-alert-pill" class="text-[10px] font-mono px-2 py-0.5 rounded bg-[#202024] text-zinc-400">0 alerts</span>
+      </div>
+
+      <nav class="p-2 space-y-1 overflow-y-auto flex-1 text-xs">
+        <!-- Technique 1: Exif & Metadata (DEFAULT ACTIVE) -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab active" data-target="tab-metadata">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">Exif & metadata</div>
+              <div class="nav-tab-sub">ExifTool & geotags</div>
+            </div>
+            <div id="badge-nav-metadata" class="nav-tab-badge hidden"></div>
+          </button>
+          <button class="nav-tab-run" title="Analyze Metadata" onclick="runSingleTechnique('metadata', event)">
+            <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
+          </button>
+        </div>
+
+        <div class="nav-section-title">Visual inspection</div>
+
+        <!-- Technique 2: Forensic Magnifier -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-magnifier">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">Forensic magnifier</div>
+              <div class="nav-tab-sub">Loupe & telemetry</div>
+            </div>
+          </button>
+        </div>
+
+        <!-- Technique 3: Level Sweep -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-level-sweep">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">Level sweep</div>
+              <div class="nav-tab-sub">Luminance slice</div>
+            </div>
+          </button>
+        </div>
+
+        <!-- Technique 4: Luminance Gradient -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-luminance">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">Luminance gradient</div>
+              <div class="nav-tab-sub">Lighting geometry</div>
+            </div>
+          </button>
+        </div>
+
+        <!-- Technique 5: Noise Analysis -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-noise">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M7 20l4-16m2 16l4-16M6 9h14M4 15h14"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">Noise analysis</div>
+              <div class="nav-tab-sub">1D Median residual</div>
+            </div>
+          </button>
+        </div>
+
+        <div class="nav-section-title">Forensic engines</div>
+
+        <!-- Technique 6: Error Level Analysis (ELA) -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-ela">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">Error level analysis</div>
+              <div class="nav-tab-sub">Compression diffs</div>
+            </div>
+            <div id="badge-nav-ela" class="nav-tab-badge hidden"></div>
+          </button>
+          <button class="nav-tab-run" title="Analyze ELA" onclick="runSingleTechnique('ela', event)">
+            <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
+          </button>
+        </div>
+
+        <!-- Technique 7: SIFT Keypoint Matching -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-keypoint">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">SIFT copy-move</div>
+              <div class="nav-tab-sub">Vector clusters & shift</div>
+            </div>
+            <div id="badge-nav-keypoint" class="nav-tab-badge hidden"></div>
+          </button>
+          <button class="nav-tab-run" title="Analyze SIFT Keypoints" onclick="runSingleTechnique('keypoint', event)">
+            <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
+          </button>
+        </div>
+
+        <!-- Technique 8: PRNU Sensor Noise Fingerprint -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-prnu">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">PRNU fingerprint</div>
+              <div class="nav-tab-sub">Sensor pattern noise</div>
+            </div>
+            <div id="badge-nav-prnu" class="nav-tab-badge hidden"></div>
+          </button>
+          <button class="nav-tab-run" title="Analyze PRNU Fingerprint" onclick="runSingleTechnique('prnu', event)">
+            <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
+          </button>
+        </div>
+
+        <!-- Technique 9: Shadow & Solar Analysis -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-shadow">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">Shadow & solar</div>
+              <div class="nav-tab-sub">NOAA sun azimuth</div>
+            </div>
+            <div id="badge-nav-shadow" class="nav-tab-badge hidden"></div>
+          </button>
+          <button class="nav-tab-run" title="Analyze Shadows & Solar" onclick="runSingleTechnique('shadow', event)">
+            <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
+          </button>
+        </div>
+
+        <!-- Technique 10: Statistical & 2D FFT -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-statistical">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M16 8v8m-4-5v5m-4-2v2m-2 4h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">Statistical & 2D FFT</div>
+              <div class="nav-tab-sub">8x8 Grid & spectrum</div>
+            </div>
+            <div id="badge-nav-statistical" class="nav-tab-badge hidden"></div>
+          </button>
+          <button class="nav-tab-run" title="Analyze Statistics & 2D FFT" onclick="runSingleTechnique('statistical', event)">
+            <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
+          </button>
+        </div>
+
+        <div class="nav-section-title">Dossier & tools</div>
+
+        <!-- Technique 11: Strings & Digests -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-strings">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">Strings & digests</div>
+              <div class="nav-tab-sub">ASCII scans & hashes</div>
+            </div>
+          </button>
+        </div>
+
+        <!-- Technique 12: Export Report -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-export">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">Export report</div>
+              <div class="nav-tab-sub">Markdown & JSON</div>
+            </div>
+          </button>
+        </div>
+      </nav>
+
+      <div class="p-2.5 px-3 border-t border-white/10 flex items-center justify-between text-[11px] font-mono text-zinc-500">
+        <div id="system-status-indicator" class="flex items-center gap-1.5">
+          <span class="status-dot"></span>
+          <span id="system-status-text">System ready</span>
+        </div>
+        <span class="text-[10px] text-zinc-600">Quarantined</span>
+      </div>
+    </aside>
+
+    <!-- =================================================================== -->
+    <!-- 2. CENTER: MAIN STAGE / WORKSPACE                                   -->
+    <!-- =================================================================== -->
+    <main id="center-stage" class="center-stage">
+
+      <!-- TECHNIQUE 1: EXIF & METADATA (DEFAULT VISIBLE) -->
+      <section id="tab-metadata" class="tab-content flex-1 flex flex-col p-6 space-y-6">
+        <!-- Empty State Notice if No Image Loaded -->
+        <div id="metadata-empty-notice" class="p-8 rounded-xl border border-dashed border-zinc-700 bg-[#101014] text-center text-zinc-400 text-xs font-mono">
+          <div class="w-10 h-10 mx-auto rounded-lg bg-[#202024] flex items-center justify-center text-zinc-300 mb-3">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+            </svg>
+          </div>
+          <p class="font-medium text-zinc-200">No active image selected</p>
+          <p class="text-zinc-500 mt-1">Upload a target image via <strong class="text-white">+ Suspect</strong> in the top ribbon to inspect Exif, camera parameters, and GPS coordinates.</p>
+        </div>
+
+        <!-- Metadata Content Container -->
+        <div id="metadata-content-container" class="space-y-6 hidden">
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="rounded-xl border border-white/10 bg-[#101014] p-5">
+              <h3 class="text-sm font-semibold text-zinc-200 mb-4 flex items-center gap-2">
+                <span class="w-1.5 h-1.5 rounded-full bg-white"></span>
+                Provenance & integrity check
+              </h3>
+              <table class="w-full">
+                <tbody id="quick-metadata-tbody"></tbody>
+              </table>
+            </div>
+
+            <div class="rounded-xl border border-white/10 bg-[#101014] p-5 flex flex-col justify-between">
+              <h3 class="text-sm font-semibold text-zinc-200 mb-3 flex items-center gap-2">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                Geolocation map (OpenStreetMap)
+              </h3>
+              <div id="leaflet-map" class="w-full h-64 rounded-lg border border-white/10 bg-[#09090b] flex items-center justify-center text-zinc-600 text-xs font-mono">
+                No GPS geotags embedded in image
+              </div>
+            </div>
+          </div>
+
+          <!-- Thumbnail vs Pixels Comparison Proof (From Metadata Engine) -->
+          <div id="metadata-proof-container" class="rounded-xl border border-white/10 bg-[#101014] p-5 hidden">
+            <div class="flex items-center justify-between mb-3">
+              <div>
+                <h4 class="text-xs font-mono uppercase text-zinc-300">Embedded Thumbnail vs Primary Pixels Proof</h4>
+                <p class="text-[11px] text-zinc-500">Compares embedded EXIF thumbnail with decoded pixels to detect cropping or object modification.</p>
+              </div>
+              <button class="btn-toggle-compare" data-tool="metadata" title="Toggle Split Curtain Comparison">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+                </svg>
+                <span>Compare ↔</span>
+              </button>
+            </div>
+            <div id="tool-content-metadata">
+              <div id="metadata-proof-gallery" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+            </div>
+            <div id="compare-mount-metadata" class="w-full h-full hidden p-4"></div>
+          </div>
+
+          <!-- Raw Tag Dump -->
+          <div class="rounded-xl border border-white/10 bg-[#101014] p-5">
+            <div class="flex items-center justify-between mb-3">
+              <h4 class="text-xs font-mono uppercase text-zinc-400">Complete EXIF / XMP / IPTC tag dump:</h4>
+              <input type="text" id="exif-search-input" placeholder="Search tags (e.g. ISO, Lens, Software)..." class="text-xs px-2.5 py-1 rounded bg-[#18181b] border border-white/10 text-zinc-200 w-64 focus:outline-none focus:border-white">
+            </div>
+            <div class="max-h-80 overflow-y-auto">
+              <table class="w-full text-left">
+                <tbody id="raw-metadata-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TECHNIQUE 2: FORENSIC MAGNIFIER -->
+      <section id="tab-magnifier" class="tab-content hidden flex-1 flex flex-col">
+        <div class="tool-subtoolbar">
+          <div class="flex items-center gap-4">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-mono text-zinc-400">Zoom:</span>
+              <div class="segmented-group">
+                <button class="segmented-btn" data-zoom="2">2×</button>
+                <button class="segmented-btn active" data-zoom="4">4×</button>
+                <button class="segmented-btn" data-zoom="8">8×</button>
+                <button class="segmented-btn" data-zoom="16">16×</button>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-mono text-zinc-400">Filter:</span>
+              <select id="magnifier-enhancement-select" class="select-input">
+                <option value="none">Normal (Direct zoom)</option>
+                <option value="histeq">Histogram equalization (CDF flatten)</option>
+                <option value="contrast">Auto contrast (Dynamic range)</option>
+                <option value="contrast-channel">Auto contrast by channel</option>
+                <option value="edges">Laplacian edge filter</option>
+                <option value="invert">Invert / Negative</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-3">
+            <button id="btn-toggle-lock" class="px-3 py-1.5 rounded-md bg-[#202024] hover:bg-[#27272a] border border-white/10 text-xs font-mono text-zinc-300 flex items-center gap-1.5 transition">
+              <span id="lock-icon" class="text-xs">
+                <svg class="w-3.5 h-3.5 text-zinc-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z"/>
+                </svg>
+              </span>
+              <span id="lock-label">Free float</span>
+            </button>
+
+            <button class="btn-toggle-compare" data-tool="magnifier" title="Toggle Before/After Comparison Slider">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+              </svg>
+              <span>Compare ↔</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="tool-viewport">
+          <div id="tool-content-magnifier" class="canvas-wrapper relative">
+            <canvas id="magnifier-canvas" class="canvas-element"></canvas>
+            <div id="magnifier-lens" class="magnifier-lens">
+              <canvas id="lens-canvas"></canvas>
+              <div class="magnifier-crosshair"></div>
+            </div>
+            <div id="magnifier-hud" class="magnifier-hud hidden">
+              <div class="flex items-center justify-between border-b border-white/10 pb-1 mb-1">
+                <span class="text-white font-semibold text-[10px] uppercase tracking-wider">Pixel telemetry</span>
+                <span id="hud-zoom-tag" class="px-1 py-0.5 text-[9px] bg-zinc-800 text-zinc-200 rounded font-mono">4×</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span id="hud-color-swatch" class="w-3 h-3 rounded-sm border border-zinc-700 inline-block bg-black"></span>
+                <span id="hud-hex" class="font-semibold text-white text-[11px] font-mono">#000000</span>
+              </div>
+              <div id="hud-coords" class="text-zinc-400 text-[10px]">X: -, Y: -</div>
+              <div id="hud-rgb" class="text-zinc-300 text-[10px]">RGB: -, -, -</div>
+              <div id="hud-luma" class="text-zinc-400 text-[10px]">Luminance: -</div>
+            </div>
+          </div>
+          <div id="compare-mount-magnifier" class="w-full h-full hidden p-4"></div>
+        </div>
+      </section>
+
+      <!-- TECHNIQUE 3: LEVEL SWEEP -->
+      <section id="tab-level-sweep" class="tab-content hidden flex-1 flex flex-col">
+        <div class="tool-subtoolbar">
+          <div class="flex items-center gap-6">
+            <div class="flex flex-col items-center">
+              <canvas id="histogram-preview-canvas" width="256" height="32" class="histogram-preview-canvas"></canvas>
+              <span class="text-[9px] text-zinc-500 font-mono mt-0.5">Luminance spectrum slice</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-mono text-zinc-400">Position:</span>
+              <input type="range" id="sweep-pos-slider" min="0" max="1" step="0.01" value="0.5" class="w-28">
+              <span id="sweep-pos-val" class="text-xs font-mono text-white w-9">0.50</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-mono text-zinc-400">Width:</span>
+              <input type="range" id="sweep-width-slider" min="8" max="128" step="1" value="32" class="w-28">
+              <span id="sweep-width-val" class="text-xs font-mono text-white w-8">32</span>
+            </div>
+          </div>
+          <div class="flex items-center gap-3">
+            <span class="text-[11px] text-zinc-500 font-mono hidden sm:inline">Scroll wheel over image to sweep</span>
+            <button class="btn-toggle-compare" data-tool="level-sweep" title="Toggle Before/After Comparison Slider">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+              </svg>
+              <span>Compare ↔</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="tool-viewport">
+          <div id="tool-content-level-sweep" class="w-full flex items-center justify-center p-4">
+            <canvas id="level-sweep-canvas" class="rounded-lg max-w-full cursor-ns-resize shadow-lg"></canvas>
+          </div>
+          <div id="compare-mount-level-sweep" class="w-full h-full hidden p-4"></div>
+        </div>
+      </section>
+
+      <!-- TECHNIQUE 4: LUMINANCE GRADIENT -->
+      <section id="tab-luminance" class="tab-content hidden flex-1 flex flex-col">
+        <div class="tool-subtoolbar">
+          <div class="flex items-center gap-4">
+            <div class="segmented-group">
+              <button class="segmented-btn lum-preset-btn" data-lum="1">1×</button>
+              <button class="segmented-btn lum-preset-btn active" data-lum="2">2×</button>
+              <button class="segmented-btn lum-preset-btn" data-lum="4">4×</button>
+              <button class="segmented-btn lum-preset-btn" data-lum="8">8×</button>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-mono text-zinc-400">Gain:</span>
+              <input type="range" id="luminance-intensity-slider" min="1" max="16" step="0.5" value="2.0" class="w-32">
+              <span id="luminance-intensity-val" class="text-xs font-mono text-white w-9">2.0</span>
+            </div>
+          </div>
+          <div class="flex items-center gap-3">
+            <span class="text-[11px] text-zinc-500 font-mono hidden sm:inline">Surfaces facing same light share similar vectors</span>
+            <button class="btn-toggle-compare" data-tool="luminance" title="Toggle Before/After Comparison Slider">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+              </svg>
+              <span>Compare ↔</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="tool-viewport">
+          <div id="tool-content-luminance" class="w-full flex items-center justify-center p-4">
+            <canvas id="luminance-canvas" class="rounded-lg max-w-full shadow-lg"></canvas>
+          </div>
+          <div id="compare-mount-luminance" class="w-full h-full hidden p-4"></div>
+        </div>
+      </section>
+
+      <!-- TECHNIQUE 5: NOISE ANALYSIS -->
+      <section id="tab-noise" class="tab-content hidden flex-1 flex flex-col">
+        <div class="tool-subtoolbar">
+          <div class="flex items-center gap-6">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-mono text-zinc-400">Amplitude:</span>
+              <input type="range" id="noise-amp-slider" min="1" max="30" step="0.5" value="5.0" class="w-32">
+              <span id="noise-amp-val" class="text-xs font-mono text-white w-10">5.0×</span>
+            </div>
+            <label class="flex items-center gap-2 text-xs font-mono text-zinc-300 cursor-pointer">
+              <input type="checkbox" id="noise-equalize-check" checked class="rounded border-zinc-700 bg-zinc-800 text-white accent-white">
+              <span>Equalize histogram</span>
+            </label>
+          </div>
+          <div class="flex items-center gap-3">
+            <span class="text-[11px] text-zinc-500 font-mono hidden sm:inline">1D Median filter isolates sensor noise grain</span>
+            <button class="btn-toggle-compare" data-tool="noise" title="Toggle Before/After Comparison Slider">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+              </svg>
+              <span>Compare ↔</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="tool-viewport">
+          <div id="tool-content-noise" class="w-full flex items-center justify-center p-4">
+            <canvas id="noise-canvas" class="rounded-lg max-w-full shadow-lg"></canvas>
+          </div>
+          <div id="compare-mount-noise" class="w-full h-full hidden p-4"></div>
+        </div>
+      </section>
+
+      <!-- TECHNIQUE 6: ERROR LEVEL ANALYSIS (ELA) -->
+      <section id="tab-ela" class="tab-content hidden flex-1 flex flex-col">
+        <div class="tool-subtoolbar">
+          <div class="flex items-center gap-5">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-mono text-zinc-400">JPEG Quality:</span>
+              <div class="segmented-group">
+                <button class="segmented-btn ela-quality-btn" data-quality="75">75</button>
+                <button class="segmented-btn ela-quality-btn" data-quality="85">85</button>
+                <button class="segmented-btn ela-quality-btn active" data-quality="90">90</button>
+                <button class="segmented-btn ela-quality-btn" data-quality="95">95</button>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-mono text-zinc-400">Scale:</span>
+              <input type="range" id="ela-scale-slider" min="5" max="50" step="5" value="20" class="w-28">
+              <span id="ela-scale-val" class="text-xs font-mono text-white w-8">20×</span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-3">
+            <span class="text-[11px] text-zinc-500 font-mono hidden sm:inline">Highlights compression discrepancies across blocks</span>
+            <button class="btn-toggle-compare" data-tool="ela" title="Toggle Before/After Comparison Slider">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+              </svg>
+              <span>Compare ↔</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="tool-viewport flex-col gap-6">
+          <!-- Client-side Interactive ELA Canvas -->
+          <div id="tool-content-ela" class="w-full flex flex-col items-center justify-center p-4">
+            <div class="w-full max-w-4xl text-left mb-2">
+              <span class="text-[11px] font-mono text-zinc-400 uppercase tracking-wider">Client-side instant ELA:</span>
+            </div>
+            <canvas id="ela-canvas" class="rounded-lg max-w-full shadow-lg border border-white/10"></canvas>
+            
+            <!-- Backend ELA Engine Anomaly Proofs (Output from Suite) -->
+            <div id="ela-evidence-proof" class="w-full max-w-4xl hidden mt-6">
+              <div class="text-left mb-3">
+                <span class="text-xs font-mono uppercase text-zinc-300 font-semibold">Backend multi-scale ELA detection maps:</span>
+              </div>
+              <div id="ela-proof-gallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+            </div>
+          </div>
+          <div id="compare-mount-ela" class="w-full h-full hidden p-4"></div>
+        </div>
+      </section>
+
+      <!-- TECHNIQUE 7: SIFT KEYPOINTS & COPY-MOVE -->
+      <section id="tab-keypoint" class="tab-content hidden flex-1 flex flex-col p-6 space-y-4">
+        <div class="p-4 rounded-xl border border-white/10 bg-[#101014] flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-semibold text-zinc-200">SIFT keypoint matching & copy-move analysis</h3>
+            <p class="text-xs text-zinc-400 mt-1">SIFT detects localized duplicate regions with coherent displacement vectors and geometric homography.</p>
+          </div>
+          <button class="btn-toggle-compare" data-tool="keypoint" title="Toggle Before/After Comparison Slider">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+            </svg>
+            <span>Compare ↔</span>
+          </button>
+        </div>
+
+        <div class="tool-viewport flex-1">
+          <div id="tool-content-keypoint" class="w-full">
+            <div id="keypoint-evidence-gallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-3">Run full analysis or click ▶ in sidebar to generate SIFT vector proofs.</div>
+            </div>
+          </div>
+          <div id="compare-mount-keypoint" class="w-full h-full hidden p-4"></div>
+        </div>
+      </section>
+
+      <!-- TECHNIQUE 8: PRNU SENSOR FINGERPRINT -->
+      <section id="tab-prnu" class="tab-content hidden flex-1 flex flex-col p-6 space-y-4">
+        <div class="p-4 rounded-xl border border-white/10 bg-[#101014] flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-semibold text-zinc-200">PRNU sensor pattern noise detection</h3>
+            <p class="text-xs text-zinc-400 mt-1">Photo-Response Non-Uniformity acts as an optical sensor fingerprint to verify source camera and detect spliced sensor blocks.</p>
+          </div>
+          <button class="btn-toggle-compare" data-tool="prnu" title="Toggle Before/After Comparison Slider">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+            </svg>
+            <span>Compare ↔</span>
+          </button>
+        </div>
+
+        <div class="tool-viewport flex-1">
+          <div id="tool-content-prnu" class="w-full">
+            <div id="prnu-evidence-gallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-3">Upload camera reference frames via <strong class="text-white">+ PRNU Set</strong> and run analysis to build sensor fingerprint.</div>
+            </div>
+          </div>
+          <div id="compare-mount-prnu" class="w-full h-full hidden p-4"></div>
+        </div>
+      </section>
+
+      <!-- TECHNIQUE 9: SHADOW & SOLAR GEOMETRY -->
+      <section id="tab-shadow" class="tab-content hidden flex-1 flex flex-col p-6 space-y-4">
+        <div class="p-4 rounded-xl border border-white/10 bg-[#101014] flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-semibold text-zinc-200">Shadow direction consistency & NOAA solar geometry</h3>
+            <p class="text-xs text-zinc-400 mt-1">Calculates astronomical sun position from EXIF timestamp and GPS coordinates, and compares against projected shadow ray angles in the frame.</p>
+          </div>
+          <button class="btn-toggle-compare" data-tool="shadow" title="Toggle Before/After Comparison Slider">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+            </svg>
+            <span>Compare ↔</span>
+          </button>
+        </div>
+
+        <div class="tool-viewport flex-1">
+          <div id="tool-content-shadow" class="w-full">
+            <div id="shadow-evidence-gallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-3">Run full analysis or click ▶ in sidebar to generate shadow rose plots and light geometry proofs.</div>
+            </div>
+          </div>
+          <div id="compare-mount-shadow" class="w-full h-full hidden p-4"></div>
+        </div>
+      </section>
+
+      <!-- TECHNIQUE 10: STATISTICAL & 2D FFT -->
+      <section id="tab-statistical" class="tab-content hidden flex-1 flex flex-col p-6 space-y-4">
+        <div class="p-4 rounded-xl border border-white/10 bg-[#101014] flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-semibold text-zinc-200">Statistical, 8x8 DCT block & 2D FFT frequency analysis</h3>
+            <p class="text-xs text-zinc-400 mt-1">Computes RGB histogram moments, 8x8 JPEG grid activity, and 2D Fourier power spectrum to uncover resampling grids.</p>
+          </div>
+          <button class="btn-toggle-compare" data-tool="statistical" title="Toggle Before/After Comparison Slider">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+            </svg>
+            <span>Compare ↔</span>
+          </button>
+        </div>
+
+        <div class="tool-viewport flex-1">
+          <div id="tool-content-statistical" class="w-full">
+            <div id="statistical-evidence-gallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-3">Run full analysis or click ▶ in sidebar to generate statistical plots and frequency spectra.</div>
+            </div>
+          </div>
+          <div id="compare-mount-statistical" class="w-full h-full hidden p-4"></div>
+        </div>
+      </section>
+
+      <!-- TECHNIQUE 11: STRINGS & DIGESTS -->
+      <section id="tab-strings" class="tab-content hidden flex-1 flex flex-col p-6 space-y-4">
+        <div class="p-4 rounded-xl border border-white/10 bg-[#101014] flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-semibold text-zinc-200">Binary string extraction & checksums</h3>
+            <p class="text-xs text-zinc-400">Scans file bytes for ASCII character sequences. Flags Photoshop, GIMP, Canva, and editing artifacts.</p>
+          </div>
+          <div class="flex items-center gap-3">
+            <input type="text" id="strings-search-input" placeholder="Filter strings..." class="text-xs px-2.5 py-1 rounded bg-[#18181b] border border-white/10 text-zinc-200 w-48 focus:outline-none focus:border-white">
+            <span id="strings-count-badge" class="px-2.5 py-1 rounded bg-[#202024] text-xs font-mono text-zinc-300 border border-white/10">0 strings</span>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-white/10 bg-[#101014] overflow-hidden flex-1">
+          <div class="max-h-[500px] overflow-y-auto">
+            <table class="w-full text-left">
+              <thead>
+                <tr class="bg-[#18181b]/70 text-[11px] font-mono text-zinc-400 uppercase tracking-wider border-b border-white/10">
+                  <th class="py-2 px-3 w-28 font-normal">Indicator</th>
+                  <th class="py-2 px-3 font-normal">String Content</th>
+                </tr>
+              </thead>
+              <tbody id="strings-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 12: EXPORT REPORT -->
+      <section id="tab-export" class="tab-content hidden flex-1 flex flex-col p-6 space-y-4">
+        <div class="p-4 rounded-xl border border-white/10 bg-[#101014] flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-semibold text-zinc-200">Export forensic report dossier</h3>
+            <p class="text-xs text-zinc-400">Download technical findings in Markdown or structured JSON.</p>
+          </div>
+          <div class="flex items-center gap-3">
+            <button id="btn-download-md" class="btn-ribbon-upload primary text-xs">Download Markdown (.md)</button>
+            <button id="btn-download-json" class="btn-ribbon-upload text-xs">Download JSON (.json)</button>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-white/10 bg-[#101014] p-4 flex-1">
+          <pre id="markdown-report-view" class="font-mono text-xs text-zinc-300 whitespace-pre-wrap max-h-[520px] overflow-y-auto">Run full analysis to view and export the forensic dossier.</pre>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- 3. RIGHT SIDEBAR: "SELECTED TECHNIQUE FINDINGS"                     -->
+    <!-- =================================================================== -->
+    <aside id="sidebar-findings" class="sidebar-findings">
+      <!-- Technique Header & Alert Status -->
+      <div class="pb-3 border-b border-white/10">
+        <div class="flex items-center justify-between mb-1">
+          <span class="text-[10px] font-mono text-zinc-500 uppercase tracking-wider">Detailed Findings</span>
+          <span id="findings-selected-badge" class="text-[10px] px-2 py-0.5 rounded font-mono bg-[#202024] text-zinc-400">Ready</span>
+        </div>
+        <h3 id="findings-selected-title" class="text-sm font-semibold text-white truncate">Exif & Metadata</h3>
+      </div>
+
+      <!-- Dynamic Detailed Findings Container -->
+      <div id="findings-detail-body" class="space-y-4 flex-1 overflow-y-auto pr-1">
+        <!-- Rendered dynamically by renderSelectedTechniqueFindings() -->
+      </div>
+    </aside>
+
+  </div>
+
+  <!-- EVIDENCE LIGHTBOX MODAL -->
+  <div id="evidence-lightbox" class="evidence-lightbox hidden">
+    <div class="relative max-w-5xl w-full flex flex-col items-center">
+      <div class="w-full flex items-center justify-between pb-3 text-zinc-200">
+        <div>
+          <h3 id="lightbox-title" class="font-medium text-sm text-white">Evidence proof inspection</h3>
+          <p id="lightbox-subtitle" class="text-xs text-zinc-400 font-mono"></p>
+        </div>
+        <div class="flex items-center gap-3">
+          <button id="lightbox-close-btn" class="w-7 h-7 rounded-md bg-[#202024] hover:bg-[#27272a] text-zinc-300 flex items-center justify-center text-xs border border-white/10 transition">✕</button>
+        </div>
+      </div>
+      <img id="lightbox-img" src="" alt="Evidence fullsize" class="evidence-lightbox-img" />
+    </div>
+  </div>
+
+  <!-- GLOBAL LOADING OVERLAY -->
+  <div id="global-loading-overlay" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-[100] flex items-center justify-center hidden">
+    <div class="p-6 rounded-xl bg-[#18181b] border border-white/10 shadow-2xl flex flex-col items-center gap-3 max-w-sm text-center">
+      <div class="w-8 h-8 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+      <p id="loading-message" class="text-sm font-medium text-zinc-200">Processing image...</p>
+    </div>
+  </div>
+
+  <!-- Client Application Scripts -->
+  <script src="/static/js/forensic_canvas.js"></script>
+  <script src="/static/js/slider.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+forensics_outputs
+forensics_temp
+__pycache__
+.agents
+tests
