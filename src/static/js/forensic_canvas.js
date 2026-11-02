@@ -354,14 +354,103 @@ class ForensicCanvasEngine {
     }
   }
 
+  /**
+   * Contrast lookup table (Sherloq create_lut).
+   */
+  createLUT(low, high) {
+    const p1 = low >= 0 ? [low, 0] : [0, -low];
+    const p2 = high >= 0 ? [255 - high, 255] : [255, 255 + high];
+    const lut = new Uint8Array(256);
+    if (p1[0] === p2[0]) {
+      lut.fill(255);
+      return lut;
+    }
+    const denom = p1[0] - p2[0];
+    for (let x = 0; x < 256; x++) {
+      const val = (x * (p1[1] - p2[1]) + p1[0] * p2[1] - p1[1] * p2[0]) / denom;
+      lut[x] = Math.min(255, Math.max(0, Math.round(val)));
+    }
+    return lut;
+  }
+
+  /**
+   * Sherloq Luminance Gradient Algorithm.
+   * blueMode: 0=None, 1=Flat, 2=Abs (|dx|+|dy|), 3=Norm (sqrt(dx^2+dy^2))
+   */
+  processSherloqGradient(srcData, dstData, w, h, blueMode = 2, intensity = 95, equalize = false) {
+    const src = srcData.data;
+    const dst = dstData.data;
+
+    const gray = new Float32Array(w * h);
+    for (let i = 0; i < src.length; i += 4) {
+      gray[i >> 2] = src[i] * 0.299 + src[i + 1] * 0.587 + src[i + 2] * 0.114;
+    }
+
+    const dx = new Float32Array(w * h);
+    const dy = new Float32Array(w * h);
+    let maxDx = 1e-5;
+    let maxDy = 1e-5;
+
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      const top = (y - 1) * w;
+      const btm = (y + 1) * w;
+      for (let x = 1; x < w - 1; x++) {
+        const idx = row + x;
+        const gx = (gray[top + x + 1] + 2 * gray[row + x + 1] + gray[btm + x + 1]) -
+                   (gray[top + x - 1] + 2 * gray[row + x - 1] + gray[btm + x - 1]);
+        const gy = (gray[btm + x - 1] + 2 * gray[btm + x] + gray[btm + x + 1]) -
+                   (gray[top + x - 1] + 2 * gray[top + x] + gray[top + x + 1]);
+        dx[idx] = gx;
+        dy[idx] = gy;
+        const ax = Math.abs(gx);
+        const ay = Math.abs(gy);
+        if (ax > maxDx) maxDx = ax;
+        if (ay > maxDy) maxDy = ay;
+      }
+    }
+
+    const lut = intensity > 0 && !equalize ? this.createLUT(Math.round(intensity * 1.27), Math.round(intensity * 1.27)) : null;
+
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const idx = row + x;
+        const outIdx = idx * 4;
+        const rVal = Math.min(255, Math.max(0, Math.round((dx[idx] / maxDx) * 127 + 127)));
+        const gVal = Math.min(255, Math.max(0, Math.round((dy[idx] / maxDy) * 127 + 127)));
+        let bVal = 0;
+        if (blueMode === 1) {
+          bVal = 255;
+        } else if (blueMode === 2) {
+          const absMag = Math.abs(dx[idx]) + Math.abs(dy[idx]);
+          bVal = Math.min(255, Math.max(0, Math.round((absMag / (maxDx + maxDy)) * 255)));
+        } else if (blueMode === 3) {
+          const normMag = Math.sqrt(dx[idx] * dx[idx] + dy[idx] * dy[idx]);
+          bVal = Math.min(255, Math.max(0, Math.round((normMag / Math.sqrt(maxDx * maxDx + maxDy * maxDy)) * 255)));
+        }
+
+        dst[outIdx] = lut ? lut[rVal] : rVal;
+        dst[outIdx + 1] = lut ? lut[gVal] : gVal;
+        dst[outIdx + 2] = lut ? lut[bVal] : bVal;
+        dst[outIdx + 3] = 255;
+      }
+    }
+
+    if (equalize) {
+      this.equalizeRGB(dstData);
+    }
+  }
+
   // -------------------------------------------------------------------------
   // 5. Fast Client-Side ELA (Canvas JPEG Recompression)
   // -------------------------------------------------------------------------
 
   /**
    * Recompresses canvas image to JPEG in-memory, subtracts from original, and scales.
+   * Supports both Sherloq non-linear square-root scaling and linear mode.
    */
-  async processFastELA(sourceCanvas, quality = 90, scale = 20) {
+  async processFastELA(sourceCanvas, quality = 90, scale = 20, nonLinear = true, contrast = 20) {
     const w = sourceCanvas.width;
     const h = sourceCanvas.height;
 
@@ -395,10 +484,20 @@ class ForensicCanvasEngine {
     const r = recompData.data;
     const out = outData.data;
 
+    const lut = contrast > 0 ? this.createLUT(contrast, contrast) : null;
+    const scaleFactor = nonLinear ? (scale / 20) : scale;
+
     for (let i = 0; i < o.length; i += 4) {
-      out[i] = Math.min(255, Math.abs(o[i] - r[i]) * scale);
-      out[i + 1] = Math.min(255, Math.abs(o[i + 1] - r[i + 1]) * scale);
-      out[i + 2] = Math.min(255, Math.abs(o[i + 2] - r[i + 2]) * scale);
+      for (let c = 0; c < 3; c++) {
+        let diff;
+        if (nonLinear) {
+          const normDiff = Math.abs(o[i + c] - r[i + c]) / 255.0;
+          diff = Math.min(255, Math.round(Math.sqrt(normDiff) * 255.0 * scaleFactor));
+        } else {
+          diff = Math.min(255, Math.abs(o[i + c] - r[i + c]) * scaleFactor);
+        }
+        out[i + c] = lut ? lut[diff] : diff;
+      }
       out[i + 3] = 255;
     }
 

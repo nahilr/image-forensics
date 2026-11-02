@@ -1,0 +1,13 @@
+{
+  "name": "Image Forensics Studio",
+  "short_name": "Image Forensics",
+  "description": "Private, on-device image inspection and forensic analysis.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "icons": [
+    { "src": "./icons/app-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

@@ -3,89 +3,49 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Digital Image Forensics Studio</title>
-  <!-- Tailwind CSS CDN (with fallback in styles.css) -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    if (typeof tailwind !== 'undefined') {
-      tailwind.config = {
-        darkMode: 'class',
-        theme: {
-          extend: {
-            colors: {
-              brand: {
-                50: '#fafafa',
-                100: '#f4f4f5',
-                200: '#e4e4e7',
-                300: '#d4d4d8',
-                400: '#a1a1aa',
-                500: '#71717a',
-                600: '#52525b',
-                700: '#3f3f46',
-                800: '#27272a',
-                900: '#18181b',
-                950: '#09090b',
-              }
-            }
-          }
-        }
-      };
-    }
-  </script>
-  <!-- Leaflet.js for GPS Maps -->
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <!-- Custom Stylesheet (Monochrome) -->
-  <link rel="stylesheet" href="/static/css/styles.css">
+  <title>Image Forensics Studio</title>
+  <meta name="theme-color" content="#09090b">
+  <meta name="description" content="Inspect images locally in your browser. Selected image files are not uploaded.">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/app-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./css/tailwind.input.css">
+  <link rel="stylesheet" href="./css/styles.css">
+  <link rel="stylesheet" href="./css/toast.css">
 </head>
-<body class="bg-[#09090b] text-zinc-100 flex flex-col h-screen overflow-hidden selection:bg-zinc-700 selection:text-white">
+<body class="no-target bg-[#09090b] text-zinc-100 flex flex-col h-screen overflow-hidden selection:bg-zinc-700 selection:text-white">
 
-  <!-- TOP APP BAR WITH IMAGE RIBBON & RUN FULL INSPECTION -->
+  <a class="skip-link" href="#center-stage">Skip to analysis workspace</a>
+
+  <!-- TOP APP BAR WITH IMAGE RIBBON & BROWSER ANALYSIS -->
   <header class="app-navbar">
     <!-- Brand -->
-    <div class="flex items-center gap-2.5 flex-shrink-0">
-      <div class="brand-icon">
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
-        </svg>
-      </div>
-      <div>
-        <h1 class="brand-title">
-          Forensic Studio
-          <span class="version-pill">v1.2</span>
-        </h1>
-      </div>
+    <div class="brand-actions">
+      <a id="brand-home-link" class="brand-home-link" href="#home" aria-label="Go to home">
+        <div class="brand-icon">
+          <img src="./icons/app-icon.svg" alt="" width="32" height="32">
+        </div>
+        <div>
+          <h1 class="brand-title">
+            Image Forensics Studio
+          </h1>
+        </div>
+      </a>
     </div>
 
     <!-- Hidden file inputs -->
     <input type="file" id="file-input" class="hidden" accept="image/*">
-    <input type="file" id="compare-file-input" class="hidden" accept="image/*">
-    <input type="file" id="ref-files-input" class="hidden" multiple accept="image/*">
 
-    <!-- UPLOAD IMAGE RIBBON SECTION -->
+    <!-- LOCAL IMAGE RIBBON SECTION -->
     <div id="session-image-ribbon-bar" class="session-ribbon-bar">
-      <!-- Quick Upload Buttons -->
+      <!-- Open local files -->
       <div class="flex items-center gap-2 flex-shrink-0">
-        <button id="btn-upload-suspect" class="btn-ribbon-upload primary btn-upload-prominent" title="Upload Image for Forensic Inspection" onclick="document.getElementById('file-input').click()">
+        <button id="btn-upload-suspect" class="btn-ribbon-upload primary btn-upload-prominent" title="Open an image from this device" onclick="document.getElementById('file-input').click()">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
           </svg>
-          <span>Upload image</span>
+          <span>Open image</span>
         </button>
 
-        <button id="btn-upload-compare" class="btn-ribbon-upload" title="Upload Secondary Image for Alignment/Comparison" onclick="document.getElementById('compare-file-input').click()">
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
-          </svg>
-          <span>+ Compare</span>
-        </button>
-
-        <button id="btn-upload-prnu" class="btn-ribbon-upload" title="Upload PRNU Camera Reference Frame Set" onclick="document.getElementById('ref-files-input').click()">
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
-          </svg>
-          <span>+ PRNU Set</span>
-        </button>
       </div>
 
       <div class="ribbon-divider"></div>
@@ -93,18 +53,24 @@
       <!-- Filmstrip of Images in Session -->
       <div id="ribbon-filmstrip" class="ribbon-filmstrip">
         <div id="ribbon-empty-hint" class="ribbon-empty-hint">
-          <span>No images in session. Click <strong class="text-white">Upload image</strong> or drop an image.</span>
+          <span>No active image</span>
         </div>
       </div>
 
-      <!-- PRIMARY ACTION: RUN FULL INSPECTION (Moved to Top Ribbon) -->
+      <button id="btn-clear-local" class="btn-clear-case" type="button" title="Clear case images stored on this device" aria-label="Clear case" disabled>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6"/>
+        </svg>
+      </button>
+
+      <!-- PRIMARY ACTION: RUN LOCAL ANALYSIS -->
       <div class="flex items-center gap-2 flex-shrink-0 ml-auto">
-        <button id="btn-run-all" class="btn-ribbon-run" title="Execute all forensic analysis modules on active target">
+        <button id="btn-run-all" class="btn-ribbon-run" title="Run available local analysis modules on the active image" aria-label="Run analysis" disabled>
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/>
             <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
           </svg>
-          <span>Run full inspection</span>
+          <span>Run analysis</span>
         </button>
 
         <div id="ribbon-progress-container" class="hidden flex items-center gap-2 px-2.5 py-1 rounded bg-[#18181b] border border-white/10 text-xs font-mono">
@@ -114,9 +80,28 @@
           </svg>
           <span id="ribbon-progress-pct" class="text-white font-medium">0%</span>
         </div>
+        <span id="task-status" class="task-status" role="status" aria-live="polite" aria-atomic="true"></span>
+      </div>
+    </div>
+
+    <div class="header-right-actions">
+      <div class="sidebar-toggles">
+        <button id="btn-toggle-tools" class="sidebar-toggle mobile-only" type="button" aria-controls="sidebar-tools" aria-expanded="false">Techniques</button>
+        <button id="btn-toggle-findings" class="sidebar-toggle sidebar-toggle-findings" type="button" aria-controls="sidebar-findings" aria-expanded="true" aria-label="Close findings sidebar" title="Close findings sidebar">
+          <svg class="sidebar-toggle-icon" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24">
+            <rect x="3.5" y="5.25" width="17" height="13.5" rx="2" />
+            <path d="M14.5 5.5v13M17.5 9h1m-1 3h1m-1 3h1" />
+          </svg>
+          <span>Findings</span>
+          <svg class="sidebar-toggle-chevron" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="m9 6 6 6-6 6" />
+          </svg>
+        </button>
       </div>
     </div>
   </header>
+
+  <button id="sidebar-backdrop" class="sidebar-backdrop" type="button" aria-label="Close side panel" hidden></button>
 
   <!-- 3-PANEL WORKSTATION CONTAINER -->
   <div class="app-container">
@@ -124,13 +109,14 @@
     <!-- =================================================================== -->
     <!-- 1. LEFT SIDEBAR: "TECHNIQUES" (With Direct Invoke & Alerts)         -->
     <!-- =================================================================== -->
-    <aside id="sidebar-tools" class="sidebar-tools">
+    <aside id="sidebar-tools" class="sidebar-tools" tabindex="-1" aria-label="Analysis techniques">
       <div class="sidebar-header">
         <span class="sidebar-header-title">Techniques</span>
         <span id="sidebar-alert-pill" class="text-[10px] font-mono px-2 py-0.5 rounded bg-[#202024] text-zinc-400">0 alerts</span>
+        <button class="sidebar-close" type="button" data-close-sidebar aria-label="Close techniques">×</button>
       </div>
 
-      <nav class="p-2 space-y-1 overflow-y-auto flex-1 text-xs">
+      <nav class="p-2 space-y-1 overflow-y-auto flex-1 text-xs" aria-label="Analysis tools">
         <!-- Technique 1: Exif & Metadata (DEFAULT ACTIVE) -->
         <div class="nav-tab-wrapper">
           <button class="nav-tab active" data-target="tab-metadata">
@@ -141,16 +127,13 @@
             </div>
             <div class="min-w-0 flex-1">
               <div class="nav-tab-label">Exif & metadata</div>
-              <div class="nav-tab-sub">ExifTool & geotags</div>
+              <div class="nav-tab-sub">Metadata & geotags</div>
             </div>
             <div id="badge-nav-metadata" class="nav-tab-badge hidden"></div>
           </button>
-          <button class="nav-tab-run" title="Analyze Metadata" onclick="runSingleTechnique('metadata', event)">
-            <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
-          </button>
         </div>
 
-        <div class="nav-section-title">Visual inspection</div>
+        <div class="nav-basic-group-spacer" aria-hidden="true"></div>
 
         <!-- Technique 2: Forensic Magnifier -->
         <div class="nav-tab-wrapper">
@@ -211,8 +194,7 @@
             </div>
           </button>
         </div>
-
-        <div class="nav-section-title">Forensic engines</div>
+        <div class="nav-basic-group-spacer" aria-hidden="true"></div>
 
         <!-- Technique 6: Error Level Analysis (ELA) -->
         <div class="nav-tab-wrapper">
@@ -227,66 +209,6 @@
               <div class="nav-tab-sub">Compression diffs</div>
             </div>
             <div id="badge-nav-ela" class="nav-tab-badge hidden"></div>
-          </button>
-          <button class="nav-tab-run" title="Analyze ELA" onclick="runSingleTechnique('ela', event)">
-            <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
-          </button>
-        </div>
-
-        <!-- Technique 7: SIFT Keypoint Matching -->
-        <div class="nav-tab-wrapper">
-          <button class="nav-tab" data-target="tab-keypoint">
-            <div class="nav-tab-icon">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122"/>
-              </svg>
-            </div>
-            <div class="min-w-0 flex-1">
-              <div class="nav-tab-label">SIFT copy-move</div>
-              <div class="nav-tab-sub">Vector clusters & shift</div>
-            </div>
-            <div id="badge-nav-keypoint" class="nav-tab-badge hidden"></div>
-          </button>
-          <button class="nav-tab-run" title="Analyze SIFT Keypoints" onclick="runSingleTechnique('keypoint', event)">
-            <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
-          </button>
-        </div>
-
-        <!-- Technique 8: PRNU Sensor Noise Fingerprint -->
-        <div class="nav-tab-wrapper">
-          <button class="nav-tab" data-target="tab-prnu">
-            <div class="nav-tab-icon">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/>
-              </svg>
-            </div>
-            <div class="min-w-0 flex-1">
-              <div class="nav-tab-label">PRNU fingerprint</div>
-              <div class="nav-tab-sub">Sensor pattern noise</div>
-            </div>
-            <div id="badge-nav-prnu" class="nav-tab-badge hidden"></div>
-          </button>
-          <button class="nav-tab-run" title="Analyze PRNU Fingerprint" onclick="runSingleTechnique('prnu', event)">
-            <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
-          </button>
-        </div>
-
-        <!-- Technique 9: Shadow & Solar Analysis -->
-        <div class="nav-tab-wrapper">
-          <button class="nav-tab" data-target="tab-shadow">
-            <div class="nav-tab-icon">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
-              </svg>
-            </div>
-            <div class="min-w-0 flex-1">
-              <div class="nav-tab-label">Shadow & solar</div>
-              <div class="nav-tab-sub">NOAA sun azimuth</div>
-            </div>
-            <div id="badge-nav-shadow" class="nav-tab-badge hidden"></div>
-          </button>
-          <button class="nav-tab-run" title="Analyze Shadows & Solar" onclick="runSingleTechnique('shadow', event)">
-            <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
           </button>
         </div>
 
@@ -304,28 +226,71 @@
             </div>
             <div id="badge-nav-statistical" class="nav-tab-badge hidden"></div>
           </button>
-          <button class="nav-tab-run" title="Analyze Statistics & 2D FFT" onclick="runSingleTechnique('statistical', event)">
-            <svg class="w-2.5 h-2.5" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
-          </button>
         </div>
 
-        <div class="nav-section-title">Dossier & tools</div>
-
-        <!-- Technique 11: Strings & Digests -->
+        <!-- Technique 7: ORB Keypoint Matching -->
         <div class="nav-tab-wrapper">
-          <button class="nav-tab" data-target="tab-strings">
+          <button class="nav-tab" data-target="tab-keypoint" data-analysis-mode="copy-move">
             <div class="nav-tab-icon">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/>
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122"/>
               </svg>
             </div>
             <div class="min-w-0 flex-1">
-              <div class="nav-tab-label">Strings & digests</div>
-              <div class="nav-tab-sub">ASCII scans & hashes</div>
+              <div class="nav-tab-label">Copy-move detection</div>
+              <div class="nav-tab-sub">Find repeated regions</div>
+            </div>
+            <div id="badge-nav-keypoint" class="nav-tab-badge hidden"></div>
+          </button>
+        </div>
+
+        <h2 id="nav-advanced-heading" class="nav-section-title">Advanced analysis</h2>
+
+        <!-- Technique 9: Shadow & Solar Analysis -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-shadow">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">Shadow & solar</div>
+              <div class="nav-tab-sub">NOAA sun azimuth</div>
+            </div>
+            <div id="badge-nav-shadow" class="nav-tab-badge hidden"></div>
+          </button>
+        </div>
+
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-keypoint" data-analysis-mode="pairwise">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7h7m2 0h7M4 17h7m2 0h7M8 4v6m8 4v6"/></svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">Pairwise image matching</div>
+              <div class="nav-tab-sub">Add a comparison image</div>
             </div>
           </button>
         </div>
 
+        <!-- Technique 8: High-Pass Reference Residuals -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-prnu">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">Reference residuals</div>
+              <div class="nav-tab-sub">Experimental high-pass comparison</div>
+            </div>
+            <div id="badge-nav-prnu" class="nav-tab-badge hidden"></div>
+          </button>
+        </div>
+
+        <h2 id="nav-reports-heading" class="nav-section-title">Reports</h2>
         <!-- Technique 12: Export Report -->
         <div class="nav-tab-wrapper">
           <button class="nav-tab" data-target="tab-export">
@@ -347,26 +312,114 @@
           <span class="status-dot"></span>
           <span id="system-status-text">System ready</span>
         </div>
-        <span class="text-[10px] text-zinc-600">Quarantined</span>
+        <span class="text-[10px] text-zinc-600" title="Images remain in this browser">Local only</span>
       </div>
     </aside>
 
     <!-- =================================================================== -->
     <!-- 2. CENTER: MAIN STAGE / WORKSPACE                                   -->
     <!-- =================================================================== -->
-    <main id="center-stage" class="center-stage">
+    <main id="center-stage" class="center-stage" tabindex="-1">
+
+      <div id="workspace-empty-state" class="workspace-empty-state hidden" role="status" aria-live="polite">
+        <div class="workspace-empty-icon" aria-hidden="true">IMG</div>
+        <p class="home-kicker">LOCAL IMAGE ANALYSIS</p>
+        <h2 id="workspace-empty-title">Add a target image</h2>
+        <p id="workspace-empty-description">Open an image to enable this tool. The standard analysis set runs automatically on this device.</p>
+        <button id="workspace-empty-open" class="home-primary-action" type="button">Open an image</button>
+      </div>
+
+      <section id="tab-home" class="tab-content home-page hidden flex-1">
+        <div class="home-shell">
+          <header class="home-hero">
+            <p class="home-kicker">DIGITAL IMAGE FORENSICS</p>
+            <h2>Start an image review</h2>
+            <p class="home-intro">Inspect image evidence in your browser. Files stay on this device while local analysis runs.</p>
+            <div class="home-hero-actions">
+              <button id="home-open-image" class="home-primary-action" type="button">Open an image</button>
+              <span class="home-privacy-note"><span class="home-status-dot"></span>Local processing · no upload</span>
+            </div>
+          </header>
+
+          <div class="home-dashboard-grid">
+            <section class="home-panel home-case-panel" aria-labelledby="home-case-heading">
+              <div class="home-panel-heading">
+                <div>
+                  <p class="home-kicker">WORKSPACE</p>
+                  <h2 id="home-case-heading">Current case</h2>
+                </div>
+                <span id="home-session-count" class="home-count">No images</span>
+              </div>
+              <div id="home-case-empty" class="home-empty-state">
+                <h3>No target image selected</h3>
+                <p>Open an image to generate its local file evidence and start the automatic analysis set.</p>
+              </div>
+              <div id="home-case-active" class="home-current-image hidden">
+                <div class="home-current-image-icon" aria-hidden="true">IMG</div>
+                <div class="home-current-image-copy">
+                  <h3 id="home-active-filename"></h3>
+                  <p id="home-active-details"></p>
+                </div>
+                <button id="home-continue" class="home-secondary-action" type="button">Continue review</button>
+              </div>
+            </section>
+
+            <section class="home-panel" aria-labelledby="home-tools-heading">
+              <div class="home-panel-heading">
+                <div>
+                  <p class="home-kicker">QUICK ACCESS</p>
+                  <h2 id="home-tools-heading">Go to a tool</h2>
+                </div>
+              </div>
+              <div class="home-tool-grid">
+                <button class="home-tool-link" type="button" data-home-target="tab-metadata"><span>01</span><strong>File evidence</strong><small>Metadata, hashes, strings</small></button>
+                <button class="home-tool-link" type="button" data-home-target="tab-ela"><span>02</span><strong>Error level analysis</strong><small>Compression difference view</small></button>
+                <button class="home-tool-link" type="button" data-home-target="tab-keypoint" data-home-mode="copy-move"><span>03</span><strong>Copy-move search</strong><small>Find repeated regions</small></button>
+                <button class="home-tool-link" type="button" data-home-target="tab-statistical"><span>04</span><strong>Image statistics</strong><small>Distributions and 2D FFT</small></button>
+              </div>
+            </section>
+
+            <section class="home-panel home-recent-panel" aria-labelledby="home-recent-heading">
+              <div class="home-panel-heading">
+                <div>
+                  <p class="home-kicker">THIS BROWSER</p>
+                  <h2 id="home-recent-heading">Recent target images</h2>
+                </div>
+                <span class="home-local-label">Saved locally</span>
+              </div>
+              <div id="home-recent-images" class="home-recent-list"></div>
+              <p id="home-recent-empty" class="home-recent-empty">Target images from this case will appear here.</p>
+            </section>
+
+            <section class="home-panel home-advanced-panel" aria-labelledby="home-advanced-heading">
+              <div class="home-panel-heading">
+                <div>
+                  <p class="home-kicker">ADVANCED</p>
+                  <h2 id="home-advanced-heading">Reference and context analysis</h2>
+                </div>
+              </div>
+              <div class="home-advanced-links">
+                <button type="button" data-home-target="tab-shadow"><strong>Shadow & solar</strong><span>Compare scene shadows with image time and location data</span></button>
+                <button type="button" data-home-target="tab-keypoint" data-home-mode="pairwise"><strong>Pairwise matching</strong><span>Add another image to compare visual keypoints</span></button>
+                <button type="button" data-home-target="tab-prnu"><strong>Reference residuals</strong><span>Compare the target with same-camera references</span></button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
 
       <!-- TECHNIQUE 1: EXIF & METADATA (DEFAULT VISIBLE) -->
       <section id="tab-metadata" class="tab-content flex-1 flex flex-col p-6 space-y-6">
         <!-- Empty State Notice if No Image Loaded -->
-        <div id="metadata-empty-notice" class="p-8 rounded-xl border border-dashed border-zinc-700 bg-[#101014] text-center text-zinc-400 text-xs font-mono">
+        <div id="metadata-empty-notice" class="metadata-empty-notice p-8 rounded-xl border border-dashed border-zinc-700 bg-[#101014] text-center text-zinc-400 text-xs font-mono">
           <div class="w-10 h-10 mx-auto rounded-lg bg-[#202024] flex items-center justify-center text-zinc-300 mb-3">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
             </svg>
           </div>
-          <p class="font-medium text-zinc-200">No active image selected</p>
-          <p class="text-zinc-500 mt-1">Upload a target image via <strong class="text-white">+ Suspect</strong> in the top ribbon to inspect Exif, camera parameters, and GPS coordinates.</p>
+          <p class="font-medium text-zinc-200">Start with an image</p>
+          <p class="text-zinc-500 mt-1">Inspection runs locally. Your image stays in this browser.</p>
+          <button class="empty-state-open" type="button" onclick="document.getElementById('file-input').click()">Choose image</button>
         </div>
 
         <!-- Metadata Content Container -->
@@ -385,7 +438,7 @@
             <div class="rounded-xl border border-white/10 bg-[#101014] p-5 flex flex-col justify-between">
               <h3 class="text-sm font-semibold text-zinc-200 mb-3 flex items-center gap-2">
                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                Geolocation map (OpenStreetMap)
+                Embedded GPS coordinates
               </h3>
               <div id="leaflet-map" class="w-full h-64 rounded-lg border border-white/10 bg-[#09090b] flex items-center justify-center text-zinc-600 text-xs font-mono">
                 No GPS geotags embedded in image
@@ -417,7 +470,7 @@
           <div class="rounded-xl border border-white/10 bg-[#101014] p-5">
             <div class="flex items-center justify-between mb-3">
               <h4 class="text-xs font-mono uppercase text-zinc-400">Complete EXIF / XMP / IPTC tag dump:</h4>
-              <input type="text" id="exif-search-input" placeholder="Search tags (e.g. ISO, Lens, Software)..." class="text-xs px-2.5 py-1 rounded bg-[#18181b] border border-white/10 text-zinc-200 w-64 focus:outline-none focus:border-white">
+            <input type="text" id="exif-search-input" aria-label="Filter metadata tags" placeholder="Search tags (e.g. ISO, Lens, Software)…" class="text-xs px-2.5 py-1 rounded bg-[#18181b] border border-white/10 text-zinc-200 w-64 focus:outline-none focus:border-white">
             </div>
             <div class="max-h-80 overflow-y-auto">
               <table class="w-full text-left">
@@ -425,6 +478,37 @@
               </table>
             </div>
           </div>
+
+          <section class="metadata-strings-section rounded-xl border border-white/10 bg-[#101014] p-5 space-y-4" aria-labelledby="metadata-strings-heading">
+            <div class="metadata-strings-header">
+              <div class="metadata-strings-copy">
+                <h3 id="metadata-strings-heading" class="text-sm font-semibold text-zinc-200">Strings & file digests</h3>
+                <p class="text-xs text-zinc-400 mt-1">Printable strings found in the image file and hashes of its original bytes.</p>
+              </div>
+              <div class="metadata-strings-controls">
+                <label class="sr-only" for="strings-search-input">Filter extracted strings</label>
+                <input type="text" id="strings-search-input" placeholder="Filter extracted strings…" class="metadata-strings-search text-xs px-2.5 py-2 rounded bg-[#18181b] border border-white/10 text-zinc-200 focus:outline-none focus:border-white">
+                <span id="strings-count-badge" class="px-2.5 py-2 rounded bg-[#202024] text-xs font-mono text-zinc-300 border border-white/10">0 strings</span>
+              </div>
+            </div>
+
+            <dl id="file-digest-list" class="metadata-digest-list" aria-label="File digests"></dl>
+
+            <div class="rounded-lg border border-white/10 overflow-hidden">
+              <div class="max-h-[500px] overflow-auto">
+                <table class="w-full text-left">
+                  <caption class="sr-only">Printable strings extracted from the original image file</caption>
+                  <thead>
+                    <tr class="bg-[#18181b]/70 text-[11px] font-mono text-zinc-400 uppercase tracking-wider border-b border-white/10">
+                      <th scope="col" class="py-2 px-3 w-28 font-normal">Indicator</th>
+                      <th scope="col" class="py-2 px-3 font-normal">String content</th>
+                    </tr>
+                  </thead>
+                  <tbody id="strings-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
         </div>
       </section>
 
@@ -443,8 +527,8 @@
             </div>
 
             <div class="flex items-center gap-2">
-              <span class="text-xs font-mono text-zinc-400">Filter:</span>
-              <select id="magnifier-enhancement-select" class="select-input">
+                <label for="magnifier-enhancement-select" class="text-xs font-mono text-zinc-400">Filter:</label>
+              <select id="magnifier-enhancement-select" aria-label="Magnifier enhancement filter" class="select-input">
                 <option value="none">Normal (Direct zoom)</option>
                 <option value="histeq">Histogram equalization (CDF flatten)</option>
                 <option value="contrast">Auto contrast (Dynamic range)</option>
@@ -509,12 +593,12 @@
             </div>
             <div class="flex items-center gap-2">
               <span class="text-xs font-mono text-zinc-400">Position:</span>
-              <input type="range" id="sweep-pos-slider" min="0" max="1" step="0.01" value="0.5" class="w-28">
+              <input type="range" id="sweep-pos-slider" aria-label="Luminance slice position" min="0" max="1" step="0.01" value="0.5" class="w-28">
               <span id="sweep-pos-val" class="text-xs font-mono text-white w-9">0.50</span>
             </div>
             <div class="flex items-center gap-2">
               <span class="text-xs font-mono text-zinc-400">Width:</span>
-              <input type="range" id="sweep-width-slider" min="8" max="128" step="1" value="32" class="w-28">
+              <input type="range" id="sweep-width-slider" aria-label="Luminance slice width" min="8" max="128" step="1" value="32" class="w-28">
               <span id="sweep-width-val" class="text-xs font-mono text-white w-8">32</span>
             </div>
           </div>
@@ -549,7 +633,7 @@
             </div>
             <div class="flex items-center gap-2">
               <span class="text-xs font-mono text-zinc-400">Gain:</span>
-              <input type="range" id="luminance-intensity-slider" min="1" max="16" step="0.5" value="2.0" class="w-32">
+              <input type="range" id="luminance-intensity-slider" aria-label="Gradient gain" min="1" max="16" step="0.5" value="2.0" class="w-32">
               <span id="luminance-intensity-val" class="text-xs font-mono text-white w-9">2.0</span>
             </div>
           </div>
@@ -578,7 +662,7 @@
           <div class="flex items-center gap-6">
             <div class="flex items-center gap-2">
               <span class="text-xs font-mono text-zinc-400">Amplitude:</span>
-              <input type="range" id="noise-amp-slider" min="1" max="30" step="0.5" value="5.0" class="w-32">
+              <input type="range" id="noise-amp-slider" aria-label="Noise residual amplitude" min="1" max="30" step="0.5" value="5.0" class="w-32">
               <span id="noise-amp-val" class="text-xs font-mono text-white w-10">5.0×</span>
             </div>
             <label class="flex items-center gap-2 text-xs font-mono text-zinc-300 cursor-pointer">
@@ -621,7 +705,7 @@
 
             <div class="flex items-center gap-2">
               <span class="text-xs font-mono text-zinc-400">Scale:</span>
-              <input type="range" id="ela-scale-slider" min="5" max="50" step="5" value="20" class="w-28">
+              <input type="range" id="ela-scale-slider" aria-label="ELA difference scale" min="5" max="50" step="5" value="20" class="w-28">
               <span id="ela-scale-val" class="text-xs font-mono text-white w-8">20×</span>
             </div>
           </div>
@@ -645,10 +729,10 @@
             </div>
             <canvas id="ela-canvas" class="rounded-lg max-w-full shadow-lg border border-white/10"></canvas>
             
-            <!-- Backend ELA Engine Anomaly Proofs (Output from Suite) -->
+            <!-- Browser ELA preview evidence -->
             <div id="ela-evidence-proof" class="w-full max-w-4xl hidden mt-6">
               <div class="text-left mb-3">
-                <span class="text-xs font-mono uppercase text-zinc-300 font-semibold">Backend multi-scale ELA detection maps:</span>
+                <span class="text-xs font-mono uppercase text-zinc-300 font-semibold">Browser ELA preview:</span>
               </div>
               <div id="ela-proof-gallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
             </div>
@@ -657,12 +741,12 @@
         </div>
       </section>
 
-      <!-- TECHNIQUE 7: SIFT KEYPOINTS & COPY-MOVE -->
+      <!-- TECHNIQUE 7: ORB KEYPOINTS & COPY-MOVE -->
       <section id="tab-keypoint" class="tab-content hidden flex-1 flex flex-col p-6 space-y-4">
         <div class="p-4 rounded-xl border border-white/10 bg-[#101014] flex items-center justify-between">
           <div>
-            <h3 class="text-sm font-semibold text-zinc-200">SIFT keypoint matching & copy-move analysis</h3>
-            <p class="text-xs text-zinc-400 mt-1">SIFT detects localized duplicate regions with coherent displacement vectors and geometric homography.</p>
+            <h3 id="keypoint-main-title" class="text-sm font-semibold text-zinc-200">ORB keypoint matching & copy-move candidates</h3>
+            <p id="keypoint-main-description" class="text-xs text-zinc-400 mt-1">Runs locally with OpenCV.js. Search for repeated regions or compare against an image added here. Both match views are exploratory and do not establish authenticity.</p>
           </div>
           <button class="btn-toggle-compare" data-tool="keypoint" title="Toggle Before/After Comparison Slider">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -674,20 +758,39 @@
 
         <div class="tool-viewport flex-1">
           <div id="tool-content-keypoint" class="w-full">
+            <div id="keypoint-input-panel" class="analysis-input-panel hidden" aria-labelledby="keypoint-input-title">
+              <div class="analysis-input-copy">
+                <h4 id="keypoint-input-title">Pairwise image matching</h4>
+                <p id="keypoint-input-description">Add a comparison image, then run the exploratory ORB match.</p>
+              </div>
+              <div class="analysis-input-controls">
+                <div id="keypoint-reference-controls" class="hidden analysis-reference-row">
+                  <button id="btn-upload-compare" type="button" class="btn-ribbon-upload">Add comparison image</button>
+                  <label for="keypoint-reference-select">Reference image</label>
+                  <select id="keypoint-reference-select" class="analysis-select" disabled>
+                    <option value="">No comparison image added</option>
+                  </select>
+                  <p id="keypoint-reference-status" class="analysis-input-hint" aria-live="polite">Pairwise comparison needs one reference image.</p>
+                  <button id="btn-run-pairwise" type="button" class="analysis-run-button" disabled>Run pairwise matching</button>
+                </div>
+              </div>
+              <input type="hidden" id="keypoint-mode" value="copy-move">
+              <input type="file" id="compare-file-input" class="hidden" accept="image/*">
+            </div>
             <div id="keypoint-evidence-gallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-3">Run full analysis or click ▶ in sidebar to generate SIFT vector proofs.</div>
+              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-3">Copy-move results appear after the automatic image analysis completes.</div>
             </div>
           </div>
           <div id="compare-mount-keypoint" class="w-full h-full hidden p-4"></div>
         </div>
       </section>
 
-      <!-- TECHNIQUE 8: PRNU SENSOR FINGERPRINT -->
+      <!-- TECHNIQUE 8: HIGH-PASS REFERENCE RESIDUALS -->
       <section id="tab-prnu" class="tab-content hidden flex-1 flex flex-col p-6 space-y-4">
         <div class="p-4 rounded-xl border border-white/10 bg-[#101014] flex items-center justify-between">
           <div>
-            <h3 class="text-sm font-semibold text-zinc-200">PRNU sensor pattern noise detection</h3>
-            <p class="text-xs text-zinc-400 mt-1">Photo-Response Non-Uniformity acts as an optical sensor fingerprint to verify source camera and detect spliced sensor blocks.</p>
+            <h3 class="text-sm font-semibold text-zinc-200">Experimental high-pass reference comparison</h3>
+            <p class="text-xs text-zinc-400 mt-1">Compares simple image residuals against dimension-matched references. This is not PRNU estimation and cannot verify camera source or locate splices.</p>
           </div>
           <button class="btn-toggle-compare" data-tool="prnu" title="Toggle Before/After Comparison Slider">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -699,8 +802,21 @@
 
         <div class="tool-viewport flex-1">
           <div id="tool-content-prnu" class="w-full">
+            <div class="analysis-input-panel" aria-labelledby="residual-input-title">
+              <div class="analysis-input-copy">
+                <h4 id="residual-input-title">Add reference images</h4>
+                <p>Use images from the same camera with matching dimensions. This experimental comparison needs at least one reference.</p>
+              </div>
+              <div class="analysis-input-controls">
+                <button id="btn-upload-prnu" type="button" class="btn-ribbon-upload">Add reference images</button>
+                <input type="file" id="ref-files-input" class="hidden" multiple accept="image/*">
+                <button id="btn-run-prnu" type="button" class="analysis-run-button" disabled>Run reference comparison</button>
+                <p id="prnu-reference-status" class="analysis-input-hint" aria-live="polite">No reference images added.</p>
+                <ul id="prnu-reference-list" class="analysis-reference-list"></ul>
+              </div>
+            </div>
             <div id="prnu-evidence-gallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-3">Upload camera reference frames via <strong class="text-white">+ PRNU Set</strong> and run analysis to build sensor fingerprint.</div>
+              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-3">Add a target image and at least one reference image to run the comparison.</div>
             </div>
           </div>
           <div id="compare-mount-prnu" class="w-full h-full hidden p-4"></div>
@@ -725,7 +841,7 @@
         <div class="tool-viewport flex-1">
           <div id="tool-content-shadow" class="w-full">
             <div id="shadow-evidence-gallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-3">Run full analysis or click ▶ in sidebar to generate shadow rose plots and light geometry proofs.</div>
+              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-3">Run the local heuristic scan to estimate solar position and visualize shadow-vector candidates.</div>
             </div>
           </div>
           <div id="compare-mount-shadow" class="w-full h-full hidden p-4"></div>
@@ -736,8 +852,8 @@
       <section id="tab-statistical" class="tab-content hidden flex-1 flex flex-col p-6 space-y-4">
         <div class="p-4 rounded-xl border border-white/10 bg-[#101014] flex items-center justify-between">
           <div>
-            <h3 class="text-sm font-semibold text-zinc-200">Statistical, 8x8 DCT block & 2D FFT frequency analysis</h3>
-            <p class="text-xs text-zinc-400 mt-1">Computes RGB histogram moments, 8x8 JPEG grid activity, and 2D Fourier power spectrum to uncover resampling grids.</p>
+            <h3 class="text-sm font-semibold text-zinc-200">Descriptive image statistics</h3>
+            <p class="text-xs text-zinc-400 mt-1">Summarizes channel distributions, luminance entropy, and local pixel differences. These measurements do not classify authenticity.</p>
           </div>
           <button class="btn-toggle-compare" data-tool="statistical" title="Toggle Before/After Comparison Slider">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -750,38 +866,10 @@
         <div class="tool-viewport flex-1">
           <div id="tool-content-statistical" class="w-full">
             <div id="statistical-evidence-gallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-3">Run full analysis or click ▶ in sidebar to generate statistical plots and frequency spectra.</div>
+              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-3">Descriptive statistics appear after image analysis completes.</div>
             </div>
           </div>
           <div id="compare-mount-statistical" class="w-full h-full hidden p-4"></div>
-        </div>
-      </section>
-
-      <!-- TECHNIQUE 11: STRINGS & DIGESTS -->
-      <section id="tab-strings" class="tab-content hidden flex-1 flex flex-col p-6 space-y-4">
-        <div class="p-4 rounded-xl border border-white/10 bg-[#101014] flex items-center justify-between">
-          <div>
-            <h3 class="text-sm font-semibold text-zinc-200">Binary string extraction & checksums</h3>
-            <p class="text-xs text-zinc-400">Scans file bytes for ASCII character sequences. Flags Photoshop, GIMP, Canva, and editing artifacts.</p>
-          </div>
-          <div class="flex items-center gap-3">
-            <input type="text" id="strings-search-input" placeholder="Filter strings..." class="text-xs px-2.5 py-1 rounded bg-[#18181b] border border-white/10 text-zinc-200 w-48 focus:outline-none focus:border-white">
-            <span id="strings-count-badge" class="px-2.5 py-1 rounded bg-[#202024] text-xs font-mono text-zinc-300 border border-white/10">0 strings</span>
-          </div>
-        </div>
-
-        <div class="rounded-xl border border-white/10 bg-[#101014] overflow-hidden flex-1">
-          <div class="max-h-[500px] overflow-y-auto">
-            <table class="w-full text-left">
-              <thead>
-                <tr class="bg-[#18181b]/70 text-[11px] font-mono text-zinc-400 uppercase tracking-wider border-b border-white/10">
-                  <th class="py-2 px-3 w-28 font-normal">Indicator</th>
-                  <th class="py-2 px-3 font-normal">String Content</th>
-                </tr>
-              </thead>
-              <tbody id="strings-tbody"></tbody>
-            </table>
-          </div>
         </div>
       </section>
 
@@ -793,13 +881,13 @@
             <p class="text-xs text-zinc-400">Download technical findings in Markdown or structured JSON.</p>
           </div>
           <div class="flex items-center gap-3">
-            <button id="btn-download-md" class="btn-ribbon-upload primary text-xs">Download Markdown (.md)</button>
-            <button id="btn-download-json" class="btn-ribbon-upload text-xs">Download JSON (.json)</button>
+            <button id="btn-download-md" class="btn-ribbon-upload primary text-xs" disabled>Download Markdown (.md)</button>
+            <button id="btn-download-json" class="btn-ribbon-upload text-xs" disabled>Download JSON (.json)</button>
           </div>
         </div>
 
         <div class="rounded-xl border border-white/10 bg-[#101014] p-4 flex-1">
-          <pre id="markdown-report-view" class="font-mono text-xs text-zinc-300 whitespace-pre-wrap max-h-[520px] overflow-y-auto">Run full analysis to view and export the forensic dossier.</pre>
+          <pre id="markdown-report-view" class="font-mono text-xs text-zinc-300 whitespace-pre-wrap max-h-[520px] overflow-y-auto">Open an image and run local analysis to create a report.</pre>
         </div>
       </section>
 
@@ -808,12 +896,15 @@
     <!-- =================================================================== -->
     <!-- 3. RIGHT SIDEBAR: "SELECTED TECHNIQUE FINDINGS"                     -->
     <!-- =================================================================== -->
-    <aside id="sidebar-findings" class="sidebar-findings">
+    <aside id="sidebar-findings" class="sidebar-findings is-open" tabindex="-1" aria-label="Detailed findings">
       <!-- Technique Header & Alert Status -->
       <div class="pb-3 border-b border-white/10">
         <div class="flex items-center justify-between mb-1">
           <span class="text-[10px] font-mono text-zinc-500 uppercase tracking-wider">Detailed Findings</span>
-          <span id="findings-selected-badge" class="text-[10px] px-2 py-0.5 rounded font-mono bg-[#202024] text-zinc-400">Ready</span>
+          <div class="flex items-center gap-2">
+            <span id="findings-selected-badge" class="text-[10px] px-2 py-0.5 rounded font-mono bg-[#202024] text-zinc-400">Ready</span>
+            <button class="sidebar-close" type="button" data-close-sidebar aria-label="Close findings">×</button>
+          </div>
         </div>
         <h3 id="findings-selected-title" class="text-sm font-semibold text-white truncate">Exif & Metadata</h3>
       </div>
@@ -835,7 +926,7 @@
           <p id="lightbox-subtitle" class="text-xs text-zinc-400 font-mono"></p>
         </div>
         <div class="flex items-center gap-3">
-          <button id="lightbox-close-btn" class="w-7 h-7 rounded-md bg-[#202024] hover:bg-[#27272a] text-zinc-300 flex items-center justify-center text-xs border border-white/10 transition">✕</button>
+          <button id="lightbox-close-btn" aria-label="Close evidence preview" class="w-7 h-7 rounded-md bg-[#202024] hover:bg-[#27272a] text-zinc-300 flex items-center justify-center text-xs border border-white/10 transition">✕</button>
         </div>
       </div>
       <img id="lightbox-img" src="" alt="Evidence fullsize" class="evidence-lightbox-img" />
@@ -851,8 +942,9 @@
   </div>
 
   <!-- Client Application Scripts -->
-  <script src="/static/js/forensic_canvas.js"></script>
-  <script src="/static/js/slider.js"></script>
-  <script src="/static/js/app.js"></script>
+  <script type="module" src="./js/forensic_canvas.js"></script>
+  <script type="module" src="./js/slider.js"></script>
+  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/local-mode.js"></script>
 </body>
 </html>

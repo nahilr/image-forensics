@@ -1,8 +1,11 @@
+import { inspectLocalFile } from "./local-inspector.js";
+import { clearLocalImages, listLocalImages, saveLocalImage } from "./local-store.js";
+
 /**
- * app.js - Digital Image Forensics Studio Main Client Orchestrator.
- * 
+ * app.js - Image Forensics Studio Main Client Orchestrator.
+ *
  * Features:
- * 1. Top Horizontal Session Image Ribbon (filmstrip of suspect, compare, and PRNU frames).
+ * 1. Top Horizontal Session Image Ribbon (filmstrip of suspect, compare, and reference frames).
  * 2. Active Image Selection from Ribbon driving all forensic techniques.
  * 3. Exif & Metadata first in sidebar and default active workspace.
  * 4. Universal Toggleable Before/After Comparison Slider embedded inside every forensic tool.
@@ -11,10 +14,14 @@
  */
 
 const state = {
-  sessionImages: [],         // Array of { session_id, filename, image_path, image_url, role, inspection }
+  sessionImages: [],         // Image File objects and derived inspection stay in IndexedDB on this device.
+  sessionId: null,
   currentImage: null,        // Currently active selected image item
+  keypointReferenceId: null,
   currentTaskId: null,
+  currentTaskSessionId: null,
   pollTimer: null,
+  pollInFlight: false,
   activeTab: "tab-metadata", // Exif & Metadata first & default!
   analysisResults: null,
   leafletMap: null,
@@ -35,10 +42,36 @@ const state = {
   elaQuality: 90,
   elaScale: 20,
   rawTags: {},
-  stringsData: null,
 };
 
 let sourceImgElement = null;
+let magnifierResizeObserver = null;
+let magnifierPointerInside = false;
+
+function showToast(message, type = "error", durationMs = 5000) {
+  const container = document.getElementById("toast-container") || createToastContainer();
+  const toast = document.createElement("div");
+  toast.className = `toast-notification toast-${type}`;
+  toast.innerHTML = `
+    <span class="toast-message">${escapeHtml(message)}</span>
+    <button class="toast-close" onclick="this.parentElement.remove()">✕</button>
+  `;
+  container.appendChild(toast);
+  // Trigger entrance animation
+  requestAnimationFrame(() => toast.classList.add("toast-visible"));
+  setTimeout(() => {
+    toast.classList.remove("toast-visible");
+    setTimeout(() => toast.remove(), 300);
+  }, durationMs);
+}
+
+function createToastContainer() {
+  const c = document.createElement("div");
+  c.id = "toast-container";
+  c.style.cssText = "position:fixed;top:16px;right:16px;z-index:10000;display:flex;flex-direction:column;gap:8px;pointer-events:none;";
+  document.body.appendChild(c);
+  return c;
+}
 
 // ---------------------------------------------------------------------------
 // 1. App Initialization
@@ -46,28 +79,168 @@ let sourceImgElement = null;
 
 document.addEventListener("DOMContentLoaded", async () => {
   initTabs();
+  initHomeNavigation();
   initRibbonUploads();
   initCompareButtons();
   initClientToolControls();
   initSearchFilters();
   initLightbox();
   initKeyboardShortcuts();
-  await checkHealth();
+  registerOfflineApp();
+  initClearLocalCase();
+  initSidebarDrawers();
+  switchTab(state.activeTab);
+  await restoreSession();
 });
 
-async function checkHealth() {
-  try {
-    const res = await fetch("/api/health");
-    const data = await res.json();
-    const badge = document.getElementById("health-badge");
-    if (badge && data.status === "ok") {
-      badge.innerHTML = `
-        <span class="status-dot"></span>
-        <span>OpenCV ${data.opencv_version} • ExifTool ${data.exiftool_available ? "Ready" : "Missing"}</span>
-      `;
+function initSidebarDrawers() {
+  const tools = document.getElementById("sidebar-tools");
+  const findings = document.getElementById("sidebar-findings");
+  const backdrop = document.getElementById("sidebar-backdrop");
+  const toolsToggle = document.getElementById("btn-toggle-tools");
+  const findingsToggle = document.getElementById("btn-toggle-findings");
+  const header = document.querySelector(".app-navbar");
+  const workspace = document.getElementById("center-stage");
+  const mobileLayout = window.matchMedia("(max-width: 900px)");
+  let activeMobileDrawer = null;
+  let desktopFindingsOpen = !mobileLayout.matches && findings?.classList.contains("is-open");
+  if (mobileLayout.matches) findings?.classList.remove("is-open");
+
+  const setExpanded = (button, expanded) => {
+    if (!button) return;
+    button.setAttribute("aria-expanded", String(expanded));
+    if (button === findingsToggle) {
+      const actionLabel = `${expanded ? "Close" : "Open"} findings sidebar`;
+      button.setAttribute("aria-label", actionLabel);
+      button.title = actionLabel;
     }
-  } catch (err) {
-    console.warn("Health check error:", err);
+  };
+  setExpanded(findingsToggle, desktopFindingsOpen);
+  const closeDrawers = (restoreFocus = false) => {
+    const previous = activeMobileDrawer;
+    activeMobileDrawer = null;
+    tools?.classList.remove("is-mobile-open");
+    findings?.classList.remove("is-mobile-open", "is-open");
+    [tools, findings].forEach((panel) => {
+      panel?.removeAttribute("role");
+      panel?.removeAttribute("aria-modal");
+      if (panel) panel.inert = false;
+    });
+    if (header) header.inert = false;
+    if (workspace) workspace.inert = false;
+    backdrop && (backdrop.hidden = true);
+    setExpanded(toolsToggle, false);
+    setExpanded(findingsToggle, false);
+    if (!mobileLayout.matches) desktopFindingsOpen = false;
+    if (restoreFocus) {
+      const trigger = previous === "sidebar-tools" ? toolsToggle : findingsToggle;
+      trigger?.focus();
+    }
+  };
+
+  const openMobileDrawer = (panel, trigger) => {
+    closeDrawers(false);
+    activeMobileDrawer = panel.id;
+    panel.classList.add("is-mobile-open");
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-modal", "true");
+    panel.inert = false;
+    if (header) header.inert = true;
+    if (workspace) workspace.inert = true;
+    const otherPanel = panel === tools ? findings : tools;
+    if (otherPanel) otherPanel.inert = true;
+    if (backdrop) backdrop.hidden = false;
+    setExpanded(trigger, true);
+    panel.querySelector("[data-close-sidebar]")?.focus();
+  };
+
+  toolsToggle?.addEventListener("click", () => {
+    if (activeMobileDrawer === tools?.id) closeDrawers(true);
+    else if (tools) openMobileDrawer(tools, toolsToggle);
+  });
+
+  findingsToggle?.addEventListener("click", () => {
+    if (mobileLayout.matches) {
+      if (activeMobileDrawer === findings?.id) closeDrawers(true);
+      else if (findings) openMobileDrawer(findings, findingsToggle);
+      return;
+    }
+    const isOpen = findings?.classList.toggle("is-open") || false;
+    desktopFindingsOpen = isOpen;
+    setExpanded(findingsToggle, isOpen);
+  });
+
+  mobileLayout.addEventListener("change", () => {
+    if (activeMobileDrawer) closeDrawers(false);
+    if (mobileLayout.matches) {
+      findings?.classList.remove("is-open");
+      setExpanded(findingsToggle, false);
+    } else {
+      findings?.classList.toggle("is-open", desktopFindingsOpen);
+      setExpanded(findingsToggle, desktopFindingsOpen);
+    }
+  });
+
+  backdrop?.addEventListener("click", () => closeDrawers(true));
+  document.querySelectorAll("[data-close-sidebar]").forEach((button) => {
+    button.addEventListener("click", () => closeDrawers(true));
+  });
+  tools?.querySelectorAll(".nav-tab").forEach((tab) => {
+    tab.addEventListener("click", (event) => {
+      if (activeMobileDrawer === tools.id) closeDrawers(true);
+    });
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && (activeMobileDrawer || findings?.classList.contains("is-open"))) {
+      closeDrawers(true);
+      return;
+    }
+    if (event.key === "Tab" && activeMobileDrawer) {
+      const panel = document.getElementById(activeMobileDrawer);
+      const focusable = [...(panel?.querySelectorAll("button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), summary, [tabindex='0']") || [])]
+        .filter((element) => element.getClientRects().length > 0);
+      if (!focusable.length) {
+        event.preventDefault();
+        panel?.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+  });
+  mobileLayout.addEventListener("change", () => closeDrawers(false));
+  window.closeSidebarDrawers = closeDrawers;
+}
+
+async function registerOfflineApp() {
+  const status = document.getElementById("task-status");
+  const updateStatus = () => {
+    if (status) status.textContent = `${navigator.onLine ? "Online" : "Offline"} · images stay on this device`;
+  };
+  window.addEventListener("online", updateStatus);
+  window.addEventListener("offline", updateStatus);
+  if (import.meta.env.DEV) {
+    if (status) status.textContent = "Development preview · build the app to prepare its offline cache";
+    return;
+  }
+  if (!("serviceWorker" in navigator)) {
+    if (status) status.textContent = "Local processing · offline app caching is not supported by this browser";
+    return;
+  }
+  try {
+    await navigator.serviceWorker.register("./sw.js", { scope: "./" });
+    await navigator.serviceWorker.ready;
+    if (status) status.textContent = `Offline ready · ${navigator.onLine ? "online" : "offline"} · images stay on this device`;
+  } catch (error) {
+    console.warn("Offline cache could not be registered:", error);
+    if (status) status.textContent = "Local processing · offline cache could not be prepared";
   }
 }
 
@@ -78,26 +251,94 @@ async function checkHealth() {
 function initTabs() {
   const tabs = document.querySelectorAll(".nav-tab");
   tabs.forEach((tab) => {
+    tab.type = "button";
+    const modeSuffix = tab.dataset.analysisMode ? `-${tab.dataset.analysisMode}` : "";
+    tab.id = tab.id || (`nav-${tab.dataset.target}${modeSuffix}`);
+    if (tab.classList.contains("active")) tab.setAttribute("aria-current", "page");
     tab.addEventListener("click", () => {
       const targetId = tab.dataset.target;
+      if (tab.dataset.analysisMode) {
+        const modeSelect = document.getElementById("keypoint-mode");
+        if (modeSelect) modeSelect.value = tab.dataset.analysisMode;
+        refreshAdvancedInputControls();
+      }
       switchTab(targetId);
+      const keypointAnalysis = state.analysisResults?.analyses?.keypoint;
+      if (targetId === "tab-keypoint" && tab.dataset.analysisMode === "copy-move" && state.currentImage && keypointAnalysis?.metrics?.mode === "pairwise") {
+        window.runSingleTechnique?.("keypoint-copy-move", event);
+      }
     });
   });
 }
 
+function initHomeNavigation() {
+  document.getElementById("brand-home-link")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    window.closeSidebarDrawers?.(false);
+    switchTab("tab-home");
+  });
+  document.getElementById("home-open-image")?.addEventListener("click", () => {
+    document.getElementById("file-input")?.click();
+  });
+  document.getElementById("workspace-empty-open")?.addEventListener("click", () => {
+    document.getElementById("file-input")?.click();
+  });
+  document.getElementById("home-continue")?.addEventListener("click", () => switchTab("tab-metadata"));
+  document.querySelectorAll("[data-home-target]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (button.dataset.homeMode) {
+        const mode = document.getElementById("keypoint-mode");
+        if (mode) mode.value = button.dataset.homeMode;
+        refreshAdvancedInputControls();
+      }
+      switchTab(button.dataset.homeTarget);
+      const keypointAnalysis = state.analysisResults?.analyses?.keypoint;
+      if (button.dataset.homeTarget === "tab-keypoint" && button.dataset.homeMode === "copy-move" && state.currentImage && keypointAnalysis?.metrics?.mode === "pairwise") {
+        window.runSingleTechnique?.("keypoint-copy-move");
+      }
+    });
+  });
+}
+
+function updateWorkspaceEmptyState() {
+  const needsTarget = !state.currentImage && state.activeTab !== "tab-home";
+  const emptyState = document.getElementById("workspace-empty-state");
+  const title = document.getElementById("workspace-empty-title");
+  const description = document.getElementById("workspace-empty-description");
+  const titles = {
+    "tab-metadata": "Add a target image",
+    "tab-export": "Open an image to create a report",
+  };
+  document.body.classList.toggle("no-target", needsTarget);
+  emptyState?.classList.toggle("hidden", !needsTarget);
+  if (title) title.textContent = titles[state.activeTab] || "Add a target image";
+  if (description) description.textContent = state.activeTab === "tab-export"
+    ? "The report download becomes available after the local analysis finishes."
+    : "Open an image to enable this tool. The standard analysis set runs automatically on this device.";
+}
+
 function switchTab(targetId) {
   state.activeTab = targetId;
+  document.body.classList.toggle("home-active", targetId === "tab-home");
+  updateWorkspaceEmptyState();
 
   document.querySelectorAll(".nav-tab").forEach((t) => {
-    t.classList.toggle("active", t.dataset.target === targetId);
+    const modeMatches = !t.dataset.analysisMode || t.dataset.analysisMode === (document.getElementById("keypoint-mode")?.value || "copy-move");
+    const isActive = t.dataset.target === targetId && modeMatches;
+    t.classList.toggle("active", isActive);
+    if (isActive) t.setAttribute("aria-current", "page");
+    else t.removeAttribute("aria-current");
   });
 
   document.querySelectorAll(".tab-content").forEach((c) => {
     c.classList.toggle("hidden", c.id !== targetId);
   });
+  if (targetId === "tab-home") renderHomePage();
 
   // Tab-specific redraw triggers
-  if (targetId === "tab-level-sweep") {
+  if (targetId === "tab-magnifier" && state.currentImage && state.magnifierLockPos) {
+    renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
+  } else if (targetId === "tab-level-sweep") {
     renderLevelSweep();
   } else if (targetId === "tab-luminance") {
     renderLuminanceGradient();
@@ -114,13 +355,33 @@ function switchTab(targetId) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Ribbon Uploads & Session Filmstrip
+// 3. Local file intake & case filmstrip
 // ---------------------------------------------------------------------------
 
 function initRibbonUploads() {
   const suspectInput = document.getElementById("file-input");
   const compareInput = document.getElementById("compare-file-input");
   const prnuInput = document.getElementById("ref-files-input");
+  const modeInput = document.getElementById("keypoint-mode");
+
+  document.getElementById("btn-upload-compare")?.addEventListener("click", () => compareInput?.click());
+  document.getElementById("btn-upload-prnu")?.addEventListener("click", () => prnuInput?.click());
+  document.getElementById("btn-run-pairwise")?.addEventListener("click", (event) => window.runSingleTechnique?.("keypoint-pairwise", event));
+  document.getElementById("btn-run-prnu")?.addEventListener("click", (event) => window.runSingleTechnique?.("prnu", event));
+  modeInput?.addEventListener("change", refreshAdvancedInputControls);
+  document.getElementById("keypoint-reference-select")?.addEventListener("change", (event) => {
+    state.keypointReferenceId = event.currentTarget.value || null;
+    refreshAdvancedInputControls();
+    renderSelectedTechniqueFindings(state.activeTab);
+  });
+  modeInput?.addEventListener("change", () => {
+    document.querySelectorAll('.nav-tab[data-target="tab-keypoint"]').forEach((tab) => {
+      const active = tab.dataset.analysisMode === modeInput.value;
+      tab.classList.toggle("active", active && state.activeTab === "tab-keypoint");
+      if (active && state.activeTab === "tab-keypoint") tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+    });
+  });
 
   if (suspectInput) {
     suspectInput.addEventListener("change", async () => {
@@ -149,106 +410,287 @@ function initRibbonUploads() {
     });
   }
 
-  // Global window drag & drop
-  window.addEventListener("dragover", (e) => e.preventDefault());
+  // A multiple-file drop uses the first image as target and the rest as reference images.
+  window.addEventListener("dragover", (e) => {
+    if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+  });
   window.addEventListener("drop", async (e) => {
+    if (!e.dataTransfer?.files?.length) return;
     e.preventDefault();
-    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const files = Array.from(e.dataTransfer.files);
-      if (files.length === 1) {
-        await handleUpload(files[0], "suspect");
-      } else {
-        await handleUploadBatch(files, "prnu");
-      }
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length > 1) {
+      showToast("Open one target image here. Add comparison and reference images inside their analysis panels.", "warning");
+      return;
     }
+    await handleUpload(files[0], "suspect");
   });
 }
 
 async function handleUpload(file, role = "suspect") {
-  setLoadingState(true, `Uploading ${file.name} (${role})...`);
-  const formData = new FormData();
-  formData.append("file", file);
-  formData.append("role", role);
-  if (state.currentImage?.session_id) {
-    formData.append("session_id", state.currentImage.session_id);
+  if (role !== "suspect" && !state.sessionImages.some((item) => item.role === "suspect")) {
+    showToast("Choose a target image before adding comparison or noise references.", "warning");
+    return false;
   }
-
+  setLoadingState(true, `Inspecting ${file.name} locally...`);
   try {
-    const res = await fetch("/api/upload", {
-      method: "POST",
-      body: formData,
-    });
-    if (!res.ok) throw new Error("Upload failed with status " + res.status);
-    const data = await res.json();
-    processUploadResponse(data, role);
+    const item = await makeLocalImageItem(file, role);
+    await saveLocalImage(item);
+    state.sessionImages.push(item);
+    if (role === "compare") state.keypointReferenceId = item.id;
+    state.sessionId = "local-case";
+    if (!state.currentImage || role === "suspect") selectSessionImage(item);
+    else renderRibbon();
+    refreshAdvancedInputControls();
+    renderSelectedTechniqueFindings(state.activeTab);
+    return true;
   } catch (err) {
-    alert("Upload error: " + err.message);
+    showToast("Local inspection error: " + err.message);
+    return false;
   } finally {
     setLoadingState(false);
   }
 }
 
 async function handleUploadBatch(files, role = "prnu") {
-  setLoadingState(true, `Uploading ${files.length} reference frame(s)...`);
-  const formData = new FormData();
-  for (const f of files) {
-    formData.append("files", f);
+  if (!state.sessionImages.some((item) => item.role === "suspect")) {
+    showToast("Choose a target image before adding comparison or noise references.", "warning");
+    return false;
   }
-  formData.append("role", role);
-  if (state.currentImage?.session_id) {
-    formData.append("session_id", state.currentImage.session_id);
-  }
-
+  setLoadingState(true, `Inspecting ${files.length} image(s) locally...`);
   try {
-    const res = await fetch("/api/upload", {
-      method: "POST",
-      body: formData,
-    });
-    if (!res.ok) throw new Error("Batch upload failed with status " + res.status);
-    const data = await res.json();
-    processUploadResponse(data, role);
+    for (const file of files) {
+      const item = await makeLocalImageItem(file, role);
+      await saveLocalImage(item);
+      state.sessionImages.push(item);
+    }
+    state.sessionId = "local-case";
+    renderRibbon();
+    refreshAdvancedInputControls();
+    renderSelectedTechniqueFindings(state.activeTab);
+    return true;
   } catch (err) {
-    alert("Upload error: " + err.message);
+    showToast("Local inspection error: " + err.message);
+    return false;
   } finally {
     setLoadingState(false);
   }
 }
 
-function processUploadResponse(data, defaultRole) {
-  const items = data.items || [{
-    session_id: data.session_id,
-    filename: data.filename,
-    image_path: data.image_path,
-    image_url: data.image_url,
-    role: data.role || defaultRole,
-    inspection: data.inspection,
-  }];
+function refreshAdvancedInputControls() {
+  const mode = document.getElementById("keypoint-mode")?.value || "copy-move";
+  const pairwiseMode = mode === "pairwise";
+  const keypointTitle = document.getElementById("keypoint-main-title");
+  const keypointDescription = document.getElementById("keypoint-main-description");
+  const keypointInputPanel = document.getElementById("keypoint-input-panel");
+  const keypointInputTitle = document.getElementById("keypoint-input-title");
+  const keypointInputDescription = document.getElementById("keypoint-input-description");
+  if (keypointTitle) keypointTitle.textContent = pairwiseMode ? "Pairwise ORB image matching" : "ORB keypoint matching & copy-move candidates";
+  if (keypointDescription) keypointDescription.textContent = pairwiseMode
+    ? "Compare this target with an image added here. ORB matches are exploratory and do not verify shared geometry or authenticity."
+    : "Runs locally with OpenCV.js. Search this image for repeated regions; candidates are exploratory and do not establish authenticity.";
+  keypointInputPanel?.classList.toggle("hidden", !pairwiseMode);
+  if (keypointInputTitle) keypointInputTitle.textContent = pairwiseMode ? "Add a comparison image" : "Copy-move search";
+  if (keypointInputDescription) keypointInputDescription.textContent = pairwiseMode
+    ? "Choose a reference image and run the exploratory ORB match."
+    : "Repeated-region search runs automatically with the single-image analysis.";
+  const pairwiseControls = document.getElementById("keypoint-reference-controls");
+  const compareSelect = document.getElementById("keypoint-reference-select");
+  const compareStatus = document.getElementById("keypoint-reference-status");
+  const compareButton = document.getElementById("btn-upload-compare");
+  const pairwiseRunButton = document.getElementById("btn-run-pairwise");
+  const compareItems = state.sessionImages.filter((item) => item.role === "compare");
 
-  items.forEach((item) => {
-    const exists = state.sessionImages.find(
-      (img) => img.image_path === item.image_path || img.image_url === item.image_url
-    );
-    if (!exists) {
-      state.sessionImages.push(item);
-    }
+  pairwiseControls?.classList.toggle("hidden", mode !== "pairwise");
+  document.querySelectorAll('.nav-tab[data-target="tab-keypoint"]').forEach((tab) => {
+    const active = state.activeTab === "tab-keypoint" && tab.dataset.analysisMode === mode;
+    tab.classList.toggle("active", active);
+    if (active) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
   });
-
-  const sessionDisp = document.getElementById("session-id-display");
-  if (sessionDisp && data.session_id) {
-    sessionDisp.textContent = data.session_id;
+  if (compareSelect) {
+    const current = compareItems.find((item) => item.id === state.keypointReferenceId);
+    const selected = current || compareItems.at(-1) || null;
+    state.keypointReferenceId = selected?.id || null;
+    compareSelect.replaceChildren();
+    if (!compareItems.length) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "No comparison image added";
+      compareSelect.append(option);
+      compareSelect.value = "";
+      compareSelect.disabled = true;
+    } else {
+      for (const item of compareItems) {
+        const option = document.createElement("option");
+        option.value = item.id;
+        option.textContent = item.filename;
+        compareSelect.append(option);
+      }
+      compareSelect.disabled = false;
+      compareSelect.value = selected.id;
+    }
+  }
+  if (compareStatus) {
+    compareStatus.textContent = compareItems.length
+      ? `${compareItems.length} comparison image${compareItems.length === 1 ? "" : "s"} available. Pairwise matching is exploratory.`
+      : state.currentImage ? "Add a comparison image to run pairwise matching." : "Choose a target image before adding a comparison.";
+  }
+  if (compareButton) compareButton.disabled = !state.currentImage;
+  if (pairwiseRunButton) pairwiseRunButton.disabled = !state.currentImage || !compareItems.some((item) => item.id === state.keypointReferenceId);
+  const keypointAnalysis = state.analysisResults?.analyses?.keypoint;
+  const analysisIsPairwise = keypointAnalysis?.metrics?.mode === "pairwise";
+  if (keypointAnalysis && analysisIsPairwise !== pairwiseMode) {
+    const gallery = document.getElementById("keypoint-evidence-gallery");
+    if (gallery) {
+      const emptyState = document.createElement("div");
+      emptyState.className = "p-8 text-center text-xs font-mono text-zinc-500 col-span-3";
+      emptyState.textContent = pairwiseMode
+        ? "Add a comparison image and run pairwise matching."
+        : "Copy-move results appear here after the next analysis run.";
+      gallery.replaceChildren(emptyState);
+    }
+    if (state.activeTab === "tab-keypoint") renderSelectedTechniqueFindings("tab-keypoint");
   }
 
-  // If upload was suspect or no image is currently active, select it as target
-  const suspectItem = items.find((i) => i.role === "suspect") || items[0];
-  if (!state.currentImage || defaultRole === "suspect") {
-    selectSessionImage(suspectItem);
-  } else {
+  const noiseItems = state.sessionImages.filter((item) => item.role === "prnu");
+  const noiseStatus = document.getElementById("prnu-reference-status");
+  const noiseList = document.getElementById("prnu-reference-list");
+  const noiseButton = document.getElementById("btn-upload-prnu");
+  const noiseRunButton = document.getElementById("btn-run-prnu");
+  const targetDimensions = state.currentImage?.inspection?.metadata?.dimensions;
+  const matchingNoiseItems = targetDimensions
+    ? noiseItems.filter((item) => {
+      const dimensions = item.inspection?.metadata?.dimensions;
+      return dimensions?.width === targetDimensions.width && dimensions?.height === targetDimensions.height;
+    })
+    : [];
+  if (noiseStatus) noiseStatus.textContent = !state.currentImage
+    ? "Choose a target image first."
+    : !noiseItems.length
+      ? "No reference images added."
+      : matchingNoiseItems.length
+        ? `${matchingNoiseItems.length} dimension-matched reference image${matchingNoiseItems.length === 1 ? "" : "s"} available.`
+        : "No references match this target’s dimensions. Add images with the same dimensions.";
+  if (noiseList) {
+    noiseList.replaceChildren();
+    for (const item of noiseItems) {
+      const li = document.createElement("li");
+      const dims = item.inspection?.metadata?.dimensions;
+      li.textContent = dims ? `${item.filename} · ${dims.width} × ${dims.height}` : item.filename;
+      noiseList.append(li);
+    }
+  }
+  if (noiseButton) noiseButton.disabled = !state.currentImage;
+  if (noiseRunButton) noiseRunButton.disabled = !state.currentImage || matchingNoiseItems.length === 0;
+}
+
+async function makeLocalImageItem(file, role) {
+  const inspection = await inspectLocalFile(file, (percent) => {
+    announceStatus(`Hashing ${file.name}: ${percent}%`);
+  });
+  const id = crypto.randomUUID();
+  return {
+    id,
+    session_id: "local-case",
+    filename: file.name,
+    file,
+    image_path: id,
+    image_url: URL.createObjectURL(file),
+    role,
+    inspection,
+  };
+}
+
+async function restoreSession() {
+  try {
+    state.sessionImages = await listLocalImages();
+    if (state.sessionImages.length === 0) return;
+    state.sessionId = "local-case";
+    const target = state.sessionImages.find((item) => item.role === "suspect");
+    if (target) selectSessionImage(target);
+    refreshAdvancedInputControls();
+    const display = document.getElementById("session-id-display");
+    if (display) display.textContent = "Saved on this device";
     renderRibbon();
+  } catch (error) {
+    console.warn("Could not restore local case images:", error);
+    showToast("This browser could not open local case storage. The selected image will not persist after closing the page.", "warning", 8000);
   }
 }
 
+function initClearLocalCase() {
+  document.getElementById("btn-clear-local")?.addEventListener("click", async () => {
+    if (!window.confirm("Remove all images stored for this case from this browser? This cannot be undone.")) return;
+    Array.from(state.comparingTools).forEach((toolKey) => toggleToolComparison(toolKey));
+    try {
+      await clearLocalImages();
+    } catch (error) {
+      showToast("Could not clear local case storage: " + (error.message || String(error)));
+      return;
+    }
+    for (const item of state.sessionImages) URL.revokeObjectURL(item.image_url);
+    for (const entry of Object.values(state.analysisResults?.analyses || {})) {
+      for (const evidence of entry.evidence_files || []) if (evidence.local && evidence.url) URL.revokeObjectURL(evidence.url);
+    }
+    state.sessionImages = [];
+    state.currentImage = null;
+    state.sessionId = null;
+    state.analysisResults = null;
+    state.keypointReferenceId = null;
+    state.rawTags = {};
+    state.localAnalysisRunToken = crypto.randomUUID();
+    const keypointMode = document.getElementById("keypoint-mode");
+    if (keypointMode) keypointMode.value = "copy-move";
+    if (state.pollTimer) clearInterval(state.pollTimer);
+    state.pollTimer = null;
+    state.currentTaskId = null;
+    if (sourceImgElement) sourceImgElement.src = "";
+    document.getElementById("btn-run-all")?.setAttribute("disabled", "");
+    renderRibbon();
+    refreshAdvancedInputControls();
+    resetResultsView();
+    updateLeftSidebarAlerts({});
+    document.getElementById("quick-metadata-tbody")?.replaceChildren();
+    document.getElementById("raw-metadata-tbody")?.replaceChildren();
+    renderFileDigests({});
+    renderStringsTab({});
+    document.querySelectorAll("#center-stage canvas").forEach((canvas) => {
+      canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+    });
+    document.getElementById("metadata-empty-notice")?.classList.remove("hidden");
+    document.getElementById("metadata-content-container")?.classList.add("hidden");
+    const map = document.getElementById("leaflet-map");
+    if (map) map.textContent = "No image selected.";
+    switchTab("tab-home");
+    announceStatus("Local case cleared.");
+  });
+}
+
 function selectSessionImage(item) {
+  if (item.role !== "suspect") {
+    announceStatus("Reference images cannot be selected as the analysis target. Open or select a target image.");
+    return;
+  }
+  if (state.currentImage?.id === item.id) return;
+  const isNewTarget = state.currentImage?.id !== item.id;
   state.currentImage = item;
+  updateWorkspaceEmptyState();
+  if (isNewTarget) {
+    const keypointMode = document.getElementById("keypoint-mode");
+    if (keypointMode) keypointMode.value = "copy-move";
+  }
+  refreshAdvancedInputControls();
+  state.sessionId = item.session_id;
+  if (state.pollTimer) clearInterval(state.pollTimer);
+  state.pollTimer = null;
+  state.currentTaskId = null;
+  state.currentTaskSessionId = null;
+  state.pollInFlight = false;
+  const runButton = document.getElementById("btn-run-all");
+  if (runButton) runButton.disabled = false;
+  for (const entry of Object.values(state.analysisResults?.analyses || {})) {
+    for (const evidence of entry.evidence_files || []) if (evidence.local && evidence.url) URL.revokeObjectURL(evidence.url);
+  }
   state.analysisResults = null;
   state.cachedHistogram = null;
   state.magnifierLocked = false;
@@ -262,17 +704,26 @@ function selectSessionImage(item) {
 
   renderRibbon();
   applyLoadedImage(item);
+  if (isNewTarget) window.runSingleImageAnalyses?.();
+}
+
+function announceStatus(message) {
+  const status = document.getElementById("task-status");
+  if (status) status.textContent = message;
 }
 
 function renderRibbon() {
   const strip = document.getElementById("ribbon-filmstrip");
   const emptyHint = document.getElementById("ribbon-empty-hint");
+  const clearButton = document.getElementById("btn-clear-local");
   if (!strip) return;
+  if (clearButton) clearButton.disabled = state.sessionImages.length === 0;
 
   if (state.sessionImages.length === 0) {
     if (emptyHint) emptyHint.classList.remove("hidden");
     strip.innerHTML = "";
     if (emptyHint) strip.appendChild(emptyHint);
+    if (state.activeTab === "tab-home") renderHomePage();
     return;
   }
 
@@ -280,26 +731,32 @@ function renderRibbon() {
   strip.innerHTML = "";
 
   state.sessionImages.forEach((item) => {
-    const card = document.createElement("div");
+    const card = document.createElement("button");
+    card.type = "button";
     const isActive = state.currentImage && state.currentImage.image_path === item.image_path;
     card.className = `ribbon-card ${isActive ? "active" : ""}`;
-    card.title = `${item.filename} (${item.role})\nClick to set as active target image for analysis`;
+    card.title = item.role === "suspect"
+      ? item.filename + " (target)\nSelect as the active analysis target"
+      : item.filename + " (" + item.role + ")\nReference images are not analysis targets";
+    card.setAttribute("aria-label", item.filename + ", " + item.role + (isActive ? ", active target" : ""));
+    card.setAttribute("aria-pressed", String(Boolean(isActive)));
 
     const meta = item.inspection?.metadata || {};
     const dimsStr = meta.dimensions ? `${meta.dimensions.width}×${meta.dimensions.height}` : (meta.format || "IMG");
 
-    const roleBadgeClass = item.role === "suspect" ? "ribbon-badge-suspect" : (item.role === "compare" ? "ribbon-badge-compare" : "ribbon-badge-prnu");
-    const roleLabel = item.role === "suspect" ? "Target" : (item.role === "compare" ? "Compare" : "PRNU");
+    const roleBadgeClass = item.role === "compare" ? "ribbon-badge-compare" : "ribbon-badge-prnu";
+    const roleLabel = item.role === "compare" ? "Compare" : "Noise ref";
+    const roleBadge = item.role === "suspect" ? "" : `<span class="ribbon-badge ${roleBadgeClass}">${roleLabel}</span>`;
 
     card.innerHTML = `
       <img src="${item.image_url}" alt="${escapeHtml(item.filename)}" class="ribbon-thumb" />
-      <div class="ribbon-meta">
+      <span class="ribbon-meta">
         <span class="ribbon-name">${escapeHtml(item.filename)}</span>
-        <div class="ribbon-sub">
-          <span class="ribbon-badge ${roleBadgeClass}">${roleLabel}</span>
+        <span class="ribbon-sub">
+          ${roleBadge}
           <span>${dimsStr}</span>
-        </div>
-      </div>
+        </span>
+      </span>
     `;
 
     card.addEventListener("click", () => {
@@ -308,6 +765,69 @@ function renderRibbon() {
 
     strip.appendChild(card);
   });
+  if (state.activeTab === "tab-home") renderHomePage();
+}
+
+function renderHomePage() {
+  const activeImage = state.currentImage;
+  const targetImages = state.sessionImages.filter((item) => item.role === "suspect");
+  const referenceCount = state.sessionImages.length - targetImages.length;
+  const count = document.getElementById("home-session-count");
+  const empty = document.getElementById("home-case-empty");
+  const current = document.getElementById("home-case-active");
+  const resume = document.getElementById("home-continue");
+  const recent = document.getElementById("home-recent-images");
+  const recentEmpty = document.getElementById("home-recent-empty");
+
+  if (count) count.textContent = targetImages.length
+    ? `${targetImages.length} target${targetImages.length === 1 ? "" : "s"}${referenceCount ? ` · ${referenceCount} reference${referenceCount === 1 ? "" : "s"}` : ""}`
+    : "No images";
+  empty?.classList.toggle("hidden", Boolean(activeImage));
+  current?.classList.toggle("hidden", !activeImage);
+  if (resume) resume.disabled = !activeImage;
+  if (activeImage) {
+    const dims = activeImage.inspection?.metadata?.dimensions;
+    const size = activeImage.file?.size;
+    const detailParts = [];
+    if (dims) detailParts.push(`${dims.width} × ${dims.height}`);
+    if (size) detailParts.push(`${(size / (1024 * 1024)).toFixed(1)} MB`);
+    const filename = document.getElementById("home-active-filename");
+    const details = document.getElementById("home-active-details");
+    if (filename) filename.textContent = activeImage.filename;
+    if (details) details.textContent = detailParts.join(" · ") || "Target image ready for review";
+  }
+
+  if (!recent) return;
+  recent.replaceChildren();
+  const recentTargets = targetImages.slice(-4).reverse();
+  recentEmpty?.classList.toggle("hidden", recentTargets.length > 0);
+  for (const item of recentTargets) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `home-recent-card${item.id === activeImage?.id ? " is-current" : ""}`;
+    card.setAttribute("aria-pressed", String(item.id === activeImage?.id));
+    const image = document.createElement("img");
+    image.src = item.image_url;
+    image.alt = "";
+    image.loading = "lazy";
+    const copy = document.createElement("span");
+    copy.className = "home-recent-copy";
+    const title = document.createElement("strong");
+    title.textContent = item.filename;
+    const subtitle = document.createElement("small");
+    const dims = item.inspection?.metadata?.dimensions;
+    subtitle.textContent = dims ? `${dims.width} × ${dims.height}` : "Target image";
+    copy.append(title, subtitle);
+    const action = document.createElement("span");
+    action.className = "home-recent-action";
+    action.textContent = item.id === activeImage?.id ? "Current" : "Open";
+    card.append(image, copy, action);
+    card.addEventListener("click", () => {
+      selectSessionImage(item);
+      switchTab("tab-metadata");
+    });
+    recent.append(card);
+  }
 }
 
 function applyLoadedImage(item) {
@@ -336,9 +856,9 @@ function applyLoadedImage(item) {
   state.rawTags = meta.raw_tags || {};
   renderRawMetadataTable(state.rawTags);
 
-  // Render Strings tab
-  state.stringsData = item.inspection?.strings || {};
-  renderStringsTab(state.stringsData);
+  // Render embedded strings and original-file digests inside the metadata view.
+  renderFileDigests(meta.hashes || {});
+  renderStringsTab(item.inspection?.strings || {});
 
   // Reset analysis results view & sidebar alerts
   resetResultsView();
@@ -365,7 +885,7 @@ function initCompareButtons() {
 
 async function toggleToolComparison(toolKey) {
   if (!state.currentImage) {
-    alert("Please upload or select an image from the top ribbon first.");
+    showToast("Please open or select an image from the top ribbon first.", "warning");
     return;
   }
 
@@ -403,7 +923,7 @@ async function toggleToolComparison(toolKey) {
     } else if (toolKey === "keypoint") {
       const proofImg = toolContent.querySelector("img");
       proofDataUrl = proofImg ? proofImg.src : state.currentImage.image_url;
-      label = "SIFT Keypoint Homography";
+      label = "ORB Copy-Move Candidates";
     } else if (toolKey === "statistical") {
       const proofImg = toolContent.querySelector("img");
       proofDataUrl = proofImg ? proofImg.src : state.currentImage.image_url;
@@ -415,7 +935,7 @@ async function toggleToolComparison(toolKey) {
     } else if (toolKey === "prnu") {
       const proofImg = toolContent.querySelector("img");
       proofDataUrl = proofImg ? proofImg.src : state.currentImage.image_url;
-      label = "PRNU Sensor Fingerprint";
+      label = "Experimental Reference Residuals";
     } else if (toolKey === "shadow") {
       const proofImg = toolContent.querySelector("img");
       proofDataUrl = proofImg ? proofImg.src : state.currentImage.image_url;
@@ -431,7 +951,7 @@ async function toggleToolComparison(toolKey) {
 
     let slider = state.activeSliders[toolKey];
     if (!slider) {
-      slider = new ComparisonSlider(`compare-mount-${toolKey}`);
+      slider = new window.ComparisonSlider(`compare-mount-${toolKey}`);
       state.activeSliders[toolKey] = slider;
     }
     slider.setImages(state.currentImage.image_url, proofDataUrl, label);
@@ -460,6 +980,14 @@ async function toggleToolComparison(toolKey) {
 // ---------------------------------------------------------------------------
 
 function setupClientCanvasTools(imageUrl) {
+  // Clean up previous image to prevent memory leaks
+  if (sourceImgElement) {
+    sourceImgElement.onload = null;
+    sourceImgElement.onerror = null;
+    sourceImgElement.src = "";
+    sourceImgElement = null;
+  }
+
   sourceImgElement = new Image();
   sourceImgElement.crossOrigin = "anonymous";
   sourceImgElement.onload = () => {
@@ -485,6 +1013,7 @@ function initMagnifier() {
 
   canvas.width = w;
   canvas.height = h;
+  magnifierPointerInside = false;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   ctx.drawImage(sourceImgElement, 0, 0, w, h);
 
@@ -498,20 +1027,22 @@ function initMagnifier() {
     state.magnifierLockPos = { mx: w / 2, my: h / 2 };
   }
 
-  canvas.onmousemove = (e) => {
-    const rect = canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
+  canvas.onpointerenter = () => { magnifierPointerInside = true; };
+  canvas.onpointermove = (e) => {
+    magnifierPointerInside = true;
+    const point = magnifierPointFromEvent(e, canvas);
+    if (!point) return;
 
     if (!state.magnifierLocked) {
-      state.magnifierLockPos = { mx, my };
-      renderMagnifierLens(mx, my);
+      state.magnifierLockPos = point;
+      renderMagnifierLens(point.mx, point.my);
     } else {
-      updateMagnifierHUD(mx, my);
+      updateMagnifierHUD(point.mx, point.my);
     }
   };
 
-  canvas.onmouseleave = () => {
+  canvas.onpointerleave = () => {
+    magnifierPointerInside = false;
     if (!state.magnifierLocked) {
       lens.classList.remove("active");
       const hud = document.getElementById("magnifier-hud");
@@ -520,14 +1051,32 @@ function initMagnifier() {
   };
 
   canvas.onclick = (e) => {
+    const point = magnifierPointFromEvent(e, canvas);
+    if (!point) return;
     toggleMagnifierLock();
-    const rect = canvas.getBoundingClientRect();
-    state.magnifierLockPos = { mx: e.clientX - rect.left, my: e.clientY - rect.top };
-    renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
+    state.magnifierLockPos = point;
+    renderMagnifierLens(point.mx, point.my);
   };
+
+  magnifierResizeObserver?.disconnect();
+  if (typeof ResizeObserver !== "undefined") {
+    magnifierResizeObserver = new ResizeObserver(() => {
+      if (state.magnifierLockPos) renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
+    });
+    magnifierResizeObserver.observe(canvas);
+  }
 
   // Render initial center state
   renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
+}
+
+function magnifierPointFromEvent(event, canvas) {
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  return {
+    mx: Math.max(0, Math.min(canvas.width - 1, (event.clientX - rect.left) * canvas.width / rect.width)),
+    my: Math.max(0, Math.min(canvas.height - 1, (event.clientY - rect.top) * canvas.height / rect.height)),
+  };
 }
 
 function renderMagnifierLens(mx, my) {
@@ -537,8 +1086,20 @@ function renderMagnifierLens(mx, my) {
   if (!canvas || !lens || !lensCanvas || !sourceImgElement) return;
 
   lens.classList.add("active");
-  lens.style.left = `${mx}px`;
-  lens.style.top = `${my}px`;
+  const canvasRect = canvas.getBoundingClientRect();
+  const wrapper = canvas.parentElement;
+  const wrapperRect = wrapper.getBoundingClientRect();
+  const displayScaleX = canvasRect.width ? canvasRect.width / canvas.width : 1;
+  const displayScaleY = canvasRect.height ? canvasRect.height / canvas.height : 1;
+  const lensSize = lensCanvas.width || 240;
+  const insetX = canvasRect.width ? canvasRect.left - wrapperRect.left - wrapper.clientLeft : 0;
+  const insetY = canvasRect.height ? canvasRect.top - wrapperRect.top - wrapper.clientTop : 0;
+  const displayWidth = wrapper.clientWidth || canvasRect.width || canvas.width;
+  const displayHeight = wrapper.clientHeight || canvasRect.height || canvas.height;
+  const lensLeft = Math.max(0, Math.min(insetX + mx * displayScaleX - lensSize / 2, displayWidth - lensSize));
+  const lensTop = Math.max(0, Math.min(insetY + my * displayScaleY - lensSize / 2, displayHeight - lensSize));
+  lens.style.left = `${lensLeft}px`;
+  lens.style.top = `${lensTop}px`;
 
   const zoom = state.magnifierZoom || 4;
   const lCtx = lensCanvas.getContext("2d", { willReadFrequently: true });
@@ -548,8 +1109,8 @@ function renderMagnifierLens(mx, my) {
   lCtx.imageSmoothingEnabled = false;
   lCtx.clearRect(0, 0, lensW, lensH);
 
-  const srcBoxW = lensW / zoom;
-  const srcBoxH = lensH / zoom;
+  const srcBoxW = lensW / zoom / displayScaleX;
+  const srcBoxH = lensH / zoom / displayScaleY;
   const sx = mx - srcBoxW / 2;
   const sy = my - srcBoxH / 2;
 
@@ -586,7 +1147,9 @@ function updateMagnifierHUD(mx, my) {
   if (!canvas || !hud) return;
 
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  const pixel = ctx.getImageData(Math.floor(mx), Math.floor(my), 1, 1).data;
+  const x = Math.max(0, Math.min(canvas.width - 1, Math.floor(mx)));
+  const y = Math.max(0, Math.min(canvas.height - 1, Math.floor(my)));
+  const pixel = ctx.getImageData(x, y, 1, 1).data;
 
   const r = pixel[0];
   const g = pixel[1];
@@ -595,7 +1158,7 @@ function updateMagnifierHUD(mx, my) {
   const luma = Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b);
 
   document.getElementById("hud-hex").textContent = hex;
-  document.getElementById("hud-coords").textContent = `X: ${Math.round(mx)}, Y: ${Math.round(my)}`;
+  document.getElementById("hud-coords").textContent = `X: ${x}, Y: ${y}`;
   document.getElementById("hud-rgb").textContent = `RGB: ${r}, ${g}, ${b}`;
   document.getElementById("hud-luma").textContent = `Luminance: ${luma} (${Math.round((luma / 255) * 100)}%)`;
   document.getElementById("hud-color-swatch").style.backgroundColor = hex;
@@ -635,6 +1198,15 @@ function toggleMagnifierLock(explicitState) {
       `;
     }
   }
+  const lens = document.getElementById("magnifier-lens");
+  const hud = document.getElementById("magnifier-hud");
+  if (state.magnifierLockPos && (state.magnifierLocked || magnifierPointerInside)) {
+    renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
+  } else if (!state.magnifierLocked) {
+    lens?.classList.remove("active");
+    hud?.classList.add("hidden");
+  }
+  if (state.activeTab === "tab-magnifier") renderSelectedTechniqueFindings("tab-magnifier");
 }
 
 // --- Level Sweep Tool ---
@@ -836,6 +1408,7 @@ function initClientToolControls() {
       if (state.magnifierLockPos) {
         renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
       }
+      renderSelectedTechniqueFindings("tab-magnifier");
     });
   });
 
@@ -847,6 +1420,7 @@ function initClientToolControls() {
       if (state.magnifierLockPos) {
         renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
       }
+      renderSelectedTechniqueFindings("tab-magnifier");
     });
   }
 
@@ -950,7 +1524,7 @@ function initClientToolControls() {
   // Run full analysis button in right sidebar
   const runBtn = document.getElementById("btn-run-all");
   if (runBtn) {
-    runBtn.addEventListener("click", () => runAnalysisSuite("all"));
+    runBtn.addEventListener("click", () => window.runAnalysisSuite("single"));
   }
 }
 
@@ -985,235 +1559,16 @@ function initSearchFilters() {
 }
 
 // ---------------------------------------------------------------------------
-// 7. Full Analysis Pipeline & Polling
+// 7. Browser-local analysis entry points. The static frontend overrides these with its local runner.
 // ---------------------------------------------------------------------------
 
 async function runAnalysisSuite(moduleKey = "all") {
-  if (!state.currentImage) {
-    alert("Please upload or select an image from the top ribbon first.");
-    return;
-  }
-
-  // Ribbon progress & status indicators
-  const ribbonProgress = document.getElementById("ribbon-progress-container");
-  const ribbonPct = document.getElementById("ribbon-progress-pct");
-  const statusEl = document.getElementById("system-status-text");
-  const runBtn = document.getElementById("btn-run-all");
-
-  if (ribbonProgress) ribbonProgress.classList.remove("hidden");
-  if (ribbonPct) ribbonPct.textContent = "0%";
-  if (statusEl) statusEl.textContent = "Initiating full inspection...";
-  if (runBtn) {
-    runBtn.disabled = true;
-    runBtn.innerHTML = `
-      <svg class="w-3.5 h-3.5 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-      </svg>
-      <span>Inspecting...</span>
-    `;
-  }
-
-  // Auto-detect references in current session
-  const compareItem = state.sessionImages.find((i) => i.role === "compare");
-  const prnuItems = state.sessionImages.filter((i) => i.role === "prnu");
-
-  try {
-    const res = await fetch("/api/analyze", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        image_path: state.currentImage.image_path,
-        session_id: state.currentImage.session_id,
-        module: moduleKey,
-        options: {
-          compare: compareItem ? compareItem.image_path : null,
-          reference: prnuItems.length > 0 ? prnuItems.map((i) => i.image_path) : null,
-        },
-      }),
-    });
-    if (!res.ok) throw new Error("Failed to initiate analysis suite");
-    const data = await res.json();
-    state.currentTaskId = data.task_id;
-
-    if (state.pollTimer) clearInterval(state.pollTimer);
-    state.pollTimer = setInterval(pollAnalysisStatus, 800);
-  } catch (err) {
-    alert("Analysis suite error: " + err.message);
-    if (ribbonProgress) ribbonProgress.classList.add("hidden");
-    if (statusEl) statusEl.textContent = "Ready";
-    if (runBtn) {
-      runBtn.disabled = false;
-      runBtn.innerHTML = `
-        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/>
-          <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-        </svg>
-        <span>Run full inspection</span>
-      `;
-    }
-  }
-}
-
-async function pollAnalysisStatus() {
-  if (!state.currentTaskId) return;
-
-  try {
-    const res = await fetch(`/api/analysis/${state.currentTaskId}/status`);
-    if (!res.ok) throw new Error("Status check failed");
-    const task = await res.json();
-
-    const ribbonPct = document.getElementById("ribbon-progress-pct");
-    const statusEl = document.getElementById("system-status-text");
-
-    if (ribbonPct) ribbonPct.textContent = `${task.progress_pct}%`;
-    if (statusEl) statusEl.textContent = task.current_step;
-
-    if (task.analyses) {
-      updateLeftSidebarAlerts(task.analyses);
-      renderDeepDiveModules(task.analyses);
-      renderSelectedTechniqueFindings(state.activeTab);
-    }
-
-    if (task.status === "completed" || task.status === "failed") {
-      clearInterval(state.pollTimer);
-      state.pollTimer = null;
-
-      const ribbonProgress = document.getElementById("ribbon-progress-container");
-      const runBtn = document.getElementById("btn-run-all");
-      if (ribbonProgress) ribbonProgress.classList.add("hidden");
-      if (statusEl) statusEl.textContent = task.status === "completed" ? "Inspection Complete" : "Inspection Failed";
-      if (runBtn) {
-        runBtn.disabled = false;
-        runBtn.innerHTML = `
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/>
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-          </svg>
-          <span>Run full inspection</span>
-        `;
-      }
-
-      await fetchFullResults();
-    }
-  } catch (err) {
-    console.error("Polling error:", err);
-  }
-}
-
-async function fetchFullResults() {
-  try {
-    const res = await fetch(`/api/analysis/${state.currentTaskId}/results`);
-    const data = await res.json();
-    state.analysisResults = data;
-
-    updateLeftSidebarAlerts(data.analyses || {});
-    renderDeepDiveModules(data.analyses || {});
-    renderSelectedTechniqueFindings(state.activeTab);
-    renderExportTab(data);
-  } catch (err) {
-    console.error("Results fetch error:", err);
-  }
+  return window.runAnalysisSuiteLocal?.(moduleKey);
 }
 
 async function runSingleTechnique(moduleKey, event) {
-  if (event) {
-    event.stopPropagation();
-  }
-
-  if (!state.currentImage) {
-    alert("Please upload or select an image from the top ribbon first.");
-    return;
-  }
-
-  // Switch to the relevant tab
-  const tabMap = {
-    metadata: "tab-metadata",
-    ela: "tab-ela",
-    keypoint: "tab-keypoint",
-    prnu: "tab-prnu",
-    shadow: "tab-shadow",
-    statistical: "tab-statistical",
-  };
-  if (tabMap[moduleKey] && state.activeTab !== tabMap[moduleKey]) {
-    switchTab(tabMap[moduleKey]);
-  }
-
-  const statusEl = document.getElementById("system-status-text");
-  if (statusEl) statusEl.textContent = `Analyzing ${moduleKey}...`;
-
-  const runBtn = event?.currentTarget;
-  if (runBtn) {
-    runBtn.style.opacity = "0.5";
-    runBtn.style.pointerEvents = "none";
-  }
-
-  const compareItem = state.sessionImages.find((i) => i.role === "compare");
-  const prnuItems = state.sessionImages.filter((i) => i.role === "prnu");
-
-  try {
-    const res = await fetch("/api/analyze", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        image_path: state.currentImage.image_path,
-        session_id: state.currentImage.session_id,
-        module: moduleKey,
-        options: {
-          compare: compareItem ? compareItem.image_path : null,
-          reference: prnuItems.length > 0 ? prnuItems.map((i) => i.image_path) : null,
-        },
-      }),
-    });
-    if (!res.ok) throw new Error("Failed to start analysis for " + moduleKey);
-    const data = await res.json();
-    const taskId = data.task_id;
-
-    // Poll until this single module analysis completes
-    await pollSingleTaskUntilDone(taskId, moduleKey);
-  } catch (err) {
-    alert("Single technique error: " + err.message);
-  } finally {
-    if (runBtn) {
-      runBtn.style.opacity = "";
-      runBtn.style.pointerEvents = "";
-    }
-    if (statusEl) statusEl.textContent = "Ready";
-  }
-}
-
-async function pollSingleTaskUntilDone(taskId, moduleKey) {
-  let done = false;
-  let attempts = 0;
-  while (!done && attempts < 80) {
-    attempts++;
-    await new Promise((r) => setTimeout(r, 600));
-    try {
-      const res = await fetch(`/api/analysis/${taskId}/status`);
-      if (!res.ok) break;
-      const task = await res.json();
-      if (task.status === "completed" || task.status === "failed") {
-        done = true;
-        const resFull = await fetch(`/api/analysis/${taskId}/results`);
-        const fullData = await resFull.json();
-        if (!state.analysisResults) {
-          state.analysisResults = { analyses: {} };
-        }
-        if (!state.analysisResults.analyses) {
-          state.analysisResults.analyses = {};
-        }
-        if (fullData.analyses && fullData.analyses[moduleKey]) {
-          state.analysisResults.analyses[moduleKey] = fullData.analyses[moduleKey];
-        }
-        updateLeftSidebarAlerts(state.analysisResults.analyses);
-        renderDeepDiveModules(state.analysisResults.analyses);
-        renderSelectedTechniqueFindings(state.activeTab);
-      }
-    } catch (e) {
-      console.error(e);
-      break;
-    }
-  }
+  event?.stopPropagation?.();
+  return window.runAnalysisSuiteLocal?.(moduleKey);
 }
 
 function updateLeftSidebarAlerts(analyses) {
@@ -1246,8 +1601,8 @@ function updateLeftSidebarAlerts(analyses) {
       badgeEl.className = "nav-tab-badge badge-clean";
       badgeEl.textContent = "CLEAN";
     } else if (entry.verdict === "INCONCLUSIVE" || entry.verdict === "INSUFFICIENT_REFERENCE") {
-      badgeEl.className = "nav-tab-badge badge-neutral";
-      badgeEl.textContent = "INCONC";
+      badgeEl.className = "nav-tab-badge hidden";
+      badgeEl.textContent = "";
     } else {
       badgeEl.className = "nav-tab-badge badge-warning";
       badgeEl.textContent = entry.verdict || "WARN";
@@ -1301,19 +1656,19 @@ function renderDeepDiveModules(analyses) {
     if (gallery) {
       gallery.innerHTML = "";
       kp.evidence_files.forEach((ef) => {
-        gallery.appendChild(createEvidenceCard(ef, "SIFT Match Map", "keypoint"));
+        gallery.appendChild(createEvidenceCard(ef, "ORB Match Map", "keypoint"));
       });
     }
   }
 
-  // 4. PRNU Sensor Fingerprint Proofs in Tab 8
+  // 4. Experimental Reference Residual Proofs in Tab 8
   const prnu = analyses.prnu;
   if (prnu && prnu.evidence_files && prnu.evidence_files.length > 0) {
     const gallery = document.getElementById("prnu-evidence-gallery");
     if (gallery) {
       gallery.innerHTML = "";
       prnu.evidence_files.forEach((ef) => {
-        gallery.appendChild(createEvidenceCard(ef, "PRNU Sensor Fingerprint", "prnu"));
+        gallery.appendChild(createEvidenceCard(ef, "High-Pass Reference Residual Map", "prnu"));
       });
     }
   }
@@ -1356,7 +1711,7 @@ function renderSelectedTechniqueFindings(tabId) {
       key: "metadata",
       title: "Exif & Metadata Integrity",
       type: "engine",
-      desc: "Scans embedded Exif, XMP, and IPTC structures for editing software artifacts, timestamp anomalies, missing GPS metadata, and disparities between embedded thumbnails and primary raster pixels.",
+      desc: "Reviews embedded Exif, XMP, and IPTC tags, original-file digests, printable strings, and thumbnail discrepancies for editing artifacts and metadata anomalies.",
     },
     "tab-magnifier": {
       key: "magnifier",
@@ -1390,21 +1745,21 @@ function renderSelectedTechniqueFindings(tabId) {
     },
     "tab-keypoint": {
       key: "keypoint",
-      title: "SIFT Copy-Move",
+      title: "ORB Copy-Move Candidates",
       type: "engine",
-      desc: "Computes Scale-Invariant Feature Transform keypoints and clusters displacement vectors to detect cloned, rotated, or scaled regions inside the same frame.",
+      desc: "Computes ORB keypoints locally and clusters self-match displacement vectors. Repeated textures can create false candidates; results are exploratory, not a calibrated verdict.",
     },
     "tab-prnu": {
       key: "prnu",
-      title: "PRNU Sensor Fingerprint",
+      title: "Experimental Reference Residuals",
       type: "engine",
-      desc: "Extracts Photo-Response Non-Uniformity noise patterns caused by physical sensor manufacturing imperfections to verify camera provenance or identify spliced regions.",
+      desc: "Compares simple high-pass residuals against dimension-matched reference images. This estimate is exploratory and does not establish camera provenance or identify spliced regions.",
     },
     "tab-shadow": {
       key: "shadow",
       title: "Shadow & Solar Geometry",
       type: "engine",
-      desc: "Calculates the astronomical solar azimuth from Exif timestamp and GPS coordinates, and compares it against cast shadow projection vectors in the scene.",
+      desc: "Estimates solar position from embedded GPS and capture time, then visualizes heuristic shadow-vector candidates. It does not establish physical lighting consistency.",
     },
     "tab-statistical": {
       key: "statistical",
@@ -1412,45 +1767,65 @@ function renderSelectedTechniqueFindings(tabId) {
       type: "engine",
       desc: "Analyzes RGB channel distributions, Benford's Law conformance, 8x8 DCT grid blockiness, and 2D Fourier power spectra to detect periodic resampling artifacts.",
     },
-    "tab-strings": {
-      key: "strings",
-      title: "Strings & Hashes",
-      type: "dossier",
-      desc: "Extracts printable ASCII / Unicode string sequences from binary headers to reveal editing signatures (Photoshop, GIMP, Canva) and computes SHA256 cryptographic digests.",
-    },
     "tab-export": {
       key: "export",
       title: "Export Report",
       type: "dossier",
-      desc: "Compiles all technical findings, verdicts, metrics, and evidence references into a court-ready Markdown dossier or structured JSON report.",
+      desc: "Exports the measurements and limitations produced by this browser build as Markdown or JSON. It is an investigative aid, not a legal conclusion.",
     },
   };
 
-  const tech = TECHNIQUE_INFO[currentTab] || {
+  let tech = TECHNIQUE_INFO[currentTab] || {
     key: "unknown",
     title: "Technique Findings",
     type: "unknown",
     desc: "Inspect the selected forensic technique.",
   };
+  if (currentTab === "tab-keypoint" && document.getElementById("keypoint-mode")?.value === "pairwise") {
+    tech = {
+      ...tech,
+      title: "Pairwise ORB Image Matching",
+      desc: "Compares ORB descriptors between the selected target and reference image. Candidate matches are exploratory and do not verify shared geometry or authenticity.",
+    };
+  }
 
   if (titleEl) titleEl.textContent = tech.title;
 
-  // Case 1: Engine Technique (Metadata, ELA, Keypoint, PRNU, Shadow, Statistical)
+    // Case 1: Engine Technique (Metadata, ELA, Keypoint, Reference Residuals, Shadow, Statistical)
   if (tech.type === "engine") {
-    const analysis = state.analysisResults?.analyses?.[tech.key];
+    const selectedPairwise = tech.key === "keypoint" && document.getElementById("keypoint-mode")?.value === "pairwise";
+    const targetDimensions = state.currentImage?.inspection?.metadata?.dimensions;
+    const hasPairwiseReference = Boolean(state.keypointReferenceId && state.sessionImages.some((item) => item.id === state.keypointReferenceId && item.role === "compare"));
+    const hasResidualReference = Boolean(targetDimensions && state.sessionImages.some((item) => {
+      const dimensions = item.inspection?.metadata?.dimensions;
+      return item.role === "prnu" && dimensions?.width === targetDimensions.width && dimensions?.height === targetDimensions.height;
+    }));
+    const runDisabled = !state.currentImage || (selectedPairwise && !hasPairwiseReference) || (tech.key === "prnu" && !hasResidualReference);
+    let analysis = state.analysisResults?.analyses?.[tech.key];
+    if (tech.key === "keypoint" && analysis) {
+      if (selectedPairwise !== (analysis.metrics?.mode === "pairwise")) analysis = null;
+    }
 
     if (!analysis) {
       if (badgeEl) {
-        badgeEl.textContent = "Awaiting Run";
+        badgeEl.textContent = !state.currentImage ? "No target" : runDisabled ? "Needs input" : "Awaiting Run";
         badgeEl.className = "text-[10px] px-2 py-0.5 rounded font-mono bg-[#202024] text-zinc-400";
       }
+
+      const runGuidance = !state.currentImage
+        ? "Choose a target image to begin."
+        : tech.key === "prnu"
+          ? "Add at least one reference image with the target’s dimensions."
+          : selectedPairwise
+            ? "Add a comparison image, then run pairwise matching from this panel."
+            : "This analysis runs automatically when you select a target image. Use the button above to rerun it.";
 
       bodyEl.innerHTML = `
         <div class="findings-detail-card">
           <div class="findings-card-title">Technique Overview</div>
           <p class="text-xs text-zinc-300 leading-relaxed">${escapeHtml(tech.desc)}</p>
           <div class="pt-2">
-            <button class="findings-btn-run" onclick="runSingleTechnique('${tech.key}', event)">
+            <button class="findings-btn-run" onclick="runSingleTechnique('${tech.key}', event)" ${runDisabled ? "disabled" : ""}>
               <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
               <span>Run ${escapeHtml(tech.title)}</span>
             </button>
@@ -1460,7 +1835,7 @@ function renderSelectedTechniqueFindings(tabId) {
         <div class="findings-detail-card">
           <div class="findings-card-title">Inspection Target</div>
           <div class="text-xs font-mono text-zinc-300 truncate">${state.currentImage ? escapeHtml(state.currentImage.filename) : "No image selected"}</div>
-          <div class="text-[10px] text-zinc-500 font-mono mt-1">Click Run above or use ▶ in the left sidebar to execute this analysis independently.</div>
+          <div class="text-[10px] text-zinc-500 font-mono mt-1">${escapeHtml(runGuidance)}</div>
         </div>
       `;
       return;
@@ -1564,7 +1939,7 @@ function renderSelectedTechniqueFindings(tabId) {
       ${proofsHtml}
 
       <div class="pt-1">
-        <button class="findings-btn-run" onclick="runSingleTechnique('${tech.key}', event)">
+        <button class="findings-btn-run" onclick="runSingleTechnique('${tech.key}', event)" ${runDisabled ? "disabled" : ""}>
           <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
           <span>Re-analyze ${escapeHtml(tech.title)}</span>
         </button>
@@ -1666,45 +2041,10 @@ function renderSelectedTechniqueFindings(tabId) {
     return;
   }
 
-  // Case 3: Strings & Dossier
-  if (tech.isStrings) {
-    const s = state.stringsData || {};
+  // Case 3: Export Report Dossier
+  if (tech.key === "export") {
     if (badgeEl) {
-      badgeEl.textContent = `${s.flagged_count || 0} Flagged`;
-      badgeEl.className = s.flagged_count > 0 ? "text-[10px] px-2 py-0.5 rounded font-mono badge-warning" : "text-[10px] px-2 py-0.5 rounded font-mono badge-clean";
-    }
-
-    bodyEl.innerHTML = `
-      <div class="findings-detail-card">
-        <div class="findings-card-title">String Extraction Telemetry</div>
-        <div class="findings-metric-grid">
-          <div class="findings-metric-box">
-            <span class="findings-metric-label">Total Strings</span>
-            <span class="findings-metric-value text-white">${s.total_extracted || 0}</span>
-          </div>
-          <div class="findings-metric-box">
-            <span class="findings-metric-label">Flagged Indicators</span>
-            <span class="findings-metric-value ${s.flagged_count > 0 ? "text-amber-400 font-bold" : "text-emerald-400"}">${s.flagged_count || 0}</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="findings-detail-card">
-        <div class="findings-card-title">Suspicious Indicators Checked</div>
-        <div class="text-xs text-zinc-300 space-y-1">
-          <div>• Image editing software signatures (Photoshop, GIMP, Canva, Paint.NET)</div>
-          <div>• Artificial Intelligence & Generative markers (DALL-E, Midjourney, Stable Diffusion)</div>
-          <div>• Embedded URLs, domains, and suspicious binary scripts</div>
-        </div>
-      </div>
-    `;
-    return;
-  }
-
-  // Case 4: Export Report Dossier
-  if (tech.isExport) {
-    if (badgeEl) {
-      badgeEl.textContent = state.analysisResults ? "Dossier Ready" : "Awaiting Suite";
+      badgeEl.textContent = state.analysisResults ? "Dossier Ready" : state.currentImage ? "Awaiting Suite" : "No target";
       badgeEl.className = "text-[10px] px-2 py-0.5 rounded font-mono bg-[#202024] text-zinc-400";
     }
 
@@ -1712,6 +2052,7 @@ function renderSelectedTechniqueFindings(tabId) {
       <div class="findings-detail-card">
         <div class="findings-card-title">Export Options</div>
         <p class="text-xs text-zinc-300 leading-relaxed">${escapeHtml(tech.desc)}</p>
+        <p class="text-[10px] text-zinc-500">${state.analysisResults ? "A report is ready to download." : "Open an image and wait for local analysis to finish."}</p>
       </div>
 
       <div class="findings-detail-card">
@@ -1766,7 +2107,7 @@ function compareProofWithOriginal(proofUrl, label, toolKey) {
 
     let slider = state.activeSliders[toolKey];
     if (!slider) {
-      slider = new ComparisonSlider(`compare-mount-${toolKey}`);
+      slider = new window.ComparisonSlider(`compare-mount-${toolKey}`);
       state.activeSliders[toolKey] = slider;
     }
     slider.setImages(state.currentImage.image_url, proofUrl, label);
@@ -1792,7 +2133,7 @@ function renderQuickMetadata(meta) {
   container.innerHTML = "";
   const rows = [
     ["Capture Device / Camera", meta.camera || "Not recorded in EXIF"],
-    ["Editing Software Tag", meta.software ? `<span class="text-rose-400 font-semibold">${escapeHtml(meta.software)}</span>` : "None declared"],
+    ["Editing Software Tag", meta.software || "None declared"],
     ["Date / Time Original", meta.date_original || "Absent"],
     ["Date / Time Modified", meta.date_modified || "Absent"],
     ["GPS Coordinates", meta.has_gps ? `<span class="text-emerald-400 font-mono">${escapeHtml(meta.gps.formatted)}</span>` : "No GPS geotags"],
@@ -1805,7 +2146,7 @@ function renderQuickMetadata(meta) {
     tr.className = "border-b border-zinc-800/40 text-xs";
     tr.innerHTML = `
       <td class="py-2.5 px-3 font-medium text-zinc-400">${k}</td>
-      <td class="py-2.5 px-3 text-zinc-200 font-mono">${v}</td>
+      <td class="py-2.5 px-3 text-zinc-200 font-mono">${escapeHtml(v)}</td>
     `;
     container.appendChild(tr);
   });
@@ -1836,34 +2177,34 @@ function renderGPSMap(gpsData) {
 
   const { latitude, longitude } = meta;
 
-  if (!window.L) {
-    mapContainer.innerHTML = `
-      <div class="p-6 text-center text-xs font-mono space-y-2">
-        <div class="text-white font-bold text-sm">📍 EXIF GPS Coordinates Detected</div>
-        <div class="text-zinc-300">Latitude: <span class="text-white font-bold">${latitude.toFixed(6)}</span></div>
-        <div class="text-zinc-300">Longitude: <span class="text-white font-bold">${longitude.toFixed(6)}</span></div>
-        <div class="text-zinc-500 pt-2 text-[11px]">(Interactive OpenStreetMap tiles require online connectivity)</div>
-      </div>
-    `;
-    return;
-  }
+  mapContainer.innerHTML = `
+    <div class="p-6 text-center text-xs font-mono space-y-2">
+      <div class="text-white font-bold text-sm">GPS coordinates found in image metadata</div>
+      <div class="text-zinc-300">Latitude: <span class="text-white font-bold">${latitude.toFixed(6)}</span></div>
+      <div class="text-zinc-300">Longitude: <span class="text-white font-bold">${longitude.toFixed(6)}</span></div>
+      <a class="text-zinc-300 underline underline-offset-2 hover:text-white" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=${encodeURIComponent(latitude)}&mlon=${encodeURIComponent(longitude)}#map=14/${encodeURIComponent(latitude)}/${encodeURIComponent(longitude)}">Open location in OpenStreetMap</a>
+      <div class="text-zinc-500 pt-2 text-[11px]">Only opens an external map if you choose this link.</div>
+    </div>
+  `;
+}
 
-  if (!state.leafletMap) {
-    mapContainer.innerHTML = "";
-    state.leafletMap = L.map("leaflet-map").setView([latitude, longitude], 14);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      maxZoom: 19,
-    }).addTo(state.leafletMap);
+function renderFileDigests(hashes = {}) {
+  const list = document.getElementById("file-digest-list");
+  if (!list) return;
 
-    state.leafletMarker = L.marker([latitude, longitude]).addTo(state.leafletMap);
-  } else {
-    state.leafletMap.setView([latitude, longitude], 14);
-    state.leafletMarker.setLatLng([latitude, longitude]);
-    state.leafletMap.invalidateSize();
-  }
+  list.replaceChildren();
+  [["MD5", hashes.md5], ["SHA-1", hashes.sha1], ["SHA-256", hashes.sha256]].forEach(([label, value]) => {
+    const item = document.createElement("div");
+    item.className = "metadata-digest-item";
 
-  state.leafletMarker.bindPopup(`<b>EXIF GPS Location</b><br>${latitude.toFixed(6)}, ${longitude.toFixed(6)}`).openPopup();
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const description = document.createElement("dd");
+    description.textContent = value || "Unavailable";
+
+    item.append(term, description);
+    list.appendChild(item);
+  });
 }
 
 function renderStringsTab(stringsData) {
@@ -1892,22 +2233,21 @@ function renderStringsTab(stringsData) {
 
 function renderExportTab(results) {
   const pre = document.getElementById("markdown-report-view");
-  if (pre && results.summary_md) {
-    pre.textContent = results.summary_md;
-  }
+  const hasReport = Boolean(results?.summary_md);
+  if (pre) pre.textContent = hasReport
+    ? results.summary_md
+    : "Open an image and run local analysis to create a report.";
 
   const downloadMdBtn = document.getElementById("btn-download-md");
   if (downloadMdBtn) {
-    downloadMdBtn.onclick = () => {
-      downloadFile(`${results.image_name}_forensics_report.md`, results.summary_md);
-    };
+    downloadMdBtn.disabled = !hasReport;
+    downloadMdBtn.onclick = hasReport ? () => downloadFile(`${results.image_name}_forensics_report.md`, results.summary_md) : null;
   }
 
   const downloadJsonBtn = document.getElementById("btn-download-json");
   if (downloadJsonBtn) {
-    downloadJsonBtn.onclick = () => {
-      downloadFile(`${results.image_name}_forensics_report.json`, JSON.stringify(results.report, null, 2));
-    };
+    downloadJsonBtn.disabled = !hasReport;
+    downloadJsonBtn.onclick = hasReport ? () => downloadFile(`${results.image_name}_forensics_report.json`, JSON.stringify(results.report, null, 2)) : null;
   }
 }
 
@@ -1934,9 +2274,34 @@ function resetResultsView() {
         <span class="w-1.5 h-1.5 rounded-full bg-zinc-500"></span>
         <span>Awaiting analysis</span>
       </div>
-      <div class="text-[10px] text-zinc-500 mt-1">Select an image from the ribbon and click Run full analysis.</div>
+      <div class="text-[10px] text-zinc-500 mt-1">Select an image and run the available browser analysis.</div>
     `;
   }
+
+  document.getElementById("metadata-proof-container")?.classList.add("hidden");
+  document.getElementById("metadata-proof-gallery")?.replaceChildren();
+  document.getElementById("ela-evidence-proof")?.classList.add("hidden");
+  document.getElementById("ela-proof-gallery")?.replaceChildren();
+
+  const resetGallery = (id, message) => {
+    const gallery = document.getElementById(id);
+    if (!gallery) return;
+    const empty = document.createElement("div");
+    empty.className = "p-8 text-center text-xs font-mono text-zinc-500 col-span-full";
+    empty.textContent = message;
+    gallery.replaceChildren(empty);
+  };
+  const pairwise = document.getElementById("keypoint-mode")?.value === "pairwise";
+  resetGallery("keypoint-evidence-gallery", pairwise
+    ? "Add a comparison image and run pairwise matching."
+    : "Copy-move candidates appear after the automatic image analysis completes.");
+  resetGallery("prnu-evidence-gallery", state.currentImage
+    ? "Run the reference comparison to generate a residual map."
+    : "Add a target image and dimension-matched references to compare.");
+  resetGallery("shadow-evidence-gallery", "Shadow geometry evidence appears after image analysis completes.");
+  resetGallery("statistical-evidence-gallery", "Descriptive statistics appear after image analysis completes.");
+  renderExportTab(null);
+  updateLeftSidebarAlerts({});
 }
 
 function setLoadingState(isLoading, message = "") {
@@ -2012,6 +2377,7 @@ function initKeyboardShortcuts() {
 
 // Global exports
 window.state = state;
+window.refreshAdvancedInputControls = refreshAdvancedInputControls;
 window.switchTab = switchTab;
 window.toggleToolComparison = toggleToolComparison;
 window.compareProofWithOriginal = compareProofWithOriginal;
@@ -2022,3 +2388,6 @@ window.runSingleTechnique = runSingleTechnique;
 window.renderSelectedTechniqueFindings = renderSelectedTechniqueFindings;
 window.updateLeftSidebarAlerts = updateLeftSidebarAlerts;
 window.runAnalysisSuite = runAnalysisSuite;
+window.renderDeepDiveModules = renderDeepDiveModules;
+window.renderExportTab = renderExportTab;
+window.showToast = showToast;

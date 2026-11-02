@@ -1,5 +1,27 @@
-forensics_outputs
-forensics_temp
-__pycache__
+# Build output
+dist/
+
+# Local tooling
+node_modules/
+.wrangler/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Agent/AI tooling
 .agents
-tests
+.gemini/
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+.dev.vars
