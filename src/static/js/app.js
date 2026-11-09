@@ -1703,7 +1703,7 @@ function renderDeepDiveModules(analyses) {
     if (gallery) {
       gallery.innerHTML = "";
       stat.evidence_files.forEach((ef) => {
-        gallery.appendChild(createEvidenceCard(ef, "Statistical Spectrum", "statistical"));
+        gallery.appendChild(createEvidenceCard(ef, ef.category || "Statistical Analysis", "statistical"));
       });
     }
   }
@@ -1776,7 +1776,7 @@ function renderSelectedTechniqueFindings(tabId) {
       key: "statistical",
       title: "Statistical & 2D FFT",
       type: "engine",
-      desc: "Analyzes RGB channel distributions, Benford's Law conformance, 8x8 DCT grid blockiness, and 2D Fourier power spectra to detect periodic resampling artifacts.",
+      desc: "Computes 2D Fast Fourier Transform (FFT) frequency spectrum, PCA color-space noise floor (PC3), JPEG 8×8 Block Artifact Grid (BAG), and multi-quality JPEG Ghost detection.",
     },
     "tab-export": {
       key: "export",
@@ -2082,14 +2082,16 @@ function renderSelectedTechniqueFindings(tabId) {
 function createEvidenceCard(ef, category, toolKey) {
   const div = document.createElement("div");
   div.className = "rounded-lg border border-white/10 bg-[#101014] p-3 hover:border-zinc-700 transition flex flex-col justify-between";
-  const safeName = escapeHtml(ef.name);
+  const displayName = ef.label || ef.name;
+  const safeName = escapeHtml(displayName);
+  const safeFile = escapeHtml(ef.name);
   const safeUrl = ef.url;
   const safeCat = escapeHtml(category);
 
   div.innerHTML = `
     <div>
       <div class="flex items-center justify-between mb-2">
-        <span class="text-xs font-mono font-medium text-zinc-300 truncate max-w-[180px]" title="${safeName}">${safeName}</span>
+        <span class="text-xs font-mono font-medium text-zinc-300 truncate max-w-[180px]" title="${safeFile}">${safeName}</span>
         <button class="text-[11px] text-zinc-400 hover:text-white font-mono transition" onclick="compareProofWithOriginal('${safeUrl}', '${safeName}', '${toolKey}')">Compare ↔</button>
       </div>
       <img src="${safeUrl}" alt="${safeName}" class="w-full h-44 object-contain rounded bg-black/40 border border-white/10 mb-2 hover:scale-[1.01] transition cursor-pointer" onclick="openLightbox('${safeUrl}', '${safeName}', '${safeCat}')" />
@@ -2098,7 +2100,7 @@ function createEvidenceCard(ef, category, toolKey) {
       <span>${safeCat}</span>
       <div class="flex items-center gap-2">
         <button class="text-zinc-400 hover:text-white hover:underline" onclick="openLightbox('${safeUrl}', '${safeName}', '${safeCat}')">Enlarge ⤢</button>
-        <a href="${safeUrl}" download="${safeName}" class="hover:text-zinc-300 transition">Download ↓</a>
+        <a href="${safeUrl}" download="${safeFile}" class="hover:text-zinc-300 transition">Download ↓</a>
       </div>
     </div>
   `;
@@ -2425,10 +2427,10 @@ window.compareProofWithOriginal = compareProofWithOriginal;
 window.openLightbox = openLightbox;
 window.closeLightbox = closeLightbox;
 window.toggleMagnifierLock = toggleMagnifierLock;
-window.runSingleTechnique = runSingleTechnique;
+if (!window.runSingleTechnique) window.runSingleTechnique = runSingleTechnique;
 window.renderSelectedTechniqueFindings = renderSelectedTechniqueFindings;
 window.updateLeftSidebarAlerts = updateLeftSidebarAlerts;
-window.runAnalysisSuite = runAnalysisSuite;
+if (!window.runAnalysisSuite) window.runAnalysisSuite = runAnalysisSuite;
 window.renderDeepDiveModules = renderDeepDiveModules;
 window.renderExportTab = renderExportTab;
 window.showToast = showToast;

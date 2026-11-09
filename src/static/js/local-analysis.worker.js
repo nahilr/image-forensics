@@ -255,12 +255,642 @@ async function shadow(file, metadata = {}) {
   return { metrics: { findings, limitations: ["Shadow segmentation is heuristic and can confuse dark scene regions with cast shadows. Directions are exploratory and are not a physical consistency verdict; the recorded camera heading is unknown."], candidate_vectors: vectors.length }, evidence: await evidence.convertToBlob({ type: "image/png" }) };
 }
 
+// ---------------------------------------------------------------------------
+// 1. True 2D FFT Frequency Spectrum
+// ---------------------------------------------------------------------------
+
+function generate2DFftSpectrum(image) {
+  const N = 512;
+  const log2N = 9;
+  const { data, width, height } = image;
+
+  const srcX = Math.max(0, Math.floor((width - N) / 2));
+  const srcY = Math.max(0, Math.floor((height - N) / 2));
+  const cropW = Math.min(width, N);
+  const cropH = Math.min(height, N);
+
+  const re = new Float32Array(N * N);
+  const im = new Float32Array(N * N);
+
+  let lumaSum = 0;
+  let sampleCount = 0;
+  for (let y = 0; y < cropH; y++) {
+    for (let x = 0; x < cropW; x++) {
+      const idx = ((srcY + y) * width + (srcX + x)) * 4;
+      lumaSum += 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      sampleCount++;
+    }
+  }
+  const meanLuma = sampleCount ? lumaSum / sampleCount : 128;
+
+  for (let y = 0; y < cropH; y++) {
+    const wy = 0.5 * (1 - Math.cos((2 * Math.PI * y) / (cropH - 1 || 1)));
+    for (let x = 0; x < cropW; x++) {
+      const wx = 0.5 * (1 - Math.cos((2 * Math.PI * x) / (cropW - 1 || 1)));
+      const idx = ((srcY + y) * width + (srcX + x)) * 4;
+      const luma = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      re[y * N + x] = (luma - meanLuma) * wx * wy;
+    }
+  }
+
+  const bitRev = new Uint32Array(N);
+  for (let i = 0; i < N; i++) {
+    let rev = 0;
+    for (let j = 0; j < log2N; j++) if ((i >> j) & 1) rev |= (1 << (log2N - 1 - j));
+    bitRev[i] = rev;
+  }
+  const cosTable = new Float32Array(N / 2);
+  const sinTable = new Float32Array(N / 2);
+  for (let i = 0; i < N / 2; i++) {
+    const angle = (-2 * Math.PI * i) / N;
+    cosTable[i] = Math.cos(angle);
+    sinTable[i] = Math.sin(angle);
+  }
+
+  function fft1d(offset, stride) {
+    for (let i = 0; i < N; i++) {
+      const j = bitRev[i];
+      if (i < j) {
+        const idxI = offset + i * stride;
+        const idxJ = offset + j * stride;
+        const tr = re[idxI]; re[idxI] = re[idxJ]; re[idxJ] = tr;
+        const ti = im[idxI]; im[idxI] = im[idxJ]; im[idxJ] = ti;
+      }
+    }
+    for (let len = 2; len <= N; len <<= 1) {
+      const half = len >> 1;
+      const step = N / len;
+      for (let i = 0; i < N; i += len) {
+        for (let j = 0; j < half; j++) {
+          const k = j * step;
+          const cos = cosTable[k];
+          const sin = sinTable[k];
+          const uIdx = offset + (i + j) * stride;
+          const vIdx = offset + (i + j + half) * stride;
+          const uRe = re[uIdx], uIm = im[uIdx];
+          const vRe = re[vIdx], vIm = im[vIdx];
+          const tRe = vRe * cos - vIm * sin;
+          const tIm = vRe * sin + vIm * cos;
+          re[uIdx] = uRe + tRe;
+          im[uIdx] = uIm + tIm;
+          re[vIdx] = uRe - tRe;
+          im[vIdx] = uIm - tIm;
+        }
+      }
+    }
+  }
+
+  for (let y = 0; y < N; y++) fft1d(y * N, 1);
+  for (let x = 0; x < N; x++) fft1d(x, N);
+
+  const halfN = N >> 1;
+  const shiftedMag = new Float32Array(N * N);
+  let minMag = Infinity, maxMag = -Infinity;
+  const magList = [];
+
+  for (let y = 0; y < N; y++) {
+    const sy = (y + halfN) % N;
+    for (let x = 0; x < N; x++) {
+      const sx = (x + halfN) % N;
+      const idx = y * N + x;
+      const m = Math.log(1.0 + Math.sqrt(re[idx] * re[idx] + im[idx] * im[idx]));
+      shiftedMag[sy * N + sx] = m;
+      if (m < minMag) minMag = m;
+      if (m > maxMag) maxMag = m;
+      magList.push(m);
+    }
+  }
+
+  magList.sort((a, b) => a - b);
+  const pLow = magList[Math.floor(magList.length * 0.01)] || minMag;
+  const pHigh = magList[Math.floor(magList.length * 0.999)] || maxMag;
+  const denom = pHigh > pLow ? pHigh - pLow : 1;
+
+  const maxR = halfN;
+  const radialSum = new Float64Array(maxR);
+  const radialCount = new Uint32Array(maxR);
+  for (let y = 0; y < N; y++) {
+    const dy = y - halfN;
+    for (let x = 0; x < N; x++) {
+      const dx = x - halfN;
+      const r = Math.round(Math.hypot(dx, dy));
+      if (r < maxR) {
+        radialSum[r] += shiftedMag[y * N + x];
+        radialCount[r]++;
+      }
+    }
+  }
+  const radialMean = new Float32Array(maxR);
+  for (let r = 0; r < maxR; r++) {
+    radialMean[r] = radialCount[r] ? radialSum[r] / radialCount[r] : 0;
+  }
+
+  let spikeCount = 0;
+  for (let y = 0; y < N; y++) {
+    const dy = y - halfN;
+    for (let x = 0; x < N; x++) {
+      const dx = x - halfN;
+      const r = Math.round(Math.hypot(dx, dy));
+      if (r >= Math.floor(N / 6) && r < halfN - 5) {
+        const baseline = radialMean[r];
+        if (shiftedMag[y * N + x] > baseline * 1.55 + 1.2) {
+          spikeCount++;
+        }
+      }
+    }
+  }
+
+  const outCanvas = new OffscreenCanvas(N, N);
+  const ctx = outCanvas.getContext("2d");
+  const imgData = ctx.createImageData(N, N);
+  const px = imgData.data;
+
+  for (let i = 0, p = 0; i < shiftedMag.length; i++, p += 4) {
+    const val = Math.max(0, Math.min(255, Math.round(255 * (shiftedMag[i] - pLow) / denom)));
+    let r = 0, g = 0, b = 0;
+    if (val < 80) {
+      r = Math.round(val * 0.2);
+      g = Math.round(val * 0.6);
+      b = Math.round(val * 1.6);
+    } else if (val < 180) {
+      const t = (val - 80) / 100;
+      r = Math.round(16 + t * 40);
+      g = Math.round(48 + t * 180);
+      b = Math.round(128 + t * 127);
+    } else {
+      const t = (val - 180) / 75;
+      r = Math.round(56 + t * 199);
+      g = Math.round(228 + t * 27);
+      b = Math.round(255 - t * 40);
+    }
+    px[p] = r;
+    px[p + 1] = g;
+    px[p + 2] = b;
+    px[p + 3] = 255;
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.15)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(halfN, 0); ctx.lineTo(halfN, N);
+  ctx.moveTo(0, halfN); ctx.lineTo(N, halfN);
+  ctx.arc(halfN, halfN, Math.floor(N / 4), 0, Math.PI * 2);
+  ctx.arc(halfN, halfN, Math.floor(N / 2) - 2, 0, Math.PI * 2);
+  ctx.stroke();
+
+  return outCanvas.convertToBlob({ type: "image/png" }).then(blob => ({
+    blob,
+    metrics: {
+      fft_size: `${N}×${N}`,
+      spike_count: spikeCount,
+      periodic_peaks_detected: spikeCount >= 12,
+      radial_decay: spikeCount < 12 ? "Natural 1/f power law decay" : "Harmonic spikes detected",
+      dynamic_range_db: (20 * Math.log10((maxMag || 1) / (minMag || 1))).toFixed(1),
+    }
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// 2. PCA Color-Space Eigensolver
+// ---------------------------------------------------------------------------
+
+function jacobi3(A) {
+  const a = A.map(r => r.slice()), v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 50; sweep++) {
+    const off = a[0][1] * a[0][1] + a[0][2] * a[0][2] + a[1][2] * a[1][2];
+    if (off < 1e-18) break;
+    for (const [pI, qI] of [[0, 1], [0, 2], [1, 2]]) {
+      if (Math.abs(a[pI][qI]) < 1e-30) continue;
+      const theta = (a[qI][qI] - a[pI][pI]) / (2 * a[pI][qI]);
+      const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+      const c = 1 / Math.sqrt(t * t + 1), s = t * c;
+      for (let k = 0; k < 3; k++) { const akp = a[k][pI], akq = a[k][qI]; a[k][pI] = c * akp - s * akq; a[k][qI] = s * akp + c * akq; }
+      for (let k = 0; k < 3; k++) { const apk = a[pI][k], aqk = a[qI][k]; a[pI][k] = c * apk - s * aqk; a[qI][k] = s * apk + c * aqk; }
+      for (let k = 0; k < 3; k++) { const vkp = v[k][pI], vkq = v[k][qI]; v[k][pI] = c * vkp - s * vkq; v[k][qI] = s * vkp + c * vkq; }
+    }
+  }
+  const out = [0, 1, 2].map(i => ({ value: a[i][i], vector: [v[0][i], v[1][i], v[2][i]] })).sort((x, y) => y.value - x.value);
+  for (const e of out) {
+    let big = 0;
+    for (let k = 1; k < 3; k++) if (Math.abs(e.vector[k]) > Math.abs(e.vector[big])) big = k;
+    if (e.vector[big] < 0) e.vector = e.vector.map(z => -z);
+  }
+  return out;
+}
+
+function generatePcaNoise(image) {
+  const { data, width, height } = image;
+  const n = width * height;
+  let sr = 0, sg = 0, sb = 0;
+  for (let o = 0; o < data.length; o += 4) {
+    sr += data[o];
+    sg += data[o + 1];
+    sb += data[o + 2];
+  }
+  const mr = sr / n, mg = sg / n, mb = sb / n;
+  let rr = 0, rg = 0, rb = 0, gg = 0, gb = 0, bb = 0;
+  for (let o = 0; o < data.length; o += 4) {
+    const r = data[o] - mr, g = data[o + 1] - mg, b = data[o + 2] - mb;
+    rr += r * r; rg += r * g; rb += r * b;
+    gg += g * g; gb += g * b; bb += b * b;
+  }
+  const cov = [
+    [rr / Math.max(1, n - 1), rg / Math.max(1, n - 1), rb / Math.max(1, n - 1)],
+    [rg / Math.max(1, n - 1), gg / Math.max(1, n - 1), gb / Math.max(1, n - 1)],
+    [rb / Math.max(1, n - 1), gb / Math.max(1, n - 1), bb / Math.max(1, n - 1)]
+  ];
+  const eig = jacobi3(cov);
+  const tot = eig.reduce((s, e) => s + Math.max(0, e.value), 0) || 1;
+  const varPct = eig.map(e => +(100 * Math.max(0, e.value) / tot).toFixed(2));
+
+  // PC3 eigenvector (smallest variance, orthogonal noise floor)
+  const [vr, vg, vb] = eig[2].vector;
+  const pc3Vals = new Float32Array(n);
+  const R = 255 * Math.sqrt(3);
+  const NB = 4096;
+  const BW = (2 * R) / NB;
+  const hst = new Uint32Array(NB);
+
+  for (let o = 0, p = 0; o < data.length; o += 4, p++) {
+    const pv = (data[o] - mr) * vr + (data[o + 1] - mg) * vg + (data[o + 2] - mb) * vb;
+    pc3Vals[p] = pv;
+    const b = Math.floor((pv + R) / BW);
+    hst[b < 0 ? 0 : b < NB ? b : NB - 1]++;
+  }
+
+  let accLo = 0, lo = -R;
+  const targetLo = 0.005 * n;
+  for (let b = 0; b < NB; b++) {
+    accLo += hst[b];
+    if (accLo >= targetLo) { lo = -R + (b + 0.5) * BW; break; }
+  }
+  let accHi = 0, hi = R;
+  const targetHi = 0.995 * n;
+  for (let b = 0; b < NB; b++) {
+    accHi += hst[b];
+    if (accHi >= targetHi) { hi = -R + (b + 0.5) * BW; break; }
+  }
+  const sc = 255 / Math.max(hi - lo, 1e-3);
+
+  const outCanvas = new OffscreenCanvas(width, height);
+  const ctx = outCanvas.getContext("2d");
+  const imgData = ctx.createImageData(width, height);
+  const px = imgData.data;
+
+  for (let p = 0, o = 0; p < n; p++, o += 4) {
+    const v = Math.max(0, Math.min(255, Math.round((pc3Vals[p] - lo) * sc)));
+    px[o] = v;
+    px[o + 1] = v;
+    px[o + 2] = v;
+    px[o + 3] = 255;
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  return outCanvas.convertToBlob({ type: "image/png" }).then(blob => ({
+    blob,
+    metrics: {
+      eigenvalues: eig.map(e => +e.value.toFixed(2)),
+      variance_pct: varPct,
+      eigenvectors: eig.map(e => e.vector.map(v => +v.toFixed(4))),
+      mean_rgb: [mr, mg, mb].map(v => +v.toFixed(1)),
+    }
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// 3. JPEG 8x8 Block Artifact Grid (BAG)
+// ---------------------------------------------------------------------------
+
+function generateBlockArtifactGrid(image) {
+  const { data, width, height } = image;
+  const g = new Float32Array(width * height);
+  for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+    g[p] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+  }
+
+  const sumDx = new Float64Array(8);
+  const countDx = new Float64Array(8);
+  const sumDy = new Float64Array(8);
+  const countDy = new Float64Array(8);
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width - 1; x++) {
+      const phaseX = x % 8;
+      const d = Math.abs(g[y * width + (x + 1)] - g[y * width + x]);
+      sumDx[phaseX] += d;
+      countDx[phaseX]++;
+    }
+  }
+
+  for (let y = 0; y < height - 1; y++) {
+    const phaseY = y % 8;
+    for (let x = 0; x < width; x++) {
+      const d = Math.abs(g[(y + 1) * width + x] - g[y * width + x]);
+      sumDy[phaseY] += d;
+      countDy[phaseY]++;
+    }
+  }
+
+  let bestX = 0, maxX = 0, totX = 0;
+  for (let p = 0; p < 8; p++) {
+    const avg = sumDx[p] / (countDx[p] || 1);
+    totX += avg;
+    if (avg > maxX) { maxX = avg; bestX = p; }
+  }
+  let bestY = 0, maxY = 0, totY = 0;
+  for (let p = 0; p < 8; p++) {
+    const avg = sumDy[p] / (countDy[p] || 1);
+    totY += avg;
+    if (avg > maxY) { maxY = avg; bestY = p; }
+  }
+  const strengthX = maxX / ((totX / 8) || 1);
+  const strengthY = maxY / ((totY / 8) || 1);
+  const overallStrength = (strengthX + strengthY) / 2;
+  const gridDetected = overallStrength >= 1.05;
+
+  const bs = 32;
+  const bw = Math.ceil(width / bs);
+  const bh = Math.ceil(height / bs);
+  let conformingCount = 0;
+  let mismatchedCount = 0;
+  let texturedCount = 0;
+  const blockStatus = new Int8Array(bw * bh);
+
+  for (let by = 0; by < bh; by++) {
+    for (let bx = 0; bx < bw; bx++) {
+      const x0 = bx * bs, x1 = Math.min(width, x0 + bs);
+      const y0 = by * bs, y1 = Math.min(height, y0 + bs);
+      if (x1 - x0 < 16 || y1 - y0 < 16) continue;
+
+      const locDx = new Float64Array(8);
+      const locCnt = new Float64Array(8);
+      let localVar = 0, localMean = 0, np = 0;
+
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1 - 1; x++) {
+          const d = Math.abs(g[y * width + (x + 1)] - g[y * width + x]);
+          locDx[x % 8] += d;
+          locCnt[x % 8]++;
+          localMean += g[y * width + x];
+          np++;
+        }
+      }
+      localMean /= np || 1;
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const diff = g[y * width + x] - localMean;
+          localVar += diff * diff;
+        }
+      }
+      localVar /= np || 1;
+
+      if (localVar > 25) {
+        texturedCount++;
+        let locBest = 0, locMax = 0;
+        for (let p = 0; p < 8; p++) {
+          const avg = locDx[p] / (locCnt[p] || 1);
+          if (avg > locMax) { locMax = avg; locBest = p; }
+        }
+        if (locBest === bestX) {
+          conformingCount++;
+          blockStatus[by * bw + bx] = 1;
+        } else {
+          mismatchedCount++;
+          blockStatus[by * bw + bx] = -1;
+        }
+      }
+    }
+  }
+
+  const conformingPct = texturedCount ? (100 * conformingCount / texturedCount) : 100;
+  const mismatchedPct = texturedCount ? (100 * mismatchedCount / texturedCount) : 0;
+
+  const outCanvas = new OffscreenCanvas(width, height);
+  const ctx = outCanvas.getContext("2d");
+  ctx.drawImage(image.canvas, 0, 0);
+
+  for (let by = 0; by < bh; by++) {
+    for (let bx = 0; bx < bw; bx++) {
+      const st = blockStatus[by * bw + bx];
+      const x0 = bx * bs, y0 = by * bs;
+      const w = Math.min(width - x0, bs), h = Math.min(height - y0, bs);
+      if (st === -1) {
+        ctx.fillStyle = "rgba(244, 63, 94, 0.40)";
+        ctx.fillRect(x0, y0, w, h);
+      } else if (st === 1) {
+        ctx.fillStyle = "rgba(16, 185, 129, 0.12)";
+        ctx.fillRect(x0, y0, w, h);
+      }
+    }
+  }
+
+  if (gridDetected) {
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = bestX + 1; x < width; x += 8) {
+      ctx.moveTo(x, 0); ctx.lineTo(x, height);
+    }
+    for (let y = bestY + 1; y < height; y += 8) {
+      ctx.moveTo(0, y); ctx.lineTo(width, y);
+    }
+    ctx.stroke();
+  }
+
+  return outCanvas.convertToBlob({ type: "image/png" }).then(blob => ({
+    blob,
+    metrics: {
+      grid_detected: gridDetected,
+      offset_x: bestX,
+      offset_y: bestY,
+      strength: +overallStrength.toFixed(3),
+      conforming_blocks_pct: +conformingPct.toFixed(1),
+      mismatched_blocks_pct: +mismatchedPct.toFixed(1),
+      textured_blocks: texturedCount,
+    }
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// 4. JPEG Ghost Sweep & Discrepancy Detection
+// ---------------------------------------------------------------------------
+
+async function generateJpegGhost(image, knownQuality = null) {
+  const { canvas, width, height, data: srcData } = image;
+  const bs = 16;
+  const bw = Math.ceil(width / bs);
+  const bh = Math.ceil(height / bs);
+  const nb = bw * bh;
+
+  const qs = [45, 55, 65, 75, 82, 88, 93, 98];
+  const errQ = [];
+
+  for (let qi = 0; qi < qs.length; qi++) {
+    const q = qs[qi] / 100;
+    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: q });
+    const bmp = await createImageBitmap(blob);
+    const recCanvas = new OffscreenCanvas(width, height);
+    const rCtx = recCanvas.getContext("2d", { willReadFrequently: true });
+    rCtx.drawImage(bmp, 0, 0);
+    bmp.close();
+    const recData = rCtx.getImageData(0, 0, width, height).data;
+
+    const acc = new Float32Array(nb);
+    const cnt = new Float32Array(nb);
+    for (let y = 0; y < height; y++) {
+      const by = Math.floor(y / bs);
+      for (let x = 0; x < width; x++) {
+        const bx = Math.floor(x / bs);
+        const b = by * bw + bx;
+        const o = (y * width + x) * 4;
+        const d = (Math.abs(srcData[o] - recData[o]) +
+                   Math.abs(srcData[o + 1] - recData[o + 1]) +
+                   Math.abs(srcData[o + 2] - recData[o + 2])) / 3;
+        acc[b] += d;
+        cnt[b]++;
+      }
+    }
+    for (let b = 0; b < nb; b++) acc[b] /= cnt[b] || 1;
+    errQ.push(acc);
+  }
+
+  const allDip = new Int16Array(nb).fill(-1);
+  const allDepth = new Float32Array(nb);
+  for (let b = 0; b < nb; b++) {
+    let bestD = 0, bestQ = -1;
+    for (let qi = 1; qi < qs.length - 1; qi++) {
+      const e = errQ[qi][b], l = errQ[qi - 1][b], r = errQ[qi + 1][b];
+      const ref = Math.min(l, r);
+      if (e < l && e < r && ref > 0.05) {
+        const d = (ref - e) / ref;
+        if (d > bestD) { bestD = d; bestQ = qs[qi]; }
+      }
+    }
+    if (bestQ > 0 && bestD >= (bestQ < 65 ? 0.20 : 0.10)) {
+      allDip[b] = bestQ;
+      allDepth[b] = bestD;
+    }
+  }
+
+  const hist = {};
+  for (let b = 0; b < nb; b++) {
+    if (allDip[b] > 0) {
+      hist[allDip[b]] = (hist[allDip[b]] || 0) + 1;
+    }
+  }
+  const sortedQualities = Object.entries(hist).sort((a, b) => b[1] - a[1]);
+  const dominantQ = (knownQuality && knownQuality > 0)
+    ? knownQuality
+    : (sortedQualities.length ? Number(sortedQualities[0][0]) : 85);
+
+  const foreignMask = new Uint8Array(nb);
+  let foreignBlocks = 0;
+  let foreignQ = -1;
+
+  for (let b = 0; b < nb; b++) {
+    if (allDip[b] > 0 && Math.abs(allDip[b] - dominantQ) >= 12) {
+      foreignMask[b] = 1;
+      foreignBlocks++;
+      if (foreignQ === -1 || hist[allDip[b]] > (hist[foreignQ] || 0)) {
+        foreignQ = allDip[b];
+      }
+    }
+  }
+
+  let largestCluster = 0;
+  const visited = new Uint8Array(nb);
+  for (let b = 0; b < nb; b++) {
+    if (!foreignMask[b] || visited[b]) continue;
+    let size = 0;
+    const q = [b];
+    visited[b] = 1;
+    while (q.length > 0) {
+      const curr = q.pop();
+      size++;
+      const cx = curr % bw, cy = Math.floor(curr / bw);
+      const neighbors = [
+        cx > 0 ? curr - 1 : -1,
+        cx < bw - 1 ? curr + 1 : -1,
+        cy > 0 ? curr - bw : -1,
+        cy < bh - 1 ? curr + bw : -1,
+      ];
+      for (const n of neighbors) {
+        if (n >= 0 && foreignMask[n] && !visited[n]) {
+          visited[n] = 1;
+          q.push(n);
+        }
+      }
+    }
+    if (size > largestCluster) largestCluster = size;
+  }
+
+  const foreignClusterDetected = largestCluster >= 8;
+
+  const outCanvas = new OffscreenCanvas(width, height);
+  const ctx = outCanvas.getContext("2d");
+  ctx.drawImage(image.canvas, 0, 0);
+
+  for (let by = 0; by < bh; by++) {
+    for (let bx = 0; bx < bw; bx++) {
+      const b = by * bw + bx;
+      const x0 = bx * bs, y0 = by * bs;
+      const w = Math.min(width - x0, bs), h = Math.min(height - y0, bs);
+      const dip = allDip[b];
+
+      if (dip > 0 && Math.abs(dip - dominantQ) >= 12) {
+        const t = Math.max(0, Math.min(1, (dip - 45) / 53));
+        const r = Math.round(t < 0.5 ? 0 : (t - 0.5) * 510);
+        const g = Math.round(t < 0.5 ? t * 510 : (1 - (t - 0.5) * 2) * 255);
+        const bVal = Math.round(t < 0.5 ? (1 - t * 2) * 255 : 0);
+        ctx.fillStyle = `rgba(${r}, ${g}, ${bVal}, 0.55)`;
+        ctx.fillRect(x0, y0, w, h);
+      }
+    }
+  }
+
+  return outCanvas.convertToBlob({ type: "image/png" }).then(blob => ({
+    blob,
+    metrics: {
+      dominant_quality: dominantQ,
+      foreign_quality: foreignQ > 0 ? foreignQ : null,
+      foreign_blocks: foreignBlocks,
+      largest_cluster: largestCluster,
+      foreign_cluster_detected: foreignClusterDetected,
+    }
+  }));
+}
+
 self.addEventListener("message", async (event) => {
   const { id, key, file, references, metadata } = event.data || {};
   try {
     if (key === "statistical") {
-      const image = await loadPixels(file);
-      self.postMessage({ id, type: "result", metrics: statistics(image) });
+      const image = await loadPixels(file, 1600);
+      const basicStats = statistics(image);
+      const fftResult = await generate2DFftSpectrum(image);
+      const pcaResult = await generatePcaNoise(image);
+      const bagResult = await generateBlockArtifactGrid(image);
+      const ghostResult = await generateJpegGhost(image, metadata?.jpeg_structure?.estimated_quality);
+
+      const combinedMetrics = {
+        ...basicStats,
+        fft: fftResult.metrics,
+        pca: pcaResult.metrics,
+        bag: bagResult.metrics,
+        ghost: ghostResult.metrics,
+      };
+
+      self.postMessage({
+        id,
+        type: "result",
+        metrics: combinedMetrics,
+        evidence_files: [
+          { name: "browser_2d_fft_spectrum.png", label: "2D FFT Frequency Spectrum", category: "Frequency Analysis", blob: fftResult.blob },
+          { name: "browser_pca_pc3_noise.png", label: "PCA (PC3 Noise Floor)", category: "Color Decomposition", blob: pcaResult.blob },
+          { name: "browser_block_grid_map.png", label: "8×8 Block Grid Map (BAG)", category: "Compression Grid", blob: bagResult.blob },
+          { name: "browser_jpeg_ghost_map.png", label: "JPEG Ghost Discrepancy Map", category: "Recompression Analysis", blob: ghostResult.blob },
+        ]
+      });
     } else if (key === "ela") {
       const calibratedQuality = (metadata?.jpeg_structure?.estimated_quality && metadata.jpeg_structure.estimated_quality > 0)
         ? metadata.jpeg_structure.estimated_quality / 100

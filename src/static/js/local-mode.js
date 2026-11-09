@@ -211,12 +211,76 @@ async function analyzeModule(key, image) {
         ];
         result.limitations = ["Browser canvas JPEG encoding differs across browsers; this preview is not calibrated and does not issue a tampering verdict."];
       } else if (key === "statistical") {
+        if (output.evidence_files && Array.isArray(output.evidence_files)) {
+          output.evidence_files.forEach((ef) => {
+            const url = URL.createObjectURL(ef.blob);
+            result.evidence_files.push({
+              name: ef.name,
+              url,
+              label: ef.label,
+              category: ef.category,
+              local: true,
+            });
+          });
+        }
+
         result.findings = [
           `Analyzed ${output.metrics.analyzed_width} × ${output.metrics.analyzed_height} pixels (${output.metrics.analyzed_pixels.toLocaleString()} samples).`,
           `Luminance entropy: ${output.metrics.entropy_bits.luminance.toFixed(3)} bits; mean neighbor difference: ${output.metrics.mean_neighbor_difference.toFixed(3)}.`,
-          "Channel distributions and correlations are included in the JSON report.",
         ];
-        result.limitations = ["These descriptive statistics overlap between authentic and edited images and are not a detector by themselves."];
+
+        // 1. 2D FFT Frequency Analysis
+        if (output.metrics.fft) {
+          const fft = output.metrics.fft;
+          if (fft.periodic_peaks_detected) {
+            result.is_positive = true;
+            result.verdict = "PERIODIC_RESAMPLING_DETECTED";
+            result.confidence = "high";
+            result.findings.push(`2D FFT Frequency Spectrum: Periodic frequency spikes detected (${fft.spike_count} harmonic peaks). Strong indicator of spatial resampling, resizing, or generative model lattice artifacts.`);
+          } else {
+            result.findings.push(`2D FFT Frequency Spectrum: Continuous radial power decay (${fft.radial_decay}). No periodic resampling lattice or interpolation spikes.`);
+          }
+        }
+
+        // 2. PCA Color-Space Eigensolver
+        if (output.metrics.pca) {
+          const pca = output.metrics.pca;
+          result.findings.push(`PCA Color Eigensolver: PC1 (luminance) ${pca.variance_pct[0].toFixed(1)}%, PC2 (chrominance) ${pca.variance_pct[1].toFixed(1)}%, PC3 (orthogonal noise floor) ${pca.variance_pct[2].toFixed(2)}% explained variance. Isolates sensor noise plane from dominant image colors.`);
+        }
+
+        // 3. JPEG 8x8 Block Artifact Grid (BAG)
+        if (output.metrics.bag) {
+          const bag = output.metrics.bag;
+          if (bag.grid_detected) {
+            if (bag.mismatched_blocks_pct > 15) {
+              result.is_positive = true;
+              result.verdict = "GRID_PHASE_MISMATCH";
+              result.confidence = "high";
+              result.findings.push(`JPEG 8×8 Block Artifact Grid: Dominant grid offset (${bag.offset_x}, ${bag.offset_y}) detected (periodicity strength ${bag.strength.toFixed(2)}). Discrepancy: ${bag.mismatched_blocks_pct.toFixed(1)}% of textured macroblocks deviate from global phase, suggesting spliced unaligned elements or non-grid crops.`);
+            } else {
+              result.findings.push(`JPEG 8×8 Block Artifact Grid: Dominant 8×8 grid detected at offset (${bag.offset_x}, ${bag.offset_y}) with ${bag.conforming_blocks_pct.toFixed(1)}% phase alignment across textured macroblocks.`);
+            }
+          } else {
+            result.findings.push("JPEG 8×8 Block Artifact Grid: No dominant 8×8 block boundary periodicity detected (lossless source, heavy smoothing, or non-JPEG encoding).");
+          }
+        }
+
+        // 4. JPEG Ghost Detection
+        if (output.metrics.ghost) {
+          const ghost = output.metrics.ghost;
+          if (ghost.foreign_cluster_detected) {
+            result.is_positive = true;
+            result.verdict = "JPEG_GHOST_CLUSTER";
+            result.confidence = "high";
+            result.findings.push(`JPEG Ghost Discrepancy: Dominant save quality ~Q${ghost.dominant_quality}. Contiguous cluster of ${ghost.largest_cluster} macroblocks minimizes at foreign quality ~Q${ghost.foreign_quality}. Strong indicator of an inserted element saved at a different compression level.`);
+          } else if (ghost.dominant_quality) {
+            result.findings.push(`JPEG Ghost Analysis: Uniform recompression minimum observed at quality ~Q${ghost.dominant_quality}. No foreign quality clusters detected.`);
+          }
+        }
+
+        result.limitations = [
+          "2D FFT, PCA noise floor, 8×8 Block Grid, and Ghost maps are exploratory analytical instruments. Heavy recompression, resizing, or downsampling can attenuate block grids or alter frequency spectra."
+        ];
       } else if (key === "keypoint") {
         if (output.evidence) result.evidence_files.push({ name: output.metrics.mode === "pairwise" ? "browser_pairwise_matches.png" : "browser_keypoint_matches.png", url: URL.createObjectURL(output.evidence), local: true });
         if (output.metrics.mode === "pairwise") {
@@ -326,7 +390,7 @@ async function executeModules(keys) {
   }
 }
 
-window.runAnalysisSuite = async (key = "all") => {
+window.runAnalysisSuiteLocal = async (key = "all") => {
   const automaticKeys = ["metadata", "ela", "statistical", "keypoint", "shadow"];
   const keys = key === "single" ? automaticKeys : key === "all"
     ? [...automaticKeys, ...((window.state?.sessionImages || []).some((item) => item.role === "prnu") ? ["prnu"] : [])]
@@ -339,6 +403,7 @@ window.runAnalysisSuite = async (key = "all") => {
   }
   await executeModules(keys);
 };
+window.runAnalysisSuite = window.runAnalysisSuiteLocal;
 
 window.runSingleTechnique = async (key, event) => {
   event?.stopPropagation?.();

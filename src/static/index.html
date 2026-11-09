@@ -852,8 +852,8 @@
       <section id="tab-statistical" class="tab-content hidden flex-1 flex flex-col p-6 space-y-4">
         <div class="p-4 rounded-xl border border-white/10 bg-[#101014] flex items-center justify-between">
           <div>
-            <h3 class="text-sm font-semibold text-zinc-200">Descriptive image statistics</h3>
-            <p class="text-xs text-zinc-400 mt-1">Summarizes channel distributions, luminance entropy, and local pixel differences. These measurements do not classify authenticity.</p>
+            <h3 class="text-sm font-semibold text-zinc-200">Statistical spectrum & artifact engine</h3>
+            <p class="text-xs text-zinc-400 mt-1">2D Fast Fourier Transform (FFT) frequency spectrum, PCA color-space noise floor (PC3), JPEG 8×8 Block Artifact Grid (BAG), and multi-quality JPEG Ghost detection.</p>
           </div>
           <button class="btn-toggle-compare" data-tool="statistical" title="Toggle Before/After Comparison Slider">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -865,8 +865,8 @@
 
         <div class="tool-viewport flex-1">
           <div id="tool-content-statistical" class="w-full">
-            <div id="statistical-evidence-gallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-3">Descriptive statistics appear after image analysis completes.</div>
+            <div id="statistical-evidence-gallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 xl:grid-cols-4 gap-4">
+              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-4">Statistical evidence proofs (2D FFT, PCA noise floor, 8×8 block grid, JPEG ghost map) appear after analysis completes.</div>
             </div>
           </div>
           <div id="compare-mount-statistical" class="w-full h-full hidden p-4"></div>
