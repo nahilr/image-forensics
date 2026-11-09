@@ -20,7 +20,7 @@
   <header class="app-navbar">
     <!-- Brand -->
     <div class="brand-actions">
-      <a id="brand-home-link" class="brand-home-link" href="#home" aria-label="Go to home">
+      <a id="brand-home-link" class="brand-home-link" href="#case" aria-label="Case workspace">
         <div class="brand-icon">
           <img src="./icons/app-icon.svg" alt="" width="32" height="32">
         </div>
@@ -117,9 +117,26 @@
       </div>
 
       <nav class="p-2 space-y-1 overflow-y-auto flex-1 text-xs" aria-label="Analysis tools">
-        <!-- Technique 1: Exif & Metadata (DEFAULT ACTIVE) -->
+        <!-- Overview: Case Workspace (DEFAULT ACTIVE) -->
         <div class="nav-tab-wrapper">
-          <button class="nav-tab active" data-target="tab-metadata">
+          <button class="nav-tab active" data-target="tab-case">
+            <div class="nav-tab-icon">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>
+              </svg>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="nav-tab-label">Case workspace</div>
+              <div class="nav-tab-sub">Overview & evidence</div>
+            </div>
+          </button>
+        </div>
+
+        <div class="nav-basic-group-spacer" aria-hidden="true"></div>
+
+        <!-- Technique 1: Exif & Metadata -->
+        <div class="nav-tab-wrapper">
+          <button class="nav-tab" data-target="tab-metadata">
             <div class="nav-tab-icon">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
@@ -329,86 +346,206 @@
         <button id="workspace-empty-open" class="home-primary-action" type="button">Open an image</button>
       </div>
 
-      <section id="tab-home" class="tab-content home-page hidden flex-1">
-        <div class="home-shell">
-          <header class="home-hero">
-            <p class="home-kicker">DIGITAL IMAGE FORENSICS</p>
-            <h2>Start an image review</h2>
-            <p class="home-intro">Inspect image evidence in your browser. Files stay on this device while local analysis runs.</p>
-            <div class="home-hero-actions">
-              <button id="home-open-image" class="home-primary-action" type="button">Open an image</button>
-              <span class="home-privacy-note"><span class="home-status-dot"></span>Local processing · no upload</span>
+      <!-- CASE WORKSPACE (DEFAULT BASE VIEW / EXPANDED WORKSPACE) -->
+      <section id="tab-case" class="tab-content flex-1 flex flex-col p-6 space-y-6 overflow-y-auto">
+        <div class="case-shell">
+
+          <!-- Case Active Target Dossier (Shown when image loaded) -->
+          <div id="case-active-target-panel" class="case-panel hidden">
+            <div class="case-panel-heading">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                <h3 class="text-sm font-semibold text-white uppercase tracking-wider">Active Target Evidence</h3>
+              </div>
+              <span id="case-target-format-badge" class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/10 text-zinc-300"></span>
             </div>
-          </header>
 
-          <div class="home-dashboard-grid">
-            <section class="home-panel home-case-panel" aria-labelledby="home-case-heading">
-              <div class="home-panel-heading">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5 items-center">
+              <div class="flex items-center justify-center p-3 rounded-lg bg-[#09090b] border border-white/10 max-h-48 overflow-hidden">
+                <img id="case-target-thumb" src="" alt="Target thumbnail" class="max-h-40 object-contain rounded" />
+              </div>
+              <div class="md:col-span-2 space-y-3">
                 <div>
-                  <p class="home-kicker">WORKSPACE</p>
-                  <h2 id="home-case-heading">Current case</h2>
+                  <h4 id="case-target-filename" class="text-base font-semibold text-white font-mono truncate"></h4>
+                  <p id="case-target-dimensions-size" class="text-xs text-zinc-400 font-mono mt-0.5"></p>
                 </div>
-                <span id="home-session-count" class="home-count">No images</span>
-              </div>
-              <div id="home-case-empty" class="home-empty-state">
-                <h3>No target image selected</h3>
-                <p>Open an image to generate its local file evidence and start the automatic analysis set.</p>
-              </div>
-              <div id="home-case-active" class="home-current-image hidden">
-                <div class="home-current-image-icon" aria-hidden="true">IMG</div>
-                <div class="home-current-image-copy">
-                  <h3 id="home-active-filename"></h3>
-                  <p id="home-active-details"></p>
+                <div class="p-2.5 rounded bg-[#09090b]/80 border border-white/5 text-[11px] font-mono space-y-1">
+                  <div class="flex items-center gap-2 text-zinc-400">
+                    <span class="w-16 text-zinc-500">SHA-256:</span>
+                    <span id="case-target-sha256" class="text-zinc-300 truncate select-all"></span>
+                  </div>
+                  <div class="flex items-center gap-2 text-zinc-400">
+                    <span class="w-16 text-zinc-500">MIME:</span>
+                    <span id="case-target-mime" class="text-zinc-300"></span>
+                  </div>
                 </div>
-                <button id="home-continue" class="home-secondary-action" type="button">Continue review</button>
-              </div>
-            </section>
-
-            <section class="home-panel" aria-labelledby="home-tools-heading">
-              <div class="home-panel-heading">
-                <div>
-                  <p class="home-kicker">QUICK ACCESS</p>
-                  <h2 id="home-tools-heading">Go to a tool</h2>
-                </div>
-              </div>
-              <div class="home-tool-grid">
-                <button class="home-tool-link" type="button" data-home-target="tab-metadata"><span>01</span><strong>File evidence</strong><small>Metadata, hashes, strings</small></button>
-                <button class="home-tool-link" type="button" data-home-target="tab-ela"><span>02</span><strong>Error level analysis</strong><small>Compression difference view</small></button>
-                <button class="home-tool-link" type="button" data-home-target="tab-keypoint" data-home-mode="copy-move"><span>03</span><strong>Copy-move search</strong><small>Find repeated regions</small></button>
-                <button class="home-tool-link" type="button" data-home-target="tab-statistical"><span>04</span><strong>Image statistics</strong><small>Distributions and 2D FFT</small></button>
-              </div>
-            </section>
-
-            <section class="home-panel home-recent-panel" aria-labelledby="home-recent-heading">
-              <div class="home-panel-heading">
-                <div>
-                  <p class="home-kicker">THIS BROWSER</p>
-                  <h2 id="home-recent-heading">Recent target images</h2>
-                </div>
-                <span class="home-local-label">Saved locally</span>
-              </div>
-              <div id="home-recent-images" class="home-recent-list"></div>
-              <p id="home-recent-empty" class="home-recent-empty">Target images from this case will appear here.</p>
-            </section>
-
-            <section class="home-panel home-advanced-panel" aria-labelledby="home-advanced-heading">
-              <div class="home-panel-heading">
-                <div>
-                  <p class="home-kicker">ADVANCED</p>
-                  <h2 id="home-advanced-heading">Reference and context analysis</h2>
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  <button class="case-tool-btn" type="button" data-case-goto="tab-metadata">
+                    <span>Exif & Metadata</span>
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+                  </button>
+                  <button class="case-tool-btn" type="button" data-case-goto="tab-magnifier">
+                    <span>Forensic Magnifier</span>
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+                  </button>
+                  <button class="case-tool-btn" type="button" data-case-goto="tab-ela">
+                    <span>Error Level Analysis</span>
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+                  </button>
+                  <button class="case-tool-btn" type="button" data-case-goto="tab-export">
+                    <span>Export Dossier</span>
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+                  </button>
                 </div>
               </div>
-              <div class="home-advanced-links">
-                <button type="button" data-home-target="tab-shadow"><strong>Shadow & solar</strong><span>Compare scene shadows with image time and location data</span></button>
-                <button type="button" data-home-target="tab-keypoint" data-home-mode="pairwise"><strong>Pairwise matching</strong><span>Add another image to compare visual keypoints</span></button>
-                <button type="button" data-home-target="tab-prnu"><strong>Reference residuals</strong><span>Compare the target with same-camera references</span></button>
-              </div>
-            </section>
+            </div>
           </div>
+
+          <!-- Empty Case Intake / Dropzone (Shown when case is empty) -->
+          <div id="case-empty-intake-panel" class="case-dropzone" role="button" tabindex="0" aria-label="Drop target image or click to open">
+            <div class="w-12 h-12 mx-auto rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-zinc-300 mb-3">
+              <svg class="w-6 h-6 text-zinc-400" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+              </svg>
+            </div>
+            <h3 class="text-base font-semibold text-white">Drop target image to begin forensic inspection</h3>
+            <p class="text-xs text-zinc-400 mt-1 max-w-md mx-auto">
+              Select or drop an image file to ingest into this case. Supported formats include JPEG, PNG, TIFF, WebP, AVIF, and BMP.
+            </p>
+            <div class="mt-4 flex items-center justify-center gap-3">
+              <button id="case-dropzone-open-btn" class="case-action-btn primary" type="button">Open Image from Device</button>
+            </div>
+            <div class="mt-5 pt-4 border-t border-white/5 flex flex-wrap items-center justify-center gap-6 text-[11px] font-mono text-zinc-500">
+              <span class="flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                SHA-256 / SHA-1 / MD5 hashes
+              </span>
+              <span class="flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                EXIF / XMP / IPTC metadata
+              </span>
+              <span class="flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                100% In-Browser Isolation
+              </span>
+            </div>
+          </div>
+
+          <!-- Case Image Inventory Section -->
+          <section class="case-panel" aria-labelledby="case-inventory-heading">
+            <div class="case-panel-heading">
+              <div>
+                <h3 id="case-inventory-heading" class="text-xs font-mono uppercase tracking-wider text-zinc-400">Case Evidence Files</h3>
+              </div>
+              <span id="case-inventory-count" class="text-[11px] font-mono text-zinc-500">0 images</span>
+            </div>
+            <div id="case-inventory-empty" class="p-6 text-center text-xs font-mono text-zinc-500">
+              No evidence files stored in this case session. Opened images will be indexed here.
+            </div>
+            <div id="case-inventory-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 hidden"></div>
+          </section>
+
+          <!-- Forensic Techniques Matrix -->
+          <section class="case-panel" aria-labelledby="case-suite-heading">
+            <div class="case-panel-heading">
+              <div>
+                <h3 id="case-suite-heading" class="text-xs font-mono uppercase tracking-wider text-zinc-400">Analysis Techniques Suite</h3>
+                <p class="text-xs text-zinc-500 mt-0.5">Direct access to forensic investigation tools</p>
+              </div>
+              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/5 text-zinc-400 border border-white/10">11 Tools</span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              <button class="case-technique-card" type="button" data-case-goto="tab-metadata">
+                <div class="case-tech-num">01</div>
+                <div class="case-tech-body">
+                  <div class="case-tech-title">Exif & Metadata</div>
+                  <div class="case-tech-desc">Header tags, camera provenance, GPS map, printable strings, and file hashes.</div>
+                </div>
+              </button>
+              <button class="case-technique-card" type="button" data-case-goto="tab-magnifier">
+                <div class="case-tech-num">02</div>
+                <div class="case-tech-body">
+                  <div class="case-tech-title">Forensic Magnifier</div>
+                  <div class="case-tech-desc">Interactive 2×–16× loupe, histogram equalization, and Laplacian edge filters.</div>
+                </div>
+              </button>
+              <button class="case-technique-card" type="button" data-case-goto="tab-level-sweep">
+                <div class="case-tech-num">03</div>
+                <div class="case-tech-body">
+                  <div class="case-tech-title">Level Sweep</div>
+                  <div class="case-tech-desc">Dynamic luminance threshold slicing to reveal hidden or low-contrast tampering.</div>
+                </div>
+              </button>
+              <button class="case-technique-card" type="button" data-case-goto="tab-luminance">
+                <div class="case-tech-num">04</div>
+                <div class="case-tech-body">
+                  <div class="case-tech-title">Luminance Gradient</div>
+                  <div class="case-tech-desc">Surface normal lighting vector coherency across composite boundaries.</div>
+                </div>
+              </button>
+              <button class="case-technique-card" type="button" data-case-goto="tab-noise">
+                <div class="case-tech-num">05</div>
+                <div class="case-tech-body">
+                  <div class="case-tech-title">Noise Residual</div>
+                  <div class="case-tech-desc">1D median residual noise extraction to expose spliced textures and grain density.</div>
+                </div>
+              </button>
+              <button class="case-technique-card" type="button" data-case-goto="tab-ela">
+                <div class="case-tech-num">06</div>
+                <div class="case-tech-body">
+                  <div class="case-tech-title">Error Level Analysis</div>
+                  <div class="case-tech-desc">Multi-quality JPEG recompression heatmap detecting different quantization levels.</div>
+                </div>
+              </button>
+              <button class="case-technique-card" type="button" data-case-goto="tab-statistical">
+                <div class="case-tech-num">07</div>
+                <div class="case-tech-body">
+                  <div class="case-tech-title">Statistical & 2D FFT</div>
+                  <div class="case-tech-desc">2D Fourier frequency spectrum, PCA color noise floor, and 8×8 Block Artifact Grids.</div>
+                </div>
+              </button>
+              <button class="case-technique-card" type="button" data-case-goto="tab-keypoint" data-case-mode="copy-move">
+                <div class="case-tech-num">08</div>
+                <div class="case-tech-body">
+                  <div class="case-tech-title">Copy-Move Clone Detection</div>
+                  <div class="case-tech-desc">Spatial block-matching and displacement clustering for within-frame cloned areas.</div>
+                </div>
+              </button>
+              <button class="case-technique-card" type="button" data-case-goto="tab-shadow">
+                <div class="case-tech-num">09</div>
+                <div class="case-tech-body">
+                  <div class="case-tech-title">Shadow & Solar Geometry</div>
+                  <div class="case-tech-desc">NOAA astronomical sun position calculation vs scene shadow ray trajectories.</div>
+                </div>
+              </button>
+              <button class="case-technique-card" type="button" data-case-goto="tab-keypoint" data-case-mode="pairwise">
+                <div class="case-tech-num">10</div>
+                <div class="case-tech-body">
+                  <div class="case-tech-title">Pairwise Keypoint Matching</div>
+                  <div class="case-tech-desc">Pairwise ORB descriptor cross-matching against reference comparison photos.</div>
+                </div>
+              </button>
+              <button class="case-technique-card" type="button" data-case-goto="tab-prnu">
+                <div class="case-tech-num">11</div>
+                <div class="case-tech-body">
+                  <div class="case-tech-title">Reference Residuals (PRNU)</div>
+                  <div class="case-tech-desc">High-pass sensor pattern noise comparison against same-camera reference photos.</div>
+                </div>
+              </button>
+              <button class="case-technique-card" type="button" data-case-goto="tab-export">
+                <div class="case-tech-num">12</div>
+                <div class="case-tech-body">
+                  <div class="case-tech-title">Export Case Dossier</div>
+                  <div class="case-tech-desc">Generate comprehensive forensic audit reports in Markdown and structured JSON.</div>
+                </div>
+              </button>
+            </div>
+          </section>
         </div>
       </section>
 
-      <!-- TECHNIQUE 1: EXIF & METADATA (DEFAULT VISIBLE) -->
+      <!-- TECHNIQUE 1: EXIF & METADATA -->
       <section id="tab-metadata" class="tab-content flex-1 flex flex-col p-6 space-y-6">
         <!-- Empty State Notice if No Image Loaded -->
         <div id="metadata-empty-notice" class="metadata-empty-notice p-8 rounded-xl border border-dashed border-zinc-700 bg-[#101014] text-center text-zinc-400 text-xs font-mono">
