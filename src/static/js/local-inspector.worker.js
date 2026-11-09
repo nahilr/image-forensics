@@ -75,7 +75,7 @@ export function parseJPEGStructure(u8) {
   result.is_jpeg = true;
   let i = 2;
   let lastEoi = -1;
-  while (i + 4 <= u8.length) {
+  while (i + 1 < u8.length) {
     if (u8[i] !== 0xFF) { i++; continue; }
     const marker = u8[i + 1];
     if (marker === 0xFF || marker === 0x00) { i++; continue; }
@@ -85,6 +85,7 @@ export function parseJPEGStructure(u8) {
       i += 2;
       continue;
     }
+    if (i + 4 > u8.length) break;
     const len = (u8[i + 2] << 8) | u8[i + 3];
     const s = i + 4;
     const e = Math.min(u8.length, i + 2 + len);

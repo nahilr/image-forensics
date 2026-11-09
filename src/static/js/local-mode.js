@@ -79,62 +79,93 @@ async function analyzeModule(key, image) {
     const thumbBlob = image.inspection?.thumbnailBlob;
     if (thumbBlob) {
       try {
-        const thumbBmp = await createImageBitmap(thumbBlob);
-        const mainBmp = await createImageBitmap(image.file);
+        const thumbBmp = await createImageBitmap(thumbBlob, { imageOrientation: "none" }).catch(() => createImageBitmap(thumbBlob));
+        const mainBmp = await createImageBitmap(image.file, { imageOrientation: "none" }).catch(() => createImageBitmap(image.file));
         const tw = thumbBmp.width;
         const th = thumbBmp.height;
 
-        const thumbCanvas = new OffscreenCanvas(tw, th);
-        const tCtx = thumbCanvas.getContext("2d", { willReadFrequently: true });
-        tCtx.drawImage(thumbBmp, 0, 0, tw, th);
-        const tData = tCtx.getImageData(0, 0, tw, th).data;
+        const baseThumbCanvas = new OffscreenCanvas(tw, th);
+        const btCtx = baseThumbCanvas.getContext("2d", { willReadFrequently: true });
+        btCtx.drawImage(thumbBmp, 0, 0, tw, th);
         thumbBmp.close();
 
-        const mainCanvas = new OffscreenCanvas(tw, th);
-        const mCtx = mainCanvas.getContext("2d", { willReadFrequently: true });
-        mCtx.drawImage(mainBmp, 0, 0, tw, th);
-        const mData = mCtx.getImageData(0, 0, tw, th).data;
-        mainBmp.close();
+        // Test 4 orientations (0, 90, 180, 270) to account for camera EXIF orientation differences
+        let bestCorr = -1;
+        let bestMeanDiff = 255;
+        let bestRotation = 0;
+        let bestThumbCanvas = baseThumbCanvas;
+        let bestMainCanvas = null;
 
-        // Compute Pearson correlation on luminance
-        const n = tw * th;
-        const ga = new Float32Array(n);
-        const gb = new Float32Array(n);
-        let ma = 0, mb = 0;
-        for (let i = 0, p = 0; p < n; p++, i += 4) {
-          ga[p] = 0.299 * tData[i] + 0.587 * tData[i + 1] + 0.114 * tData[i + 2];
-          gb[p] = 0.299 * mData[i] + 0.587 * mData[i + 1] + 0.114 * mData[i + 2];
-          ma += ga[p];
-          mb += gb[p];
-        }
-        ma /= n;
-        mb /= n;
+        const angles = [0, 90, 180, 270];
+        for (const angle of angles) {
+          const isSwap = (angle === 90 || angle === 270);
+          const curW = isSwap ? th : tw;
+          const curH = isSwap ? tw : th;
 
-        let num = 0, da = 0, db = 0, mad = 0;
-        for (let p = 0; p < n; p++) {
-          const x = ga[p] - ma;
-          const y = gb[p] - mb;
-          num += x * y;
-          da += x * x;
-          db += y * y;
-          mad += Math.abs(ga[p] - gb[p]);
+          const tRotCanvas = new OffscreenCanvas(curW, curH);
+          const trCtx = tRotCanvas.getContext("2d", { willReadFrequently: true });
+          trCtx.translate(curW / 2, curH / 2);
+          trCtx.rotate((angle * Math.PI) / 180);
+          trCtx.drawImage(baseThumbCanvas, -tw / 2, -th / 2);
+          const curTData = trCtx.getImageData(0, 0, curW, curH).data;
+
+          const mResCanvas = new OffscreenCanvas(curW, curH);
+          const mrCtx = mResCanvas.getContext("2d", { willReadFrequently: true });
+          mrCtx.drawImage(mainBmp, 0, 0, curW, curH);
+          const curMData = mrCtx.getImageData(0, 0, curW, curH).data;
+
+          const curN = curW * curH;
+          const curGa = new Float32Array(curN);
+          const curGb = new Float32Array(curN);
+          let curMa = 0, curMb = 0;
+          for (let i = 0, p = 0; p < curN; p++, i += 4) {
+            curGa[p] = 0.299 * curTData[i] + 0.587 * curTData[i + 1] + 0.114 * curTData[i + 2];
+            curGb[p] = 0.299 * curMData[i] + 0.587 * curMData[i + 1] + 0.114 * curMData[i + 2];
+            curMa += curGa[p];
+            curMb += curGb[p];
+          }
+          curMa /= curN;
+          curMb /= curN;
+
+          let curNum = 0, curDa = 0, curDb = 0, curMad = 0;
+          for (let p = 0; p < curN; p++) {
+            const x = curGa[p] - curMa;
+            const y = curGb[p] - curMb;
+            curNum += x * y;
+            curDa += x * x;
+            curDb += y * y;
+            curMad += Math.abs(curGa[p] - curGb[p]);
+          }
+          const curDenom = Math.sqrt(curDa * curDb || 1);
+          const curCorr = Math.max(-1, Math.min(1, curNum / curDenom));
+          const curDiff = curMad / curN;
+
+          if (curCorr > bestCorr) {
+            bestCorr = curCorr;
+            bestMeanDiff = curDiff;
+            bestRotation = angle;
+            bestThumbCanvas = tRotCanvas;
+            bestMainCanvas = mResCanvas;
+          }
         }
-        const denom = Math.sqrt(da * db || 1);
-        const corr = Math.max(-1, Math.min(1, num / denom));
-        const meanDiff = mad / n;
+
+        const corr = bestCorr;
+        const meanDiff = bestMeanDiff;
 
         // Render side-by-side evidence proof
-        const sideCanvas = new OffscreenCanvas(tw * 2 + 8, th);
+        const sideW = bestThumbCanvas.width;
+        const sideH = bestThumbCanvas.height;
+        const sideCanvas = new OffscreenCanvas(sideW * 2 + 8, sideH);
         const sCtx = sideCanvas.getContext("2d");
-        sCtx.drawImage(thumbCanvas, 0, 0);
-        sCtx.drawImage(mainCanvas, tw + 8, 0);
+        sCtx.drawImage(bestThumbCanvas, 0, 0);
+        sCtx.drawImage(bestMainCanvas, sideW + 8, 0);
         const sideBlob = await sideCanvas.convertToBlob({ type: "image/png" });
         const sideUrl = URL.createObjectURL(sideBlob);
         result.evidence_files.push({
           name: "thumbnail_vs_primary_proof.png",
           url: sideUrl,
           local: true,
-          label: `Thumbnail vs Main (r=${corr.toFixed(3)})`,
+          label: `Thumbnail vs Main (r=${corr.toFixed(3)}${bestRotation ? `, rot ${bestRotation}°` : ""})`,
         });
 
         if (corr < 0.75) {
