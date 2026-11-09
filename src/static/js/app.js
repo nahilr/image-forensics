@@ -1408,6 +1408,36 @@ async function renderFastELA() {
   }
 }
 
+// --- Interactive Telemetry Synchronization ---
+function syncInteractiveTelemetry() {
+  const sweepPosEl = document.getElementById("findings-telemetry-sweep-pos");
+  if (sweepPosEl) sweepPosEl.textContent = state.levelSweepPos.toFixed(2);
+
+  const sweepWidthEl = document.getElementById("findings-telemetry-sweep-width");
+  if (sweepWidthEl) sweepWidthEl.textContent = `${state.levelSweepWidth} / 255`;
+
+  const lumGainEl = document.getElementById("findings-telemetry-lum-gain");
+  if (lumGainEl) lumGainEl.textContent = `${state.luminanceIntensity.toFixed(1)}×`;
+
+  const noiseGainEl = document.getElementById("findings-telemetry-noise-gain");
+  if (noiseGainEl) noiseGainEl.textContent = `${state.noiseAmplitude.toFixed(1)}×`;
+
+  const noiseEqEl = document.getElementById("findings-telemetry-noise-eq");
+  if (noiseEqEl) noiseEqEl.textContent = state.noiseEqualize ? "Enabled" : "Disabled";
+
+  const magZoomEl = document.getElementById("findings-telemetry-mag-zoom");
+  if (magZoomEl) magZoomEl.textContent = `${state.magnifierZoom}×`;
+
+  const magFilterEl = document.getElementById("findings-telemetry-mag-filter");
+  if (magFilterEl) magFilterEl.textContent = state.magnifierEnhancement;
+
+  const magLockEl = document.getElementById("findings-telemetry-mag-lock");
+  if (magLockEl) {
+    magLockEl.textContent = state.magnifierLocked ? "LOCKED (L)" : "UNLOCKED";
+    magLockEl.className = `findings-metric-value ${state.magnifierLocked ? "text-amber-400 font-bold" : "text-zinc-400"}`;
+  }
+}
+
 // --- Client Controls Listeners ---
 function initClientToolControls() {
   // Magnifier Zoom segmented buttons
@@ -1419,6 +1449,7 @@ function initClientToolControls() {
       if (state.magnifierLockPos) {
         renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
       }
+      syncInteractiveTelemetry();
       renderSelectedTechniqueFindings("tab-magnifier");
     });
   });
@@ -1431,6 +1462,7 @@ function initClientToolControls() {
       if (state.magnifierLockPos) {
         renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
       }
+      syncInteractiveTelemetry();
       renderSelectedTechniqueFindings("tab-magnifier");
     });
   }
@@ -1438,7 +1470,10 @@ function initClientToolControls() {
   // Lock button
   const lockBtn = document.getElementById("btn-toggle-lock");
   if (lockBtn) {
-    lockBtn.addEventListener("click", () => toggleMagnifierLock());
+    lockBtn.addEventListener("click", () => {
+      toggleMagnifierLock();
+      syncInteractiveTelemetry();
+    });
   }
 
   // Level sweep sliders
@@ -1449,6 +1484,7 @@ function initClientToolControls() {
       state.levelSweepPos = parseFloat(e.target.value);
       document.getElementById("sweep-pos-val").textContent = state.levelSweepPos.toFixed(2);
       renderLevelSweep();
+      syncInteractiveTelemetry();
     });
   }
   if (sweepWidth) {
@@ -1456,6 +1492,7 @@ function initClientToolControls() {
       state.levelSweepWidth = parseInt(e.target.value, 10);
       document.getElementById("sweep-width-val").textContent = state.levelSweepWidth;
       renderLevelSweep();
+      syncInteractiveTelemetry();
     });
   }
 
@@ -1469,6 +1506,7 @@ function initClientToolControls() {
       if (sweepPos) sweepPos.value = state.levelSweepPos;
       document.getElementById("sweep-pos-val").textContent = state.levelSweepPos.toFixed(2);
       renderLevelSweep();
+      syncInteractiveTelemetry();
     }, { passive: false });
   }
 
@@ -1483,6 +1521,7 @@ function initClientToolControls() {
       if (slider) slider.value = val;
       document.getElementById("luminance-intensity-val").textContent = val.toFixed(1);
       renderLuminanceGradient();
+      syncInteractiveTelemetry();
     });
   });
 
@@ -1492,6 +1531,7 @@ function initClientToolControls() {
       state.luminanceIntensity = parseFloat(e.target.value);
       document.getElementById("luminance-intensity-val").textContent = state.luminanceIntensity.toFixed(1);
       renderLuminanceGradient();
+      syncInteractiveTelemetry();
     });
   }
 
@@ -1502,6 +1542,7 @@ function initClientToolControls() {
       state.noiseAmplitude = parseFloat(e.target.value);
       document.getElementById("noise-amp-val").textContent = `${state.noiseAmplitude.toFixed(1)}×`;
       renderNoiseAnalysis();
+      syncInteractiveTelemetry();
     });
   }
 
@@ -1510,6 +1551,7 @@ function initClientToolControls() {
     noiseEq.addEventListener("change", (e) => {
       state.noiseEqualize = e.target.checked;
       renderNoiseAnalysis();
+      syncInteractiveTelemetry();
     });
   }
 
@@ -2019,15 +2061,15 @@ function renderSelectedTechniqueFindings(tabId) {
         <div class="findings-metric-grid">
           <div class="findings-metric-box">
             <span class="findings-metric-label">Magnification</span>
-            <span class="findings-metric-value text-white">${state.magnifierZoom}×</span>
+            <span id="findings-telemetry-mag-zoom" class="findings-metric-value text-white">${state.magnifierZoom}×</span>
           </div>
           <div class="findings-metric-box">
             <span class="findings-metric-label">Filter Mode</span>
-            <span class="findings-metric-value text-zinc-300 capitalize">${escapeHtml(state.magnifierEnhancement)}</span>
+            <span id="findings-telemetry-mag-filter" class="findings-metric-value text-zinc-300 capitalize">${escapeHtml(state.magnifierEnhancement)}</span>
           </div>
           <div class="findings-metric-box">
             <span class="findings-metric-label">Loupe Lock</span>
-            <span class="findings-metric-value ${state.magnifierLocked ? "text-amber-400 font-bold" : "text-zinc-400"}">${state.magnifierLocked ? "LOCKED (L)" : "UNLOCKED"}</span>
+            <span id="findings-telemetry-mag-lock" class="findings-metric-value ${state.magnifierLocked ? "text-amber-400 font-bold" : "text-zinc-400"}">${state.magnifierLocked ? "LOCKED (L)" : "UNLOCKED"}</span>
           </div>
           <div class="findings-metric-box">
             <span class="findings-metric-label">Loupe Diameter</span>
@@ -2040,11 +2082,11 @@ function renderSelectedTechniqueFindings(tabId) {
         <div class="findings-metric-grid">
           <div class="findings-metric-box">
             <span class="findings-metric-label">Slice Position</span>
-            <span class="findings-metric-value text-white">${state.levelSweepPos}</span>
+            <span id="findings-telemetry-sweep-pos" class="findings-metric-value text-white">${state.levelSweepPos.toFixed(2)}</span>
           </div>
           <div class="findings-metric-box">
             <span class="findings-metric-label">Window Width</span>
-            <span class="findings-metric-value text-zinc-300">${state.levelSweepWidth} / 255</span>
+            <span id="findings-telemetry-sweep-width" class="findings-metric-value text-zinc-300">${state.levelSweepWidth} / 255</span>
           </div>
         </div>
       `;
@@ -2053,7 +2095,7 @@ function renderSelectedTechniqueFindings(tabId) {
         <div class="findings-metric-grid">
           <div class="findings-metric-box">
             <span class="findings-metric-label">Gradient Gain</span>
-            <span class="findings-metric-value text-white">${state.luminanceIntensity}×</span>
+            <span id="findings-telemetry-lum-gain" class="findings-metric-value text-white">${state.luminanceIntensity.toFixed(1)}×</span>
           </div>
           <div class="findings-metric-box">
             <span class="findings-metric-label">Sobel Kernel</span>
@@ -2066,11 +2108,11 @@ function renderSelectedTechniqueFindings(tabId) {
         <div class="findings-metric-grid">
           <div class="findings-metric-box">
             <span class="findings-metric-label">Residual Gain</span>
-            <span class="findings-metric-value text-white">${state.noiseAmplitude}×</span>
+            <span id="findings-telemetry-noise-gain" class="findings-metric-value text-white">${state.noiseAmplitude.toFixed(1)}×</span>
           </div>
           <div class="findings-metric-box">
             <span class="findings-metric-label">Equalization</span>
-            <span class="findings-metric-value text-zinc-300">${state.noiseEqualize ? "Enabled" : "Disabled"}</span>
+            <span id="findings-telemetry-noise-eq" class="findings-metric-value text-zinc-300">${state.noiseEqualize ? "Enabled" : "Disabled"}</span>
           </div>
         </div>
       `;
@@ -2433,12 +2475,17 @@ function openLightbox(imgUrl, title, subtitle = "") {
   const lbImg = document.getElementById("lightbox-img");
   const lbTitle = document.getElementById("lightbox-title");
   const lbSubtitle = document.getElementById("lightbox-subtitle");
+  const lbDownload = document.getElementById("lightbox-download-btn");
 
   if (!lb || !lbImg) return;
 
   lbImg.src = imgUrl;
   if (lbTitle) lbTitle.textContent = title;
   if (lbSubtitle) lbSubtitle.textContent = subtitle;
+  if (lbDownload) {
+    lbDownload.href = imgUrl;
+    lbDownload.download = title || "evidence_proof.png";
+  }
 
   lb.classList.remove("hidden");
 }
