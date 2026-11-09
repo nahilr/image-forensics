@@ -278,11 +278,34 @@ async function analyzeModule(key, image) {
           }
         }
 
+        // 5. LSB Bit-Plane & Chi-Square Stego
+        if (output.metrics.lsb) {
+          const lsb = output.metrics.lsb;
+          if (lsb.stego_anomaly) {
+            result.is_positive = true;
+            result.verdict = "LSB_STEGO_EQUALIZATION";
+            result.confidence = "high";
+            result.findings.push(`LSB Steganography: Pairs-of-values chi²/dof = ${lsb.chi_per_dof.toFixed(2)} (dof ${lsb.dof}). Adjacent intensity pairs are abnormally equalised across the image, consistent with sequential pseudorandom LSB embedding.`);
+          } else if (lsb.stego_suspicious) {
+            result.findings.push(`LSB Steganography: Pairs-of-values chi²/dof = ${lsb.chi_per_dof.toFixed(2)}. Weak signal of LSB equalization; examine lossless PNG/TIFF bitplanes.`);
+          } else {
+            result.findings.push(`LSB Steganography: Natural sensor noise entropy (chi²/dof = ${lsb.chi_per_dof.toFixed(2)}, bit bias ${(lsb.lsb_bias * 100).toFixed(2)}%). No sequential LSB embedding detected.`);
+          }
+        }
+
         result.limitations = [
-          "2D FFT, PCA noise floor, 8×8 Block Grid, and Ghost maps are exploratory analytical instruments. Heavy recompression, resizing, or downsampling can attenuate block grids or alter frequency spectra."
+          "2D FFT, PCA noise floor, 8×8 Block Grid, Ghost maps, and LSB planes are exploratory analytical instruments. Heavy recompression, resizing, or downsampling can attenuate block grids or alter frequency spectra."
         ];
       } else if (key === "keypoint") {
-        if (output.evidence) result.evidence_files.push({ name: output.metrics.mode === "pairwise" ? "browser_pairwise_matches.png" : "browser_keypoint_matches.png", url: URL.createObjectURL(output.evidence), local: true });
+        if (output.evidence) {
+          result.evidence_files.push({
+            name: output.metrics.mode === "pairwise" ? "browser_pairwise_matches.png" : "browser_spatial_copymove.png",
+            url: URL.createObjectURL(output.evidence),
+            label: output.metrics.mode === "pairwise" ? "Pairwise ORB Matches" : "Spatial Block-Matching Clone Map",
+            category: "Copy-Move Detection",
+            local: true,
+          });
+        }
         if (output.metrics.mode === "pairwise") {
           result.label = "Pairwise ORB Image Matching";
           result.findings = [
@@ -291,13 +314,28 @@ async function analyzeModule(key, image) {
           ];
           result.limitations = ["Pairwise descriptor matches are exploratory. This view does not geometrically verify a shared scene, localize edits, or establish that either image is authentic."];
         } else {
-          result.findings = [
-            `OpenCV.js ORB found ${output.metrics.keypoints} keypoints and ${output.metrics.candidate_pairs} filtered self-match candidates.`,
-            output.metrics.clusters?.length
-              ? `Top displacement candidate: ${output.metrics.clusters[0].displacement_px.join(", ")} px with ${output.metrics.clusters[0].candidate_matches} matches.`
-              : "No displacement cluster met the exploratory reporting threshold.",
-          ];
-          result.limitations = ["ORB displacement clusters are exploratory copy-move candidates, not a calibrated tampering verdict. Repeated textures create false matches; rotated, scaled, or low-texture clones may be missed."];
+          result.label = "Spatial Block-Matching Copy-Move";
+          if (output.metrics.clone_detected) {
+            result.is_positive = true;
+            result.verdict = "COPY_MOVE_CLONE_DETECTED";
+            result.confidence = "high";
+            result.findings = [
+              `Spatial Block Matcher detected ${output.metrics.matched_pairs} duplicated block pairs across ${output.metrics.clusters_count} displacement clusters.`,
+              `Top displacement vector: (${output.metrics.clusters[0].displacement_px.join(", ")}) px with ${output.metrics.clusters[0].candidate_matches} matching blocks (spatial coherence ${output.metrics.clusters[0].spatial_coherence}).`,
+              "Strong indicator of localized clone-stamp or healing-brush manipulation."
+            ];
+          } else if (output.metrics.clusters?.length) {
+            result.findings = [
+              `Spatial Block Matcher evaluated ${output.metrics.candidate_blocks || 0} candidate blocks; top candidate displacement (${output.metrics.clusters[0].displacement_px.join(", ")}) px with ${output.metrics.clusters[0].candidate_matches} matches below cluster threshold.`,
+              "Likely natural repetitive scene texture (leaves, grass, brick, or fabric)."
+            ];
+          } else {
+            result.findings = [
+              `Spatial Block Matcher evaluated ${output.metrics.candidate_blocks || 0} candidate blocks. No coherent duplicated block clusters detected.`,
+              "No clone-stamp or spatial copy-move duplication identified."
+            ];
+          }
+          result.limitations = ["Spatial block matching detects translation clones. Scaled, rotated, or heavily warped clones require full affine keypoint matching."];
         }
       } else if (key === "prnu" || key === "shadow") {
         if (output.evidence) result.evidence_files.push({ name: `browser_${key}_evidence.png`, url: URL.createObjectURL(output.evidence), local: true });
@@ -308,6 +346,142 @@ async function analyzeModule(key, image) {
   }
   result.seconds = Math.max(0.01, (performance.now() - startedAt) / 1000).toFixed(2);
   return result;
+}
+
+function computeForensicTriageMatrix(analyses = {}, metadata = {}) {
+  const anomalies = [];
+  const cleanSignals = [];
+
+  // 1. Metadata: Trailing Data
+  if (metadata.trailing_bytes > 0) {
+    anomalies.push({
+      id: "trailing_data",
+      label: "Trailing Data Past EOI",
+      severity: "critical",
+      engine: "Metadata & Container",
+      description: `${metadata.trailing_bytes.toLocaleString()} bytes appended after image end marker (${metadata.trailing_payload_type || "payload"}).`,
+    });
+  } else if (metadata.jpeg_structure?.is_jpeg) {
+    cleanSignals.push({ id: "trailing_data", label: "Clean Container EOI", engine: "Metadata & Container" });
+  }
+
+  // 2. Metadata: Thumbnail Cross-Correlation Mismatch
+  const metaAnalysis = analyses.metadata;
+  if (metaAnalysis?.verdict === "THUMBNAIL_MISMATCH") {
+    anomalies.push({
+      id: "thumbnail_mismatch",
+      label: "Thumbnail Correlation Mismatch",
+      severity: "critical",
+      engine: "EXIF Integrity",
+      description: "Embedded hardware thumbnail pixels do not correlate with primary image. Indicates crop or metadata transplant.",
+    });
+  }
+
+  // 3. Metadata: AI Provenance
+  if (metadata.ai_provenance?.length > 0) {
+    anomalies.push({
+      id: "ai_provenance",
+      label: "Generative AI Provenance Marker",
+      severity: "critical",
+      engine: "Provenance Audit",
+      description: metadata.ai_provenance.map((a) => `${a.label} (${a.evidence})`).join("; "),
+    });
+  }
+
+  // 4. Statistical: 2D FFT Spikes
+  const statAnalysis = analyses.statistical;
+  if (statAnalysis?.metrics?.fft?.periodic_peaks_detected) {
+    anomalies.push({
+      id: "fft_spikes",
+      label: "Periodic Resampling Lattice",
+      severity: "warning",
+      engine: "2D FFT Spectrum",
+      description: `${statAnalysis.metrics.fft.spike_count} harmonic frequency spikes detected in Fourier log-magnitude spectrum.`,
+    });
+  }
+
+  // 5. Statistical: 8x8 BAG Grid Phase Deviation
+  if (statAnalysis?.metrics?.bag?.grid_detected && statAnalysis.metrics.bag.mismatched_blocks_pct > 15) {
+    anomalies.push({
+      id: "grid_mismatch",
+      label: "8×8 Block Grid Phase Deviation",
+      severity: "warning",
+      engine: "Block Artifact Grid",
+      description: `${statAnalysis.metrics.bag.mismatched_blocks_pct.toFixed(1)}% of textured macroblocks deviate from dominant JPEG grid offset.`,
+    });
+  }
+
+  // 6. Statistical: JPEG Ghost Foreign Cluster
+  if (statAnalysis?.metrics?.ghost?.foreign_cluster_detected) {
+    anomalies.push({
+      id: "jpeg_ghost",
+      label: "JPEG Ghost Foreign Compression",
+      severity: "critical",
+      engine: "Recompression Sweep",
+      description: `Contiguous cluster of ${statAnalysis.metrics.ghost.largest_cluster} macroblocks minimizes at foreign quality ~Q${statAnalysis.metrics.ghost.foreign_quality}.`,
+    });
+  }
+
+  // 7. Statistical: LSB Stego
+  if (statAnalysis?.metrics?.lsb?.stego_anomaly) {
+    anomalies.push({
+      id: "lsb_stego",
+      label: "LSB Steganographic Equalization",
+      severity: "critical",
+      engine: "Bit-Plane & χ² Test",
+      description: `Pairs-of-values chi²/dof = ${statAnalysis.metrics.lsb.chi_per_dof.toFixed(2)} (< 0.35 threshold).`,
+    });
+  }
+
+  // 8. Keypoint: Spatial Copy-Move
+  const kpAnalysis = analyses.keypoint;
+  if (kpAnalysis?.metrics?.clone_detected || (kpAnalysis?.metrics?.clusters?.length > 0 && kpAnalysis?.metrics?.matched_pairs >= 30)) {
+    anomalies.push({
+      id: "copy_move",
+      label: "Cloned Duplication Cluster",
+      severity: "critical",
+      engine: "Copy-Move Matcher",
+      description: `${kpAnalysis.metrics.matched_pairs || 0} duplicated block pairs clustered along common spatial displacement vector.`,
+    });
+  }
+
+  let verdict = "CONSISTENT_NATURAL";
+  let badgeText = "Consistent / Natural";
+  let badgeColor = "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
+  let score = 15;
+
+  const criticalCount = anomalies.filter((a) => a.severity === "critical").length;
+  const warningCount = anomalies.filter((a) => a.severity === "warning").length;
+
+  if (criticalCount >= 2 || (criticalCount >= 1 && warningCount >= 1)) {
+    verdict = "CRITICAL_TAMPERING_SUSPECTED";
+    badgeText = "Critical Anomalies Detected";
+    badgeColor = "border-rose-500/40 bg-rose-500/15 text-rose-300";
+    score = Math.min(98, 70 + criticalCount * 12 + warningCount * 6);
+  } else if (criticalCount === 1) {
+    verdict = "NOTABLE_DISCREPANCY";
+    badgeText = "Notable Discrepancy";
+    badgeColor = "border-amber-500/40 bg-amber-500/15 text-amber-300";
+    score = 65 + warningCount * 8;
+  } else if (warningCount >= 1) {
+    verdict = "SUSPICIOUS_SIGNALS";
+    badgeText = "Suspicious Signals";
+    badgeColor = "border-amber-500/30 bg-amber-500/10 text-amber-400";
+    score = 40 + warningCount * 12;
+  }
+
+  return {
+    verdict,
+    badgeText,
+    badgeColor,
+    score,
+    criticalCount,
+    warningCount,
+    anomalies,
+    cleanSignals,
+    analyzedEnginesCount: Object.keys(analyses).length,
+    timestamp: new Date().toISOString(),
+  };
 }
 
 async function executeModules(keys) {
@@ -355,9 +529,18 @@ async function executeModules(keys) {
 
     if (state.localAnalysisRunToken !== runToken || state.currentImage?.id !== imageId) return;
     const imageName = state.currentImage.filename;
+    const metadata = state.currentImage.inspection?.metadata || {};
+    const triage = computeForensicTriageMatrix(analyses, metadata);
+
     const summary = [
-      `# Browser image analysis: ${imageName}`, "",
-      `Original SHA-256: ${state.currentImage.inspection?.metadata?.hashes?.sha256 || "unavailable"}`, "",
+      `# Forensic Dossier: ${imageName}`, "",
+      `Generated: ${triage.timestamp}`,
+      `Original SHA-256: ${metadata.hashes?.sha256 || "unavailable"}`,
+      `Overall Forensic Triage: **${triage.badgeText.toUpperCase()}** (Score: ${triage.score}%)`, "",
+      "## Executive Summary & Discrepancy Matrix",
+      triage.anomalies.length > 0
+        ? triage.anomalies.map((a) => `- [${a.severity.toUpperCase()}] **${a.label}** (${a.engine}): ${a.description}`).join("\n")
+        : "- No structural tampering or discrepancy signals detected across active engines.", "",
       "Analysis ran locally in this browser. INCONCLUSIVE is not a clean bill of health.", "",
       ...Object.values(analyses).flatMap((entry) => [
         `## ${entry.label}: ${entry.verdict}`,
@@ -367,11 +550,13 @@ async function executeModules(keys) {
     ].join("\n");
     const report = {
       image_name: imageName,
-      generated_at: new Date().toISOString(),
-      hashes: state.currentImage.inspection?.metadata?.hashes || {},
+      generated_at: triage.timestamp,
+      triage,
+      hashes: metadata.hashes || {},
       analyses,
     };
-    state.analysisResults = { analyses, image_name: imageName, summary_md: summary, report };
+    state.analysisResults = { analyses, image_name: imageName, summary_md: summary, report, triage };
+    window.renderExecutiveTriage?.(triage, analyses);
     window.renderExportTab?.(state.analysisResults);
     window.renderSelectedTechniqueFindings?.(state.activeTab);
     if (status) status.textContent = "Local inspection complete";

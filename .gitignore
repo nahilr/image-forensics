@@ -25,3 +25,6 @@ Thumbs.db
 .env.*
 !.env.example
 .dev.vars
+
+# Sample images directory
+image-forensics-sample-images/

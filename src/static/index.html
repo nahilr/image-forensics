@@ -865,8 +865,8 @@
 
         <div class="tool-viewport flex-1">
           <div id="tool-content-statistical" class="w-full">
-            <div id="statistical-evidence-gallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 xl:grid-cols-4 gap-4">
-              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-4">Statistical evidence proofs (2D FFT, PCA noise floor, 8×8 block grid, JPEG ghost map) appear after analysis completes.</div>
+            <div id="statistical-evidence-gallery" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+              <div class="p-8 text-center text-xs font-mono text-zinc-500 col-span-full">Statistical evidence proofs (2D FFT, PCA noise floor, 8×8 BAG grid, JPEG ghost, LSB bit-plane & χ² stego) appear after analysis completes.</div>
             </div>
           </div>
           <div id="compare-mount-statistical" class="w-full h-full hidden p-4"></div>
@@ -908,6 +908,9 @@
         </div>
         <h3 id="findings-selected-title" class="text-sm font-semibold text-white truncate">Exif & Metadata</h3>
       </div>
+
+      <!-- Executive Forensic Triage Mount -->
+      <div id="executive-triage-mount" class="hidden pb-2 border-b border-white/10"></div>
 
       <!-- Dynamic Detailed Findings Container -->
       <div id="findings-detail-body" class="space-y-4 flex-1 overflow-y-auto pr-1">

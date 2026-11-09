@@ -861,6 +861,183 @@ async function generateJpegGhost(image, knownQuality = null) {
   }));
 }
 
+// ---------------------------------------------------------------------------
+// 5. LSB Bit-Plane Extraction & Chi-Square (χ²/dof) Stego Analysis
+// ---------------------------------------------------------------------------
+
+function generateLsbStego(image) {
+  const { data, width, height } = image;
+  const n = width * height;
+  const outCanvas = new OffscreenCanvas(width, height);
+  const ctx = outCanvas.getContext("2d");
+  const imgData = ctx.createImageData(width, height);
+  const px = imgData.data;
+
+  const hist = new Uint32Array(256);
+  let blueOnes = 0;
+
+  for (let i = 0, o = 0; i < n; i++, o += 4) {
+    const rLsb = (data[o] & 1) * 255;
+    const gLsb = (data[o + 1] & 1) * 255;
+    const bLsb = (data[o + 2] & 1) * 255;
+
+    px[o] = rLsb;
+    px[o + 1] = gLsb;
+    px[o + 2] = bLsb;
+    px[o + 3] = 255;
+
+    const bVal = data[o + 2];
+    hist[bVal]++;
+    blueOnes += bVal & 1;
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  // Westfeld & Pfitzmann pairs-of-values chi-square test
+  let chi = 0, dof = 0;
+  for (let k = 0; k < 128; k++) {
+    const a = hist[2 * k];
+    const b = hist[2 * k + 1];
+    const e = (a + b) / 2;
+    if (e > 5) {
+      chi += ((a - e) * (a - e)) / e;
+      dof++;
+    }
+  }
+
+  const chiPerDof = dof ? chi / dof : 1.0;
+  const lsbOneRatio = n ? blueOnes / n : 0.5;
+  const lsbBias = Math.abs(lsbOneRatio - 0.5);
+
+  const stegoAnomaly = chiPerDof < 0.35 && dof > 40;
+  const stegoSuspicious = chiPerDof < 0.70 && dof > 40;
+
+  return outCanvas.convertToBlob({ type: "image/png" }).then((blob) => ({
+    blob,
+    metrics: {
+      chi_per_dof: +chiPerDof.toFixed(3),
+      dof,
+      lsb_one_ratio: +lsbOneRatio.toFixed(4),
+      lsb_bias: +lsbBias.toFixed(4),
+      stego_anomaly: stegoAnomaly,
+      stego_suspicious: stegoSuspicious,
+    },
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// 6. Pure-JS Spatial Block-Matching Copy-Move Engine
+// ---------------------------------------------------------------------------
+
+function generateSpatialCopyMove(image, options = {}) {
+  const opts = Object.assign({ block: 16, step: 4, minShift: 28, minCluster: 16, tol: 4, minVariance: 45 }, options);
+  const { data, width, height } = image;
+
+  const n = width * height;
+  const g = new Float32Array(n);
+  for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+    g[p] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+  }
+
+  const B = opts.block, S = opts.step, feats = [];
+  for (let y = 0; y + B <= height; y += S) {
+    for (let x = 0; x + B <= width; x += S) {
+      const f = new Float32Array(16);
+      let mean = 0, sq = 0;
+      for (let sy = 0; sy < 4; sy++) {
+        for (let sx = 0; sx < 4; sx++) {
+          let s = 0;
+          for (let yy = 0; yy < B / 4; yy++) {
+            for (let xx = 0; xx < B / 4; xx++) {
+              s += g[(y + sy * (B / 4) + yy) * width + x + sx * (B / 4) + xx];
+            }
+          }
+          s /= (B / 4) * (B / 4);
+          f[sy * 4 + sx] = s;
+          mean += s;
+          sq += s * s;
+        }
+      }
+      mean /= 16;
+      const varc = sq / 16 - mean * mean;
+      if (varc < opts.minVariance) continue;
+
+      for (let k = 0; k < 16; k++) f[k] = Math.round((f[k] - mean) / 2);
+      feats.push({ x, y, f, key: Array.from(f).join(",") });
+    }
+  }
+
+  feats.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const votes = new Map();
+  const pairs = [];
+
+  for (let i = 0; i < feats.length; i++) {
+    for (let j = i + 1; j < Math.min(feats.length, i + 8); j++) {
+      const a = feats[i], b = feats[j];
+      let d = 0;
+      for (let k = 0; k < 16 && d <= opts.tol; k++) d += Math.abs(a.f[k] - b.f[k]);
+      if (d > opts.tol) break;
+
+      const dx = b.x - a.x, dy = b.y - a.y;
+      if (dx * dx + dy * dy < opts.minShift * opts.minShift) continue;
+
+      const key = (dx < 0 || (dx === 0 && dy < 0)) ? `${-dx},${-dy}` : `${dx},${dy}`;
+      votes.set(key, (votes.get(key) || 0) + 1);
+      pairs.push({ a, b, key });
+    }
+  }
+
+  const minCl = Math.max(opts.minCluster, Math.round(feats.length * 0.003));
+  const clusters = Array.from(votes.entries())
+    .filter(([, nVotes]) => nVotes >= minCl)
+    .map(([key, nVotes]) => {
+      const pts = pairs.filter((p) => p.key === key).map((p) => p.a);
+      let near = 0;
+      for (const p of pts) {
+        if (pts.some((q) => q !== p && Math.abs(q.x - p.x) <= S * 2 && Math.abs(q.y - p.y) <= S * 2)) near++;
+      }
+      return { key, count: nVotes, coherence: pts.length ? near / pts.length : 0 };
+    })
+    .filter((c) => c.coherence >= 0.55)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 6);
+
+  const outCanvas = new OffscreenCanvas(width, height);
+  const ctx = outCanvas.getContext("2d");
+  ctx.drawImage(image.canvas, 0, 0);
+
+  ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+  ctx.fillRect(0, 0, width, height);
+
+  const cols = ["#f43f5e", "#0ea5e9", "#eab308", "#10b981", "#a855f7", "#f97316"];
+  let matchedTotal = 0;
+
+  clusters.forEach((cl, ci) => {
+    ctx.fillStyle = cols[ci % cols.length] + "b0";
+    for (const p of pairs) {
+      if (p.key === cl.key) {
+        matchedTotal++;
+        ctx.fillRect(p.a.x, p.a.y, B, B);
+        ctx.fillRect(p.b.x, p.b.y, B, B);
+      }
+    }
+  });
+
+  return outCanvas.convertToBlob({ type: "image/png" }).then((blob) => ({
+    blob,
+    metrics: {
+      candidate_blocks: feats.length,
+      matched_pairs: matchedTotal,
+      clusters_count: clusters.length,
+      clusters: clusters.map((c) => ({
+        displacement_px: c.key.split(",").map(Number),
+        candidate_matches: c.count,
+        spatial_coherence: +c.coherence.toFixed(2),
+      })),
+      clone_detected: clusters.length > 0 && matchedTotal >= 30,
+    },
+  }));
+}
+
 self.addEventListener("message", async (event) => {
   const { id, key, file, references, metadata } = event.data || {};
   try {
@@ -871,6 +1048,7 @@ self.addEventListener("message", async (event) => {
       const pcaResult = await generatePcaNoise(image);
       const bagResult = await generateBlockArtifactGrid(image);
       const ghostResult = await generateJpegGhost(image, metadata?.jpeg_structure?.estimated_quality);
+      const lsbResult = await generateLsbStego(image);
 
       const combinedMetrics = {
         ...basicStats,
@@ -878,6 +1056,7 @@ self.addEventListener("message", async (event) => {
         pca: pcaResult.metrics,
         bag: bagResult.metrics,
         ghost: ghostResult.metrics,
+        lsb: lsbResult.metrics,
       };
 
       self.postMessage({
@@ -889,8 +1068,13 @@ self.addEventListener("message", async (event) => {
           { name: "browser_pca_pc3_noise.png", label: "PCA (PC3 Noise Floor)", category: "Color Decomposition", blob: pcaResult.blob },
           { name: "browser_block_grid_map.png", label: "8×8 Block Grid Map (BAG)", category: "Compression Grid", blob: bagResult.blob },
           { name: "browser_jpeg_ghost_map.png", label: "JPEG Ghost Discrepancy Map", category: "Recompression Analysis", blob: ghostResult.blob },
+          { name: "browser_lsb_bitplane0.png", label: "LSB Bit-Plane 0 & χ² Stego Map", category: "Steganography Analysis", blob: lsbResult.blob },
         ]
       });
+    } else if (key === "keypoint") {
+      const image = await loadPixels(file, 900);
+      const result = await generateSpatialCopyMove(image);
+      self.postMessage({ id, type: "result", metrics: result.metrics, evidence: result.blob });
     } else if (key === "ela") {
       const calibratedQuality = (metadata?.jpeg_structure?.estimated_quality && metadata.jpeg_structure.estimated_quality > 0)
         ? metadata.jpeg_structure.estimated_quality / 100

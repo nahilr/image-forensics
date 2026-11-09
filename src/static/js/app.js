@@ -1756,9 +1756,9 @@ function renderSelectedTechniqueFindings(tabId) {
     },
     "tab-keypoint": {
       key: "keypoint",
-      title: "ORB Copy-Move Candidates",
+      title: "Clone / Copy-Move Duplication",
       type: "engine",
-      desc: "Computes ORB keypoints locally and clusters self-match displacement vectors. Repeated textures can create false candidates; results are exploratory, not a calibrated verdict.",
+      desc: "Pure-JavaScript 16×16 spatial block-matching and displacement clustering for within-image clone detection, with optional pairwise ORB matching for reference comparison images.",
     },
     "tab-prnu": {
       key: "prnu",
@@ -1776,7 +1776,7 @@ function renderSelectedTechniqueFindings(tabId) {
       key: "statistical",
       title: "Statistical & 2D FFT",
       type: "engine",
-      desc: "Computes 2D Fast Fourier Transform (FFT) frequency spectrum, PCA color-space noise floor (PC3), JPEG 8×8 Block Artifact Grid (BAG), and multi-quality JPEG Ghost detection.",
+      desc: "Computes 2D Fast Fourier Transform (FFT) frequency spectrum, PCA color-space noise floor (PC3), JPEG 8×8 Block Artifact Grid (BAG), multi-quality JPEG Ghost detection, and LSB Bit-Plane 0 pairs-of-values χ² steganography test.",
     },
     "tab-export": {
       key: "export",
@@ -1927,11 +1927,58 @@ function renderSelectedTechniqueFindings(tabId) {
       `;
     }
 
+    let subMetricsHtml = "";
+    if (tech.key === "statistical" && analysis.metrics) {
+      const m = analysis.metrics;
+      subMetricsHtml = `
+        <div class="findings-detail-card">
+          <div class="findings-card-title">Statistical Sub-Engine Readouts</div>
+          <div class="grid grid-cols-2 gap-2 text-[11px] font-mono">
+            <div class="p-2 rounded bg-black/30 border border-white/5">
+              <span class="text-zinc-500 block text-[10px]">2D FFT Spikes</span>
+              <span class="font-bold ${m.fft?.periodic_peaks_detected ? "text-amber-400" : "text-zinc-300"}">${m.fft?.spike_count ?? 0} peaks</span>
+            </div>
+            <div class="p-2 rounded bg-black/30 border border-white/5">
+              <span class="text-zinc-500 block text-[10px]">BAG Phase Mismatch</span>
+              <span class="font-bold ${m.bag?.mismatched_blocks_pct > 15 ? "text-amber-400" : "text-zinc-300"}">${m.bag?.mismatched_blocks_pct !== undefined ? m.bag.mismatched_blocks_pct.toFixed(1) + "%" : "0.0%"}</span>
+            </div>
+            <div class="p-2 rounded bg-black/30 border border-white/5">
+              <span class="text-zinc-500 block text-[10px]">JPEG Ghost Foreign Q</span>
+              <span class="font-bold ${m.ghost?.foreign_cluster_detected ? "text-rose-400" : "text-zinc-300"}">${m.ghost?.foreign_cluster_detected ? `~Q${m.ghost.foreign_quality} (${m.ghost.largest_cluster} blks)` : "None"}</span>
+            </div>
+            <div class="p-2 rounded bg-black/30 border border-white/5">
+              <span class="text-zinc-500 block text-[10px]">LSB χ²/dof Stego</span>
+              <span class="font-bold ${m.lsb?.stego_anomaly ? "text-rose-400" : "text-emerald-400"}">${m.lsb?.chi_per_dof !== undefined ? m.lsb.chi_per_dof.toFixed(2) : "N/A"} ${m.lsb?.stego_anomaly ? "(ALERT)" : "(Normal)"}</span>
+            </div>
+          </div>
+        </div>
+      `;
+    } else if (tech.key === "keypoint" && analysis.metrics) {
+      const m = analysis.metrics;
+      subMetricsHtml = `
+        <div class="findings-detail-card">
+          <div class="findings-card-title">Spatial Copy-Move Readouts</div>
+          <div class="grid grid-cols-2 gap-2 text-[11px] font-mono">
+            <div class="p-2 rounded bg-black/30 border border-white/5">
+              <span class="text-zinc-500 block text-[10px]">Matched Clone Pairs</span>
+              <span class="font-bold ${m.matched_pairs >= 30 ? "text-rose-400" : "text-zinc-300"}">${m.matched_pairs ?? 0}</span>
+            </div>
+            <div class="p-2 rounded bg-black/30 border border-white/5">
+              <span class="text-zinc-500 block text-[10px]">Displacement Clusters</span>
+              <span class="font-bold ${m.clusters?.length > 0 ? "text-amber-400" : "text-zinc-300"}">${m.clusters?.length ?? 0}</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     bodyEl.innerHTML = `
       <div class="findings-detail-card">
         <div class="findings-card-title">Executive Telemetry</div>
         ${metricsHtml}
       </div>
+
+      ${subMetricsHtml}
 
       <div class="findings-detail-card">
         <div class="findings-card-title">Technical Findings</div>
@@ -2343,6 +2390,11 @@ function resetResultsView() {
     : "Add a target image and dimension-matched references to compare.");
   resetGallery("shadow-evidence-gallery", "Shadow geometry evidence appears after image analysis completes.");
   resetGallery("statistical-evidence-gallery", "Descriptive statistics appear after image analysis completes.");
+  const triageMount = document.getElementById("executive-triage-mount");
+  if (triageMount) {
+    triageMount.classList.add("hidden");
+    triageMount.innerHTML = "";
+  }
   renderExportTab(null);
   updateLeftSidebarAlerts({});
 }
@@ -2418,6 +2470,82 @@ function initKeyboardShortcuts() {
   });
 }
 
+function renderExecutiveTriage(triage, analyses) {
+  const mount = document.getElementById("executive-triage-mount");
+  if (!mount) return;
+
+  if (!triage) {
+    mount.classList.add("hidden");
+    mount.innerHTML = "";
+    return;
+  }
+
+  mount.classList.remove("hidden");
+
+  let meterBg = "bg-emerald-500";
+  if (triage.score >= 70) meterBg = "bg-rose-500";
+  else if (triage.score >= 40) meterBg = "bg-amber-500";
+
+  const anomalyPills = (triage.anomalies || []).map((a) => {
+    const isCrit = a.severity === "critical";
+    const pillBorder = isCrit ? "border-rose-500/40 bg-rose-500/10 text-rose-300" : "border-amber-500/40 bg-amber-500/10 text-amber-300";
+    return `
+      <div class="flex items-start gap-1.5 p-1.5 rounded text-[11px] font-mono border ${pillBorder}">
+        <span class="font-bold uppercase tracking-wider ${isCrit ? "text-rose-400" : "text-amber-400"}">[${escapeHtml(a.severity.substring(0, 4))}]</span>
+        <div class="flex-1 min-w-0">
+          <div class="font-medium text-white truncate">${escapeHtml(a.label)}</div>
+          <div class="text-[10px] text-zinc-400 line-clamp-2">${escapeHtml(a.description)}</div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  mount.innerHTML = `
+    <div class="findings-detail-card bg-[#141418] border border-white/10 p-2.5 rounded-lg mb-2">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-[10px] font-mono font-medium text-zinc-400 uppercase tracking-wider">Forensic Triage</span>
+        <span class="text-[10px] px-2 py-0.5 rounded font-mono font-semibold border ${triage.badgeColor}">${escapeHtml(triage.badgeText)}</span>
+      </div>
+
+      <!-- Severity Meter -->
+      <div class="mb-2.5">
+        <div class="flex items-center justify-between text-[11px] font-mono mb-1">
+          <span class="text-zinc-400">Tamper Risk Score</span>
+          <span class="font-bold text-white">${triage.score}%</span>
+        </div>
+        <div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+          <div class="h-full ${meterBg} transition-all duration-500 rounded-full" style="width: ${triage.score}%"></div>
+        </div>
+      </div>
+
+      <!-- Discrepancy & Corroboration Summary -->
+      <div class="flex items-center justify-between text-[10px] font-mono text-zinc-400 border-t border-white/10 pt-2 mb-2">
+        <span class="flex items-center gap-1">
+          <span class="w-2 h-2 rounded-full ${triage.criticalCount > 0 ? "bg-rose-500" : "bg-zinc-600"}"></span>
+          <span>${triage.criticalCount} Critical</span>
+        </span>
+        <span class="flex items-center gap-1">
+          <span class="w-2 h-2 rounded-full ${triage.warningCount > 0 ? "bg-amber-500" : "bg-zinc-600"}"></span>
+          <span>${triage.warningCount} Warning</span>
+        </span>
+        <span class="flex items-center gap-1">
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span>${triage.cleanSignals?.length || 0} Clean</span>
+        </span>
+      </div>
+
+      <!-- Anomaly List or Clean State -->
+      <div class="space-y-1.5">
+        ${triage.anomalies?.length > 0 ? anomalyPills : `
+          <div class="p-2 rounded bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-300 font-mono">
+            ✓ Container, EXIF, and statistical engines show no cross-engine tampering discrepancies.
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
 // Global exports
 window.state = state;
 window.refreshAdvancedInputControls = refreshAdvancedInputControls;
@@ -2429,8 +2557,10 @@ window.closeLightbox = closeLightbox;
 window.toggleMagnifierLock = toggleMagnifierLock;
 if (!window.runSingleTechnique) window.runSingleTechnique = runSingleTechnique;
 window.renderSelectedTechniqueFindings = renderSelectedTechniqueFindings;
+window.renderExecutiveTriage = renderExecutiveTriage;
 window.updateLeftSidebarAlerts = updateLeftSidebarAlerts;
 if (!window.runAnalysisSuite) window.runAnalysisSuite = runAnalysisSuite;
 window.renderDeepDiveModules = renderDeepDiveModules;
 window.renderExportTab = renderExportTab;
+window.handleUpload = handleUpload;
 window.showToast = showToast;
