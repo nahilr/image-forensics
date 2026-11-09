@@ -7,7 +7,14 @@ export function inspectLocalFile(file, onProgress = () => {}) {
       const message = event.data;
       if (message.id !== id) return;
       if (message.type === "progress") onProgress(message.percent);
-      if (message.type === "result") { cleanup(); resolve(message.inspection); }
+      if (message.type === "result") {
+        cleanup();
+        const inspection = message.inspection || {};
+        if (message.thumbnailBlob) {
+          inspection.thumbnailBlob = message.thumbnailBlob;
+        }
+        resolve(inspection);
+      }
       if (message.type === "error") { cleanup(); reject(new Error(message.message)); }
     });
     worker.addEventListener("error", (event) => {

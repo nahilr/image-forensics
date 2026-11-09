@@ -39,6 +39,119 @@ async function analyzeModule(key, image) {
       meta.camera ? `Camera tag: ${meta.camera}` : "No camera make/model is recorded in the parsed metadata.",
       meta.software ? `Software tag: ${meta.software}` : "No software tag is recorded in the parsed metadata.",
     ];
+
+    // 1. JPEG Quantization (DQT) and Estimated Quality
+    if (meta.jpeg_structure) {
+      const qLuma = meta.jpeg_structure.estimated_quality;
+      const qChroma = meta.jpeg_structure.estimated_quality_chroma;
+      const numTables = meta.jpeg_structure.quantization_tables?.length || 0;
+      if (qLuma != null) {
+        result.findings.push(`JPEG Quantization: Inverted IJG estimated save quality ~${qLuma}${qChroma ? ` (chroma ~${qChroma})` : ""} from ${numTables} DQT table${numTables === 1 ? "" : "s"}.`);
+      }
+    }
+
+    // 2. Trailing Data After EOI
+    if (meta.trailing_bytes > 0) {
+      result.is_positive = true;
+      result.verdict = "TRAILING_DATA";
+      result.confidence = "high";
+      const payloadDesc = meta.trailing_payload_type ? ` [${meta.trailing_payload_type}]` : "";
+      result.findings.push(`Discrepancy: ${meta.trailing_bytes.toLocaleString()} extraneous bytes detected after image end marker${payloadDesc}. Indicates appended payload, polyglot container, or steganography.`);
+    }
+
+    // 3. AI Provenance & Generative Software Markers
+    if (meta.ai_provenance && meta.ai_provenance.length > 0) {
+      result.is_positive = true;
+      result.verdict = "AI_GENERATED_MARKER";
+      result.confidence = "high";
+      meta.ai_provenance.forEach((ai) => {
+        result.findings.push(`AI Provenance Alert: ${ai.label} detected in ${ai.source} ("${ai.evidence}").`);
+      });
+    }
+
+    // 4. C2PA / Content Credentials
+    if (meta.c2pa_present) {
+      const c2 = meta.c2pa_details || {};
+      result.findings.push(`C2PA / Content Credentials manifest present (${c2.segments || 1} segment${c2.segments > 1 ? "s" : ""}, ${c2.bytes ? Math.round(c2.bytes / 1024) + " KB" : ""}). Verify signature at contentcredentials.org/verify.`);
+    }
+
+    // 5. Embedded Thumbnail vs Primary Pixels Cross-Correlation
+    const thumbBlob = image.inspection?.thumbnailBlob;
+    if (thumbBlob) {
+      try {
+        const thumbBmp = await createImageBitmap(thumbBlob);
+        const mainBmp = await createImageBitmap(image.file);
+        const tw = thumbBmp.width;
+        const th = thumbBmp.height;
+
+        const thumbCanvas = new OffscreenCanvas(tw, th);
+        const tCtx = thumbCanvas.getContext("2d", { willReadFrequently: true });
+        tCtx.drawImage(thumbBmp, 0, 0, tw, th);
+        const tData = tCtx.getImageData(0, 0, tw, th).data;
+        thumbBmp.close();
+
+        const mainCanvas = new OffscreenCanvas(tw, th);
+        const mCtx = mainCanvas.getContext("2d", { willReadFrequently: true });
+        mCtx.drawImage(mainBmp, 0, 0, tw, th);
+        const mData = mCtx.getImageData(0, 0, tw, th).data;
+        mainBmp.close();
+
+        // Compute Pearson correlation on luminance
+        const n = tw * th;
+        const ga = new Float32Array(n);
+        const gb = new Float32Array(n);
+        let ma = 0, mb = 0;
+        for (let i = 0, p = 0; p < n; p++, i += 4) {
+          ga[p] = 0.299 * tData[i] + 0.587 * tData[i + 1] + 0.114 * tData[i + 2];
+          gb[p] = 0.299 * mData[i] + 0.587 * mData[i + 1] + 0.114 * mData[i + 2];
+          ma += ga[p];
+          mb += gb[p];
+        }
+        ma /= n;
+        mb /= n;
+
+        let num = 0, da = 0, db = 0, mad = 0;
+        for (let p = 0; p < n; p++) {
+          const x = ga[p] - ma;
+          const y = gb[p] - mb;
+          num += x * y;
+          da += x * x;
+          db += y * y;
+          mad += Math.abs(ga[p] - gb[p]);
+        }
+        const denom = Math.sqrt(da * db || 1);
+        const corr = Math.max(-1, Math.min(1, num / denom));
+        const meanDiff = mad / n;
+
+        // Render side-by-side evidence proof
+        const sideCanvas = new OffscreenCanvas(tw * 2 + 8, th);
+        const sCtx = sideCanvas.getContext("2d");
+        sCtx.drawImage(thumbCanvas, 0, 0);
+        sCtx.drawImage(mainCanvas, tw + 8, 0);
+        const sideBlob = await sideCanvas.convertToBlob({ type: "image/png" });
+        const sideUrl = URL.createObjectURL(sideBlob);
+        result.evidence_files.push({
+          name: "thumbnail_vs_primary_proof.png",
+          url: sideUrl,
+          local: true,
+          label: `Thumbnail vs Main (r=${corr.toFixed(3)})`,
+        });
+
+        if (corr < 0.75) {
+          result.is_positive = true;
+          result.verdict = "THUMBNAIL_MISMATCH";
+          result.confidence = "high";
+          result.findings.push(`Notable Discrepancy: Embedded hardware thumbnail does not match primary image pixels (correlation ${corr.toFixed(3)}, mean diff ${meanDiff.toFixed(1)}). Strong indicator of post-capture cropping or transplanted metadata.`);
+        } else if (corr < 0.90) {
+          result.findings.push(`Thumbnail Comparison: Thumbnail and image differ slightly (correlation ${corr.toFixed(3)}, mean diff ${meanDiff.toFixed(1)}). Common after aspect-ratio adjustments, rotation, or minor color grading.`);
+        } else {
+          result.findings.push(`Thumbnail Comparison: Embedded EXIF thumbnail matches primary image (correlation ${corr.toFixed(3)}, resolution ${tw}×${th} px).`);
+        }
+      } catch (err) {
+        console.warn("Thumbnail correlation error:", err);
+      }
+    }
+
     result.limitations = ["Metadata can be edited or removed; its presence or absence does not establish authenticity."];
   } else if (["ela", "statistical", "keypoint", "prnu", "shadow"].includes(key)) {
     const references = key === "prnu"

@@ -988,6 +988,17 @@ function setupClientCanvasTools(imageUrl) {
     sourceImgElement = null;
   }
 
+  // Auto-calibrate ELA slider from DQT estimated quality if available
+  const estQ = state.currentImage?.inspection?.metadata?.jpeg_structure?.estimated_quality;
+  if (estQ && estQ >= 40 && estQ <= 100) {
+    state.elaQuality = estQ;
+    const matchingBtn = document.querySelector(`.ela-quality-btn[data-quality="${estQ}"]`);
+    if (matchingBtn) {
+      document.querySelectorAll(".ela-quality-btn").forEach((b) => b.classList.remove("active"));
+      matchingBtn.classList.add("active");
+    }
+  }
+
   sourceImgElement = new Image();
   sourceImgElement.crossOrigin = "anonymous";
   sourceImgElement.onload = () => {
@@ -2141,12 +2152,42 @@ function renderQuickMetadata(meta) {
     ["File Size", meta.size_bytes ? `${(meta.size_bytes / 1024).toFixed(1)} KB` : "-"],
   ];
 
+  // Sprint 1 additions
+  if (meta.jpeg_structure) {
+    const q = meta.jpeg_structure.estimated_quality;
+    const qc = meta.jpeg_structure.estimated_quality_chroma;
+    const numTables = meta.jpeg_structure.quantization_tables?.length || 0;
+    const qStr = q != null ? `~${q}${qc ? ` (Chroma ~${qc})` : ""} [from ${numTables} DQT tables]` : "Non-standard DQT";
+    rows.push(["JPEG Quality (DQT)", `<span class="text-sky-300 font-mono">${escapeHtml(qStr)}</span>`]);
+  }
+
+  if (meta.trailing_bytes > 0) {
+    const desc = meta.trailing_payload_type ? ` (${escapeHtml(meta.trailing_payload_type)})` : "";
+    rows.push(["Trailing Payload (EOI)", `<span class="text-rose-400 font-mono font-semibold">${meta.trailing_bytes.toLocaleString()} bytes${desc}</span>`]);
+  } else if (meta.jpeg_structure?.is_jpeg) {
+    rows.push(["Trailing Payload (EOI)", `<span class="text-emerald-400 font-mono">Clean (0 bytes past EOI)</span>`]);
+  }
+
+  if (meta.c2pa_present) {
+    const c2 = meta.c2pa_details || {};
+    rows.push(["Content Credentials", `<span class="text-emerald-400 font-mono">C2PA Manifest Present (${c2.segments || 1} seg)</span>`]);
+  }
+
+  if (meta.ai_provenance && meta.ai_provenance.length > 0) {
+    const aiLabels = meta.ai_provenance.map(a => `${a.label} (${a.source})`).join(", ");
+    rows.push(["AI Generation Provenance", `<span class="text-amber-300 font-mono font-semibold">${escapeHtml(aiLabels)}</span>`]);
+  }
+
+  if (meta.thumbnail_present) {
+    rows.push(["Embedded Hardware Thumbnail", `<span class="text-zinc-200 font-mono">Present (${Math.round((meta.thumbnail_bytes || 0) / 1024)} KB)</span>`]);
+  }
+
   rows.forEach(([k, v]) => {
     const tr = document.createElement("tr");
     tr.className = "border-b border-zinc-800/40 text-xs";
     tr.innerHTML = `
       <td class="py-2.5 px-3 font-medium text-zinc-400">${k}</td>
-      <td class="py-2.5 px-3 text-zinc-200 font-mono">${escapeHtml(v)}</td>
+      <td class="py-2.5 px-3 text-zinc-200 font-mono">${v}</td>
     `;
     container.appendChild(tr);
   });

@@ -262,7 +262,10 @@ self.addEventListener("message", async (event) => {
       const image = await loadPixels(file);
       self.postMessage({ id, type: "result", metrics: statistics(image) });
     } else if (key === "ela") {
-      const result = await ela(file);
+      const calibratedQuality = (metadata?.jpeg_structure?.estimated_quality && metadata.jpeg_structure.estimated_quality > 0)
+        ? metadata.jpeg_structure.estimated_quality / 100
+        : 0.9;
+      const result = await ela(file, calibratedQuality);
       self.postMessage({ id, type: "result", metrics: result.metrics, evidence: result.evidence });
     } else if (key === "prnu") {
       const result = await prnu(file, references);
