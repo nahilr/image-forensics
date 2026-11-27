@@ -3,7 +3,6 @@ import { createMD5, createSHA1, createSHA256 } from "hash-wasm";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_IMAGE_PIXELS = 40_000_000;
-const MAX_SCAN_BYTES = 50 * 1024 * 1024;
 const CHUNK_BYTES = 1024 * 1024;
 const INTERESTING_TAGS = [
   "photoshop", "adobe", "gimp", "lightroom", "canva", "snapseed", "paint.net",
@@ -12,6 +11,7 @@ const INTERESTING_TAGS = [
   "nikon", "canon", "sony", "midjourney", "dall-e", "dalle", "stable diffusion",
   "firefly", "ideogram", "flux", "c2pa", "jumbf", "synthid", "leonardo",
 ];
+const INTERESTING_PATTERN = new RegExp(INTERESTING_TAGS.map((tag) => tag.replaceAll(".", "\\.")).join("|"), "i");
 
 const STD_LUMA = [
   16, 11, 10, 16, 24, 40, 51, 61,
@@ -44,366 +44,636 @@ const ZIGZAG = [
   53, 60, 61, 54, 47, 55, 62, 63,
 ];
 
-function qualityFromTable(tbl, std) {
-  let sum = 0, n = 0;
-  for (let i = 0; i < 64; i++) {
-    if (tbl[i] > 0 && std[i] > 0) {
-      sum += tbl[i] / std[i];
-      n++;
-    }
-  }
-  if (!n) return null;
-  const scale = (sum / n) * 100;
-  const q = scale <= 100 ? Math.round(100 - scale / 2) : Math.round(5000 / scale);
-  return Math.max(1, Math.min(100, q));
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const C2PA_UUID = [0x63, 0x32, 0x70, 0x61, 0x00, 0x11, 0x00, 0x10, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71];
+const JPEG_SOF_MARKERS = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
+const PNG_CRC_TABLE = Uint32Array.from({ length: 256 }, (_, index) => {
+  let value = index;
+  for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
+  return value;
+});
+
+const MIME_TYPES = {
+  JPEG: "image/jpeg", PNG: "image/png", WEBP: "image/webp", GIF: "image/gif",
+  AVIF: "image/avif", HEIC: "image/heic", BMP: "image/bmp", ICO: "image/x-icon", TIFF: "image/tiff",
+};
+
+function matches(bytes, offset, signature) {
+  return signature.every((value, index) => bytes[offset + index] === value);
 }
 
-export function parseJPEGStructure(u8) {
+function ascii(bytes, offset, length) {
+  return String.fromCharCode(...bytes.subarray(offset, offset + length));
+}
+
+export function identifyImageFormat(bytes) {
+  if (matches(bytes, 0, [0xff, 0xd8, 0xff])) return "JPEG";
+  if (matches(bytes, 0, PNG_SIGNATURE)) return "PNG";
+  if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 4) === "WEBP") return "WEBP";
+  if (["GIF87a", "GIF89a"].includes(ascii(bytes, 0, 6))) return "GIF";
+  if (ascii(bytes, 0, 2) === "BM") return "BMP";
+  if (matches(bytes, 0, [0, 0, 1, 0])) return "ICO";
+  if (matches(bytes, 0, [0x49, 0x49, 0x2a, 0]) || matches(bytes, 0, [0x4d, 0x4d, 0, 0x2a])) return "TIFF";
+
+  if (bytes.length >= 16 && ascii(bytes, 4, 4) === "ftyp") {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const end = view.getUint32(0);
+    if (end < 16 || end > bytes.length || end % 4 !== 0) return null;
+    let heic = false;
+    for (let offset = 8; offset < end; offset += 4) {
+      if (offset === 12) continue; // Minor version is not a brand.
+      const brand = ascii(bytes, offset, 4);
+      if (["avif", "avis"].includes(brand)) return "AVIF";
+      if (["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs"].includes(brand)) heic = true;
+    }
+    if (heic) return "HEIC";
+  }
+
+  return null;
+}
+
+function qualityFromTable(candidate, standard) {
+  if (!candidate) return null;
+  const { precision, table } = candidate;
+  const qualities = [];
+  for (let quality = 1; quality <= 100; quality++) {
+    const scale = quality < 50 ? Math.floor(5000 / quality) : 200 - quality * 2;
+    const matchesQuality = standard.every((value, index) =>
+      table[index] === Math.max(1, Math.min(precision === 8 ? 255 : 32767, Math.floor((value * scale + 50) / 100)))
+    );
+    if (matchesQuality) qualities.push(quality);
+  }
+  return qualities.length === 1 ? qualities[0] : null;
+}
+
+function readQuantizationTables(view, start, end) {
+  const tables = [];
+  for (let offset = start; offset < end;) {
+    const header = view.getUint8(offset++);
+    const precision = header >> 4;
+    const id = header & 15;
+    if (precision > 1 || id > 3 || offset + 64 * (precision + 1) > end) return null;
+    const table = Array(64);
+    for (let index = 0; index < 64; index++) {
+      const value = precision ? view.getUint16(offset) : view.getUint8(offset);
+      if (!value) return null;
+      table[ZIGZAG[index]] = value;
+      offset += precision + 1;
+    }
+    tables.push({ id, precision: precision ? 16 : 8, table });
+  }
+  return tables.length ? tables : null;
+}
+
+// Identify a JUMBF description by its box types, C2PA UUID and label.
+function manifestStoreLength(bytes, view, start, end) {
+  if (start + 38 > end || ascii(bytes, start + 4, 4) !== "jumb" || ascii(bytes, start + 12, 4) !== "jumd") return 0;
+  const length = view.getUint32(start);
+  const descriptionLength = view.getUint32(start + 8);
+  if (descriptionLength < 30 || start + 8 + descriptionLength > end || length < 8 + descriptionLength + 8) return 0;
+  if (!matches(bytes, start + 16, C2PA_UUID) || !(bytes[start + 32] & 2) || ascii(bytes, start + 33, 5) !== "c2pa\0") return 0;
+  return length;
+}
+
+function trailingType(tail) {
+  if (matches(tail, 0, [0x50, 0x4b, 0x03, 0x04]) || matches(tail, 0, [0x50, 0x4b, 0x05, 0x06])) return "ZIP signature";
+  if (matches(tail, 0, [0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00]) ||
+      matches(tail, 0, [0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00])) return "RAR signature";
+  if (matches(tail, 0, [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c])) return "7-Zip signature";
+  if (ascii(tail, 0, 5) === "%PDF-") return "PDF signature";
+  if (matches(tail, 0, [0xff, 0xd8, 0xff])) return "Additional JPEG signature";
+  if (tail.every((byte) => byte === 0)) return "Zero padding";
+  return null;
+}
+
+export function parseJPEGStructure(bytes) {
   const result = {
-    is_jpeg: false,
+    is_jpeg: matches(bytes, 0, [0xff, 0xd8]),
     quantization_tables: [],
     estimated_quality: null,
     estimated_quality_chroma: null,
+    frame_dimensions: null,
+    mpf_present: false,
     c2pa_present: false,
     c2pa_segments: 0,
     c2pa_bytes: 0,
     eoi_offset: -1,
     trailing_bytes: 0,
     trailing_payload_type: null,
+    structure_warning: null,
   };
-  if (u8.length < 4 || u8[0] !== 0xFF || u8[1] !== 0xD8) return result;
-  result.is_jpeg = true;
-  let i = 2;
-  let lastEoi = -1;
-  while (i + 1 < u8.length) {
-    if (u8[i] !== 0xFF) { i++; continue; }
-    const marker = u8[i + 1];
-    if (marker === 0xFF || marker === 0x00) { i++; continue; }
-    if (marker === 0xD8 || (marker >= 0xD0 && marker <= 0xD7) || marker === 0x01) { i += 2; continue; }
-    if (marker === 0xD9) {
-      lastEoi = i;
-      i += 2;
+  if (!result.is_jpeg) return result;
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 2;
+  let inScan = false;
+  let manifest = null;
+  let manifestCount = 0;
+  const quantizationTables = new Map();
+  const redefinedTables = new Set();
+
+  while (offset + 1 < bytes.length) {
+    if (inScan) {
+      offset = bytes.indexOf(0xff, offset);
+      if (offset < 0) break;
+    } else if (bytes[offset] !== 0xff) {
+      result.structure_warning = "Unexpected data between JPEG markers.";
+      break;
+    }
+
+    while (bytes[offset + 1] === 0xff) offset++;
+    const marker = bytes[offset + 1];
+    if (marker === undefined) break;
+    if (inScan && (marker === 0 || (marker >= 0xd0 && marker <= 0xd7))) {
+      offset += 2;
       continue;
     }
-    if (i + 4 > u8.length) break;
-    const len = (u8[i + 2] << 8) | u8[i + 3];
-    const s = i + 4;
-    const e = Math.min(u8.length, i + 2 + len);
-
-    // DQT - 0xFFDB
-    if (marker === 0xDB) {
-      let p = s;
-      while (p < e) {
-        const pq = u8[p] >> 4;
-        const tq = u8[p] & 15;
-        p++;
-        const tbl = new Array(64);
-        for (let k = 0; k < 64; k++) {
-          tbl[ZIGZAG[k]] = pq ? ((u8[p] << 8) | u8[p + 1]) : u8[p];
-          p += pq ? 2 : 1;
-        }
-        result.quantization_tables.push({ id: tq, precision: pq ? 16 : 8, table: tbl });
-      }
+    if (marker === 0xd9) {
+      result.eoi_offset = offset;
+      const tail = bytes.subarray(offset + 2);
+      result.trailing_bytes = tail.length;
+      if (tail.length) result.trailing_payload_type = trailingType(tail);
+      break;
     }
-    // APP11 - C2PA / JUMBF (0xFFEB)
-    else if (marker === 0xEB) {
-      let tag = "";
-      for (let k = 0; k < Math.min(32, e - s); k++) tag += String.fromCharCode(u8[s + k]);
-      if (/JP|jumb|c2pa|jumd/i.test(tag)) {
-        result.c2pa_present = true;
-        result.c2pa_segments++;
-        result.c2pa_bytes += (e - s);
-      }
+    if (marker === 0xd8 || marker === 0 || (marker >= 0xd0 && marker <= 0xd7)) {
+      result.structure_warning = "Unexpected standalone JPEG marker.";
+      break;
     }
-    // SOS - 0xFFDA (Start of Scan - skip entropy coded data)
-    else if (marker === 0xDA) {
-      let p = e;
-      while (p + 1 < u8.length) {
-        if (u8[p] === 0xFF && u8[p + 1] !== 0 && !(u8[p + 1] >= 0xD0 && u8[p + 1] <= 0xD7)) {
-          break;
-        }
-        p++;
-      }
-      i = p;
+    if (marker === 0x01) {
+      offset += 2;
       continue;
     }
-    i = e;
-  }
 
-  if (lastEoi > 0) {
-    result.eoi_offset = lastEoi;
-    const trailing = u8.length - lastEoi - 2;
-    if (trailing > 0) {
-      result.trailing_bytes = trailing;
-      const tail = u8.subarray(lastEoi + 2);
-      if (tail.length >= 4 && tail[0] === 0x50 && tail[1] === 0x4B && tail[2] === 0x03 && tail[3] === 0x04) {
-        result.trailing_payload_type = "ZIP / PK archive";
-      } else if (tail.length >= 7 && tail[0] === 0x52 && tail[1] === 0x61 && tail[2] === 0x72 && tail[3] === 0x21) {
-        result.trailing_payload_type = "RAR archive";
-      } else if (tail.length >= 6 && tail[0] === 0x37 && tail[1] === 0x7A && tail[2] === 0xBC && tail[3] === 0xAF) {
-        result.trailing_payload_type = "7-Zip archive";
-      } else if (tail.length >= 5 && tail[0] === 0x25 && tail[1] === 0x50 && tail[2] === 0x44 && tail[3] === 0x46) {
-        result.trailing_payload_type = "PDF document";
-      } else if (tail.length >= 3 && tail[0] === 0xFF && tail[1] === 0xD8 && tail[2] === 0xFF) {
-        result.trailing_payload_type = "Embedded JPEG image";
+    if (offset + 4 > bytes.length) break;
+    const length = view.getUint16(offset + 2);
+    const start = offset + 4;
+    const end = offset + 2 + length;
+    if (length < 2 || end > bytes.length) {
+      result.structure_warning = "Invalid or incomplete JPEG marker length.";
+      break;
+    }
+
+    if (marker === 0xdb) {
+      const tables = readQuantizationTables(view, start, end);
+      if (tables) {
+        for (const table of tables) {
+          const previous = quantizationTables.get(table.id);
+          if (previous && table.table.some((value, index) => value !== previous.table[index])) {
+            redefinedTables.add(table.id);
+          }
+          quantizationTables.set(table.id, table);
+        }
       } else {
-        result.trailing_payload_type = "Unknown binary/data";
+        result.structure_warning ||= "An invalid JPEG quantization segment was skipped.";
+      }
+    } else if (JPEG_SOF_MARKERS.has(marker) && end - start >= 6 && !result.frame_dimensions) {
+      const width = view.getUint16(start + 3);
+      const height = view.getUint16(start + 1);
+      if (width && height) result.frame_dimensions = { width, height };
+    } else if (marker === 0xe2 && end - start >= 4 && ascii(bytes, start, 4) === "MPF\0") {
+      result.mpf_present = true;
+    } else if (marker === 0xeb && end - start >= 16 && ascii(bytes, start, 2) === "JP") {
+      const instance = view.getUint16(start + 2);
+      const sequence = view.getUint32(start + 4);
+      const length = view.getUint32(start + 8);
+      const boxType = ascii(bytes, start + 12, 4);
+      if (sequence === 1) {
+        const storeLength = manifestStoreLength(bytes, view, start + 8, end);
+        if (storeLength) {
+          manifestCount++;
+          manifest = { instance, length: storeLength, segments: 1, bytes: end - start - 8, end };
+        }
+      } else if (manifest && offset === manifest.end && boxType === "jumb" && length === manifest.length &&
+                 instance === manifest.instance && sequence === manifest.segments + 1 &&
+                 manifest.bytes < manifest.length && end > start + 16) {
+        manifest.segments++;
+        manifest.bytes += end - start - 16;
+        manifest.end = end;
       }
     }
+
+    inScan = marker === 0xda || (inScan && marker === 0xdc); // DNL can interrupt a scan.
+    offset = end;
   }
 
-  if (result.quantization_tables.length > 0) {
-    const luma = result.quantization_tables.find(t => t.id === 0) || result.quantization_tables[0];
-    const chroma = result.quantization_tables.find(t => t.id === 1);
-    result.estimated_quality = qualityFromTable(luma.table, STD_LUMA);
-    if (chroma) {
-      result.estimated_quality_chroma = qualityFromTable(chroma.table, STD_CHROMA);
-    }
+  if (manifestCount === 1 && manifest.bytes === manifest.length) {
+    result.c2pa_present = true;
+    result.c2pa_segments = manifest.segments;
+    result.c2pa_bytes = manifest.bytes;
   }
-
+  if (result.eoi_offset < 0) {
+    result.structure_warning = [result.structure_warning, "The primary JPEG end marker could not be located."].filter(Boolean).join(" ");
+  }
+  result.quantization_tables = [...quantizationTables.values()];
+  if (!redefinedTables.has(0)) result.estimated_quality = qualityFromTable(quantizationTables.get(0), STD_LUMA);
+  if (!redefinedTables.has(1)) result.estimated_quality_chroma = qualityFromTable(quantizationTables.get(1), STD_CHROMA);
   return result;
 }
 
-export function parseNonJPEGStructure(u8) {
+export function parseNonJPEGStructure(bytes) {
   const result = {
-    is_png: false,
+    is_png: matches(bytes, 0, PNG_SIGNATURE),
+    frame_dimensions: null,
+    c2pa_present: false,
+    c2pa_segments: 0,
+    c2pa_bytes: 0,
     eoi_offset: -1,
     trailing_bytes: 0,
     trailing_payload_type: null,
+    structure_warning: null,
   };
-  // PNG signature: 89 50 4E 47 0D 0A 1A 0A
-  if (u8.length >= 8 && u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4E && u8[3] === 0x47) {
-    result.is_png = true;
-    for (let p = 8; p + 8 <= u8.length;) {
-      const len = (u8[p] << 24) | (u8[p + 1] << 16) | (u8[p + 2] << 8) | u8[p + 3];
-      const chunkType = String.fromCharCode(u8[p + 4], u8[p + 5], u8[p + 6], u8[p + 7]);
-      const nextChunk = p + 8 + len + 4; // len + type(4) + data(len) + crc(4)
-      if (chunkType === "IEND") {
-        result.eoi_offset = p;
-        const trailing = u8.length - nextChunk;
-        if (trailing > 0) {
-          result.trailing_bytes = trailing;
-          result.trailing_payload_type = "Unknown appended data";
-        }
-        break;
-      }
-      p = nextChunk;
+  if (!result.is_png) return result;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let manifestCount = 0;
+  let manifestBytes = 0;
+  for (let offset = 8; offset + 12 <= bytes.length;) {
+    const length = view.getUint32(offset);
+    const type = ascii(bytes, offset + 4, 4);
+    const start = offset + 8;
+    const end = start + length;
+    const next = end + 4;
+    if (length > 0x7fffffff || next > bytes.length) break;
+
+    if (offset === 8) {
+      if (type !== "IHDR" || length !== 13) break;
+      const width = view.getUint32(start);
+      const height = view.getUint32(start + 4);
+      if (width && height) result.frame_dimensions = { width, height };
+    } else if (type === "caBX" && length > 0 && manifestStoreLength(bytes, view, start, end) === length &&
+               pngCRC(bytes, offset + 4, end) === view.getUint32(end)) {
+      manifestCount++;
+      manifestBytes = length;
+    } else if (type === "IEND") {
+      if (length !== 0 || view.getUint32(end) !== 0xae426082) break;
+      result.eoi_offset = offset;
+      const tail = bytes.subarray(next);
+      result.trailing_bytes = tail.length;
+      if (tail.length) result.trailing_payload_type = trailingType(tail);
+      break;
     }
+    offset = next;
   }
+  if (manifestCount === 1) {
+    result.c2pa_present = true;
+    result.c2pa_segments = 1;
+    result.c2pa_bytes = manifestBytes;
+  }
+  if (result.eoi_offset < 0) result.structure_warning = "A complete PNG end chunk (IEND) could not be located.";
   return result;
 }
 
+function pngCRC(bytes, start, end) {
+  let crc = 0xffffffff;
+  for (let offset = start; offset < end; offset++) {
+    crc = (crc >>> 8) ^ PNG_CRC_TABLE[(crc ^ bytes[offset]) & 0xff];
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
 function serializable(value) {
-  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
   if (ArrayBuffer.isView(value)) return Array.from(value);
   if (Array.isArray(value)) return value.map(serializable);
   if (value && typeof value === "object") {
-    const out = {};
-    for (const [key, child] of Object.entries(value)) {
-      if (typeof child !== "function" && child !== undefined) out[key] = serializable(child);
-    }
-    return out;
+    return Object.fromEntries(Object.entries(value)
+      .filter(([, child]) => typeof child !== "function" && child !== undefined)
+      .map(([key, child]) => [key, serializable(child)]));
   }
   return value;
 }
 
-function extractStrings(buffer, maxStrings = 300) {
-  const bytes = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, MAX_SCAN_BYTES));
+export function extractStrings(bytes) {
   const text = new TextDecoder("windows-1252").decode(bytes);
-  const matches = text.match(/[\x20-\x7e]{4,}/g) || [];
   const flagged = [];
   const normal = [];
-  for (const value of matches) {
+  let total = 0;
+  let flaggedCount = 0;
+  for (const [value] of text.matchAll(/[\x20-\x7e]{4,}/g)) {
     const clean = value.trim();
     if (!clean) continue;
-    const lower = clean.toLowerCase();
-    const marker = INTERESTING_TAGS.find((tag) => lower.includes(tag));
-    if (marker) flagged.push({ text: clean, marker });
-    else normal.push(clean);
+    total++;
+    const sample = clean.slice(0, 512);
+    const marker = INTERESTING_PATTERN.exec(sample)?.[0].toLowerCase() || null;
+    if (marker) flaggedCount++;
+    const bucket = marker ? flagged : normal;
+    if (bucket.length < (marker ? 100 : 300)) {
+      bucket.push({ text: sample + (clean.length > sample.length ? "…" : ""), marker });
+    }
   }
-  const topFlagged = flagged.slice(0, 100);
   return {
-    total_extracted: matches.length,
-    flagged_count: flagged.length,
-    sample_strings: topFlagged.concat(normal.slice(0, Math.max(0, maxStrings - topFlagged.length)).map((text) => ({ text, marker: null }))),
+    total_extracted: total,
+    flagged_count: flaggedCount,
+    sample_strings: flagged.concat(normal.slice(0, 300 - flagged.length)),
   };
 }
 
-export function detectAIAndProvenance(rawTags, strings) {
-  const aiMatches = [];
-  const AI_REGEXES = [
-    { pattern: /dall[·\-\s]?e/i, label: "OpenAI DALL-E" },
-    { pattern: /midjourney/i, label: "Midjourney" },
-    { pattern: /stable\s*diffusion/i, label: "Stable Diffusion" },
-    { pattern: /firefly/i, label: "Adobe Firefly" },
-    { pattern: /ideogram/i, label: "Ideogram AI" },
-    { pattern: /flux/i, label: "Black Forest Labs FLUX" },
-    { pattern: /leonardo\.?ai/i, label: "Leonardo.Ai" },
-    { pattern: /imagen/i, label: "Google Imagen" },
-    { pattern: /synthid/i, label: "Google SynthID Watermark Marker" },
-  ];
+const DIGITAL_SOURCE_TYPES = {
+  trainedAlgorithmicMedia: "IPTC declares creation using generative AI",
+  compositeWithTrainedAlgorithmicMedia: "IPTC declares editing using generative AI",
+  compositeSynthetic: "IPTC declares a composite with synthetic elements",
+  compositeIncludingSyntheticElements: "IPTC declares a composite with synthetic elements",
+};
+const DIGITAL_SOURCE_PREFIX = /^https?:\/\/cv\.iptc\.org\/newscodes\/digitalsourcetype\//i;
+const GENERATION_TOOLS = [
+  [/\bdall[·\-\s]?e\b/i, "OpenAI DALL-E"],
+  [/\bmidjourney\b/i, "Midjourney"],
+  [/\bstable[\s-]*diffusion\b/i, "Stable Diffusion"],
+  [/\badobe\s+firefly\b/i, "Adobe Firefly"],
+  [/\bideogram[.\s]+ai\b/i, "Ideogram AI"],
+  [/\b(?:black forest labs\s+flux|flux\.[12])\b/i, "Black Forest Labs FLUX"],
+  [/\bleonardo[.\s]+ai\b/i, "Leonardo.Ai"],
+  [/\bgoogle\s+imagen\b/i, "Google Imagen"],
+];
+const AI_TEXT_FIELDS = new Set(["Software", "ProcessingSoftware", "CreatorTool", "Description", "description", "ImageDescription", "Credit", "Source"]);
 
-  // 1. Check rawTags (Software, CreatorTool, Description, IPTC DigitalSourceType)
-  const candidateTags = [
-    { name: "Software", val: rawTags.Software },
-    { name: "CreatorTool", val: rawTags.CreatorTool },
-    { name: "Description", val: rawTags.Description },
-    { name: "ImageDescription", val: rawTags.ImageDescription },
-    { name: "Credit", val: rawTags.Credit },
-    { name: "Source", val: rawTags.Source },
-    { name: "DigitalSourceType", val: rawTags.DigitalSourceType },
-  ];
-
-  for (const tag of candidateTags) {
-    if (!tag.val) continue;
-    const strVal = String(tag.val);
-    for (const r of AI_REGEXES) {
-      if (r.pattern.test(strVal)) {
-        aiMatches.push({
-          source: `Metadata field [${tag.name}]`,
-          label: r.label,
-          evidence: strVal,
-          confidence: "definitive",
-        });
+export function detectAIAndProvenance(rawTags) {
+  const declarations = [];
+  const mentions = new Map();
+  for (const [field, value] of Object.entries(rawTags)) {
+    const tag = field.split(".").at(-1);
+    const isSourceType = tag === "DigitalSourceType" && field.startsWith("XMP.");
+    if (!isSourceType && !AI_TEXT_FIELDS.has(tag)) continue;
+    const evidence = metadataText(value);
+    if (!evidence) continue;
+    if (isSourceType) {
+      const term = evidence.replace(DIGITAL_SOURCE_PREFIX, "");
+      const label = Object.hasOwn(DIGITAL_SOURCE_TYPES, term) && DIGITAL_SOURCE_TYPES[term];
+      if (label && (term !== evidence || /^XMP\.Iptc4xmpExt\./i.test(field))) {
+        declarations.push({ source: field, label, evidence, confidence: "metadata_declaration" });
       }
-    }
-    if (/trainedAlgorithmicMedia|compositeSynthetic/i.test(strVal)) {
-      aiMatches.push({
-        source: `IPTC DigitalSourceType`,
-        label: "IPTC Synthetic/AI Provenance",
-        evidence: strVal,
-        confidence: "definitive",
-      });
-    }
-  }
-
-  // 2. Check flagged strings for AI markers if not already identified
-  if (strings && strings.sample_strings) {
-    for (const s of strings.sample_strings) {
-      if (!s.marker) continue;
-      const lower = s.text.toLowerCase();
-      for (const r of AI_REGEXES) {
-        if (r.pattern.test(lower)) {
-          if (!aiMatches.some(m => m.label === r.label)) {
-            aiMatches.push({
-              source: `Binary text string`,
-              label: r.label,
-              evidence: s.text,
-              confidence: "probable",
-            });
-          }
+    } else {
+      for (const [pattern, label] of GENERATION_TOOLS) {
+        if (pattern.test(evidence) && !mentions.has(label)) {
+          mentions.set(label, { source: field, label, evidence, confidence: "metadata_text" });
         }
       }
     }
   }
-
-  return aiMatches;
+  return [...declarations, ...mentions.values()];
 }
 
-async function digestFile(file, onProgress) {
-  const [md5, sha1, sha256] = await Promise.all([createMD5(), createSHA1(), createSHA256()]);
-  const hashers = [md5, sha1, sha256];
-  for (let offset = 0; offset < file.size; offset += CHUNK_BYTES) {
-    const chunk = new Uint8Array(await file.slice(offset, offset + CHUNK_BYTES).arrayBuffer());
-    for (const hasher of hashers) hasher.update(chunk);
-    onProgress(Math.min(100, Math.round(((offset + chunk.byteLength) / Math.max(file.size, 1)) * 100)));
+function metadataText(value) {
+  if (typeof value === "string") return value.trim() || null;
+  if (Array.isArray(value)) {
+    const text = value.map(metadataText).filter(Boolean).join(" / ");
+    return text || null;
   }
-  return { md5: md5.digest("hex"), sha1: sha1.digest("hex"), sha256: sha256.digest("hex") };
+  if (value && typeof value.value === "string") return value.value.trim() || null;
+  return null;
 }
 
-async function inspect(file, id) {
-  if (file.size > MAX_FILE_BYTES) throw new Error("Image exceeds the 50 MB local processing limit.");
+export function captureTimeUTC(timestamp, offset) {
+  if (typeof timestamp !== "string") return null;
+  const date = /^(\d{4})([:-])(\d{2})\2(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})?$/.exec(timestamp.trim());
+  if (!date) return null;
+  const [, year, , month, day, hour, minute, second, fraction, embeddedOffset] = date;
+  const tagOffset = typeof offset === "string" ? offset.trim() : "";
+  const zone = embeddedOffset || tagOffset;
+  const offsetKey = (value) => value === "Z" ? "+00:00" : value;
+  if (!zone || zone === "-00:00" || (embeddedOffset && tagOffset && offsetKey(embeddedOffset) !== offsetKey(tagOffset))) return null;
+  if (zone !== "Z" && !/^[+-](?:0\d|1[0-3]):[0-5]\d$|^[+-]14:00$/.test(zone)) return null;
+
+  const dateTime = `${year}-${month}-${day}T${hour}:${minute}:${second}`;
+  const wallClock = new Date(`${dateTime}Z`);
+  if (!Number.isFinite(wallClock.getTime()) || wallClock.toISOString().slice(0, 19) !== dateTime) return null;
+  const instant = new Date(`${dateTime}${fraction || ""}${zone}`);
+  return Number.isFinite(instant.getTime()) ? instant.toISOString() : null;
+}
+
+async function digestBytes(bytes, onProgress) {
+  const hashers = await Promise.all([createMD5(), createSHA1(), createSHA256()]);
+  for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
+    const chunk = bytes.subarray(offset, offset + CHUNK_BYTES);
+    for (const hasher of hashers) hasher.update(chunk);
+    onProgress(Math.round((offset + chunk.length) / bytes.length * 100));
+  }
+  const [md5, sha1, sha256] = hashers.map((hasher) => hasher.digest("hex"));
+  return { md5, sha1, sha256 };
+}
+
+const EXIF_OPTIONS = {
+  ifd1: true, interop: true, icc: true, iptc: true, jfif: true, ihdr: true,
+  translateValues: false, reviveValues: false, mergeOutput: false,
+};
+const XMP_OPTIONS = { tiff: false, xmp: true, mergeOutput: false };
+
+function metadataFields(groups, prefix = "") {
+  return Object.fromEntries(Object.entries(groups || {})
+    .filter(([section, tags]) => section !== "errors" && tags && typeof tags === "object")
+    .flatMap(([section, tags]) => Object.entries(tags)
+      .map(([name, value]) => [`${prefix}${section}.${name}`, serializable(value)])));
+}
+
+function validOrientation(value) {
+  return Number.isInteger(value) && value >= 1 && value <= 8 ? value : null;
+}
+
+function gpsCoordinate(parts, direction, limit, positiveDirection, negativeDirection) {
+  if (!Array.isArray(parts) || parts.length !== 3 || !parts.every(Number.isFinite)) return null;
+  if (direction !== positiveDirection && direction !== negativeDirection) return null;
+  const [degrees, minutes, seconds] = parts;
+  if (degrees < 0 || minutes < 0 || minutes >= 60 || seconds < 0 || seconds >= 60) return null;
+  const coordinate = degrees + minutes / 60 + seconds / 3600;
+  if (coordinate > limit) return null;
+  return direction === negativeDirection ? -coordinate : coordinate;
+}
+
+async function readMetadata(bytes, format, webpMetadata) {
+  const warnings = [];
+  let tags = {};
+  let xmp = {};
+  let thumbnailBlob = null;
+  const isExifReadable = ["JPEG", "PNG", "TIFF", "AVIF", "HEIC"].includes(format);
+  if (isExifReadable || webpMetadata?.exif) {
+    const parser = new exifr.Exifr(EXIF_OPTIONS);
+    try {
+      await parser.read(webpMetadata?.exif || bytes);
+      tags = (await parser.parse()) || {};
+      warnings.push(...parser.errors.map((error) => error.message));
+      if ((["JPEG", "TIFF"].includes(format) || webpMetadata?.exif) && tags.ifd1?.ThumbnailOffset > 0 && tags.ifd1?.ThumbnailLength > 0) {
+        try {
+          const thumb = await parser.extractThumbnail();
+          if (thumb && identifyImageFormat(thumb) === "JPEG") thumbnailBlob = new Blob([thumb], { type: "image/jpeg" });
+          else warnings.push("The EXIF thumbnail is missing or has an unsupported encoding.");
+        } catch (error) {
+          warnings.push(`The EXIF thumbnail could not be read: ${error.message}`);
+        }
+      }
+    } catch (error) {
+      warnings.push(`Embedded metadata could not be fully read: ${error.message}`);
+    }
+  }
+
+  if (isExifReadable || webpMetadata?.xmp) {
+    try {
+      if (webpMetadata?.xmp) {
+        xmp = (await exifr.sidecar(webpMetadata.xmp, XMP_OPTIONS, "xmp")) || {};
+      } else {
+        const parser = new exifr.Exifr(XMP_OPTIONS);
+        await parser.read(bytes);
+        xmp = (await parser.parse()) || {};
+        warnings.push(...parser.errors.map((error) => error.message));
+      }
+    } catch (error) {
+      warnings.push(`XMP metadata could not be fully read: ${error.message}`);
+    }
+  }
+
+  const latitude = gpsCoordinate(tags.gps?.GPSLatitude, tags.gps?.GPSLatitudeRef, 90, "N", "S");
+  const longitude = gpsCoordinate(tags.gps?.GPSLongitude, tags.gps?.GPSLongitudeRef, 180, "E", "W");
+  const gps = latitude != null && longitude != null
+    ? { latitude, longitude, formatted: `${latitude.toFixed(6)}, ${longitude.toFixed(6)}` }
+    : null;
+  const camera = [
+    metadataText(tags.ifd0?.Make) || metadataText(xmp.ifd0?.Make),
+    metadataText(tags.ifd0?.Model) || metadataText(xmp.ifd0?.Model),
+  ].filter(Boolean).join(" ") || null;
+  const software = [tags.ifd0?.Software, tags.ifd0?.ProcessingSoftware, xmp.xmp?.CreatorTool, tags.ifd0?.HostComputer]
+    .map(metadataText).find(Boolean) || null;
+  const dateOriginal = metadataText(tags.exif?.DateTimeOriginal) || metadataText(xmp.exif?.DateTimeOriginal);
+  const timeSource = tags.exif?.DateTimeOriginal == null ? xmp.exif : tags.exif;
+  const rawTags = { ...metadataFields(tags), ...metadataFields(xmp, "XMP.") };
+
+  return {
+    tags: {
+      has_gps: Boolean(gps),
+      gps,
+      camera,
+      software,
+      date_original: dateOriginal,
+      date_created: metadataText(tags.exif?.CreateDate) || metadataText(xmp.xmp?.CreateDate),
+      date_modified: metadataText(tags.ifd0?.ModifyDate) || metadataText(xmp.xmp?.ModifyDate),
+      capture_time_utc: captureTimeUTC(timeSource?.DateTimeOriginal, timeSource?.OffsetTimeOriginal),
+      orientation: validOrientation(tags.ifd0?.Orientation),
+      thumbnail_orientation: validOrientation(tags.ifd1?.Orientation),
+      raw_tags: rawTags,
+      parser: isExifReadable || webpMetadata?.exif || webpMetadata?.xmp ? "exifr" : null,
+      parser_warning: warnings.length ? [...new Set(warnings)].join(" ") : null,
+      ai_provenance: detectAIAndProvenance(rawTags),
+      thumbnail_present: Boolean(thumbnailBlob),
+      thumbnail_bytes: thumbnailBlob?.size || 0,
+    },
+    thumbnailBlob,
+  };
+}
+
+function readWebP(bytes) {
+  const result = {
+    exif: null, xmp: null, frame_dimensions: null, c2pa_present: false, c2pa_segments: 0, c2pa_bytes: 0,
+    eoi_offset: -1, trailing_bytes: 0, trailing_payload_type: null, structure_warning: null,
+  };
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const end = view.getUint32(4, true) + 8;
+  if (end < 12 || end > bytes.length) {
+    result.structure_warning = "The WebP RIFF size is invalid or extends beyond the available bytes.";
+    return result;
+  }
+  let manifestCount = 0;
+  let manifestBytes = 0;
+  let offset = 12;
+  while (offset + 8 <= end) {
+    const type = ascii(bytes, offset, 4);
+    const length = view.getUint32(offset + 4, true);
+    const start = offset + 8;
+    const chunkEnd = start + length;
+    const next = chunkEnd + (length & 1);
+    if (next > end) break;
+    if (type === "VP8X" && length === 10 && !result.frame_dimensions) {
+      const width = 1 + (view.getUint32(start + 4, true) & 0xffffff);
+      const height = 1 + (view.getUint32(start + 6, true) >>> 8);
+      result.frame_dimensions = { width, height };
+    } else if (type === "VP8L" && length >= 5 && bytes[start] === 0x2f && !result.frame_dimensions) {
+      const packed = view.getUint32(start + 1, true);
+      result.frame_dimensions = { width: 1 + (packed & 0x3fff), height: 1 + ((packed >>> 14) & 0x3fff) };
+    } else if (type === "VP8 " && length >= 10 && matches(bytes, start + 3, [0x9d, 0x01, 0x2a]) && !result.frame_dimensions) {
+      const width = view.getUint16(start + 6, true) & 0x3fff;
+      const height = view.getUint16(start + 8, true) & 0x3fff;
+      if (width && height) result.frame_dimensions = { width, height };
+    } else if (type === "EXIF" && length && !result.exif) {
+      const exifOffset = length >= 6 && ascii(bytes, start, 6) === "Exif\0\0" ? start + 6 : start;
+      result.exif = bytes.subarray(exifOffset, chunkEnd);
+    } else if (type === "XMP " && length && !result.xmp) {
+      result.xmp = bytes.subarray(start, chunkEnd);
+    } else if (type === "C2PA" && next === end && length && manifestStoreLength(bytes, view, start, chunkEnd) === length) {
+      manifestCount++;
+      manifestBytes = length;
+    }
+    offset = next;
+  }
+  if (offset !== end) {
+    result.structure_warning = "The WebP RIFF chunks do not reach the declared container boundary.";
+  } else {
+    result.eoi_offset = end;
+    const tail = bytes.subarray(end);
+    result.trailing_bytes = tail.length;
+    if (tail.length) result.trailing_payload_type = trailingType(tail);
+  }
+  if (manifestCount === 1) {
+    result.c2pa_present = true;
+    result.c2pa_segments = 1;
+    result.c2pa_bytes = manifestBytes;
+  }
+  return result;
+}
+
+export async function inspectFile(file, onProgress = () => {}) {
+  if (!file?.size) throw new Error("The selected file is empty.");
+  if (file.size > MAX_FILE_BYTES) throw new Error("Image exceeds the 50 MiB local processing limit.");
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const format = identifyImageFormat(bytes);
+  if (!format) throw new Error("The selected file does not have a supported raster image signature.");
+  const structure = format === "JPEG" ? parseJPEGStructure(bytes)
+    : format === "PNG" ? parseNonJPEGStructure(bytes)
+    : format === "WEBP" ? readWebP(bytes)
+    : null;
+  const storedDimensions = structure?.frame_dimensions;
+  if (storedDimensions && storedDimensions.width * storedDimensions.height > MAX_IMAGE_PIXELS) {
+    throw new Error("Image exceeds the 40 megapixel local processing limit.");
+  }
 
   let bitmap;
   try {
-    bitmap = await createImageBitmap(file);
+    bitmap = await createImageBitmap(file.slice(0, file.size, MIME_TYPES[format]));
   } catch {
-    throw new Error("This browser cannot decode the selected image format.");
+    throw new Error(`This browser could not decode the selected ${format} image. The format may be unsupported or the file may be damaged.`);
   }
   const { width, height } = bitmap;
   bitmap.close();
   if (width * height > MAX_IMAGE_PIXELS) throw new Error("Image exceeds the 40 megapixel local processing limit.");
 
-  const rawBytes = await file.arrayBuffer();
-  const u8Bytes = new Uint8Array(rawBytes);
-
-  // JPEG / PNG structure, DQT tables, Trailing bytes, C2PA
-  const jpegStruct = parseJPEGStructure(u8Bytes);
-  const nonJpegStruct = !jpegStruct.is_jpeg ? parseNonJPEGStructure(u8Bytes) : null;
-
-  let rawTags = {};
-  let gps = null;
-  let parseError = null;
-  let thumbnailBlob = null;
-  let thumbnailBytesCount = 0;
-
-  try {
-    rawTags = serializable((await exifr.parse(file, true)) || {});
-    const coordinates = await exifr.gps(file);
-    if (coordinates && Number.isFinite(coordinates.latitude) && Number.isFinite(coordinates.longitude)) {
-      gps = {
-        latitude: coordinates.latitude,
-        longitude: coordinates.longitude,
-        formatted: `${coordinates.latitude.toFixed(6)}, ${coordinates.longitude.toFixed(6)}`,
-      };
-    }
-    const thumbData = await exifr.thumbnail(file);
-    if (thumbData && thumbData.length > 0) {
-      thumbnailBytesCount = thumbData.length;
-      thumbnailBlob = new Blob([thumbData], { type: "image/jpeg" });
-    }
-  } catch (error) {
-    parseError = error instanceof Error ? error.message : "Metadata could not be fully parsed.";
-  }
-
-  const hashes = await digestFile(file, (percent) => self.postMessage({ id, type: "progress", percent }));
-  const strings = extractStrings(rawBytes);
-  const aiFindings = detectAIAndProvenance(rawTags, strings);
-
-  const make = rawTags.Make || "";
-  const model = rawTags.Model || "";
-  const camera = [make, model].filter(Boolean).join(" ").trim() || null;
-  const software = rawTags.Software || rawTags.ProcessingSoftware || rawTags.CreatorTool || rawTags.HostComputer || null;
-
+  const terminator = structure?.eoi_offset ?? -1;
+  const metadataBytes = terminator >= 0 && (format === "JPEG" || format === "PNG")
+    ? bytes.subarray(0, terminator + (format === "JPEG" ? 2 : 12))
+    : bytes;
+  const { tags, thumbnailBlob } = await readMetadata(metadataBytes, format, format === "WEBP" ? structure : null);
+  const hashes = await digestBytes(bytes, onProgress);
   const metadata = {
-    dimensions: { width, height, channels: 3 },
-    format: (file.name.split(".").pop() || file.type || "image").toUpperCase(),
-    mime_type: file.type || null,
+    dimensions: { width, height },
+    format,
+    mime_type: MIME_TYPES[format],
+    declared_mime_type: file.type || null,
     size_bytes: file.size,
-    has_gps: Boolean(gps),
-    gps,
-    camera,
-    software: software == null ? null : String(software),
-    date_original: rawTags.DateTimeOriginal || rawTags.CreateDate || null,
-    date_modified: rawTags.ModifyDate || null,
-    raw_tags: rawTags,
-    parser: "exifr",
-    parser_warning: parseError,
+    ...tags,
     hashes,
-    // Sprint 1 additions
-    jpeg_structure: jpegStruct.is_jpeg ? jpegStruct : null,
-    trailing_bytes: jpegStruct.is_jpeg ? jpegStruct.trailing_bytes : (nonJpegStruct?.trailing_bytes || 0),
-    trailing_payload_type: jpegStruct.is_jpeg ? jpegStruct.trailing_payload_type : (nonJpegStruct?.trailing_payload_type || null),
-    c2pa_present: jpegStruct.c2pa_present,
-    c2pa_details: jpegStruct.c2pa_present ? { segments: jpegStruct.c2pa_segments, bytes: jpegStruct.c2pa_bytes } : null,
-    ai_provenance: aiFindings,
-    thumbnail_present: Boolean(thumbnailBlob),
-    thumbnail_bytes: thumbnailBytesCount,
+    jpeg_structure: format === "JPEG" ? structure : null,
+    structure_warning: structure?.structure_warning || null,
+    image_end_found: structure ? structure.eoi_offset >= 0 : null,
+    trailing_bytes: structure?.trailing_bytes || 0,
+    trailing_payload_type: structure?.trailing_payload_type || null,
+    c2pa_present: structure?.c2pa_present || false,
+    c2pa_details: structure?.c2pa_present ? { segments: structure.c2pa_segments, bytes: structure.c2pa_bytes } : null,
   };
-
-  self.postMessage({
-    id,
-    type: "result",
-    inspection: { metadata, strings },
-    thumbnailBlob,
-  });
+  return { inspection: { metadata, strings: extractStrings(bytes) }, thumbnailBlob };
 }
 
-self.addEventListener("message", async (event) => {
-  const { id, file } = event.data || {};
-  try {
-    await inspect(file, id);
-  } catch (error) {
-    self.postMessage({ id, type: "error", message: error instanceof Error ? error.message : String(error) });
-  }
-});
+if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
+  self.addEventListener("message", async ({ data }) => {
+    try {
+      const result = await inspectFile(data?.file, (percent) => self.postMessage({ type: "progress", percent }));
+      self.postMessage({ type: "result", ...result });
+    } catch (error) {
+      self.postMessage({ type: "error", message: error instanceof Error ? error.message : String(error) });
+    }
+  });
+}

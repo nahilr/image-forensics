@@ -1,0 +1,195 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import {
+  captureTimeUTC,
+  detectAIAndProvenance,
+  extractStrings,
+  identifyImageFormat,
+  inspectFile,
+  parseJPEGStructure,
+  parseNonJPEGStructure,
+} from "../src/static/js/local-inspector.worker.js";
+
+const soi = Buffer.from([0xff, 0xd8]);
+const eoi = Buffer.from([0xff, 0xd9]);
+const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
+const pngEnd = Buffer.from("0000000049454e44ae426082", "hex");
+const fixture = (name) => readFile(new URL(`./fixtures/${name}`, import.meta.url));
+
+function uint32(value) {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32BE(value);
+  return bytes;
+}
+
+function jpegSegment(marker, data) {
+  const header = Buffer.alloc(4);
+  header[0] = 0xff;
+  header[1] = marker;
+  header.writeUInt16BE(data.length + 2, 2);
+  return Buffer.concat([header, data]);
+}
+
+function pngChunk(type, data) {
+  const payload = Buffer.concat([Buffer.from(type), data]);
+  let crc = 0xffffffff;
+  for (const byte of payload) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return Buffer.concat([uint32(data.length), payload, uint32((crc ^ 0xffffffff) >>> 0)]);
+}
+
+function c2paManifest() {
+  const description = Buffer.concat([
+    uint32(30), Buffer.from("jumd"),
+    Buffer.from("6332706100110010800000aa00389b71", "hex"), Buffer.from([3]), Buffer.from("c2pa\0"),
+  ]);
+  const child = Buffer.concat([uint32(12), Buffer.from("jumb"), Buffer.alloc(4)]);
+  return Buffer.concat([uint32(8 + description.length + child.length), Buffer.from("jumb"), description, child]);
+}
+
+function app11(sequence, bytes) {
+  return jpegSegment(0xeb, Buffer.concat([Buffer.from("JP"), Buffer.from([0, 1]), uint32(sequence), bytes]));
+}
+
+test("JPEG stops at the primary EOI and skips embedded JPEG markers", async () => {
+  const jpeg = await fixture("img9.jpg");
+  const double = Buffer.concat([jpeg, jpeg]);
+  const result = parseJPEGStructure(double);
+  assert.equal(result.eoi_offset, jpeg.length - 2);
+  assert.equal(result.trailing_bytes, jpeg.length);
+  assert.equal(result.trailing_payload_type, "Additional JPEG signature");
+  assert.equal(result.estimated_quality, 75);
+  assert.equal(result.estimated_quality_chroma, 75);
+
+  const jpegWithThumbnail = Buffer.concat([soi, jpegSegment(0xe1, Buffer.concat([soi, eoi])), eoi]);
+  assert.equal(parseJPEGStructure(jpegWithThumbnail).eoi_offset, jpegWithThumbnail.length - 2);
+});
+
+test("JPEG handles progressive scan markers and does not parse missing or malformed quantization bytes", () => {
+  const scan = jpegSegment(0xda, Buffer.from([1, 1, 0, 0, 63, 0]));
+  const jpeg = Buffer.concat([soi, scan, Buffer.from([4, 0xff, 0, 0xd9, 0xff, 0xd1, 5]), scan, eoi]);
+  assert.equal(parseJPEGStructure(jpeg).eoi_offset, jpeg.length - 2);
+  const lengthless = Buffer.concat([soi, Buffer.from([0xff, 0xdb, 0, 0]), eoi]);
+  assert.match(parseJPEGStructure(lengthless).structure_warning, /Invalid or incomplete/);
+  assert.equal(parseJPEGStructure(lengthless).eoi_offset, -1);
+  const invalidQuantization = Buffer.concat([soi, jpegSegment(0xdb, Buffer.from([0, 9])), eoi]);
+  const invalid = parseJPEGStructure(invalidQuantization);
+  assert.deepEqual(invalid.quantization_tables, []);
+  assert.equal(invalid.eoi_offset, invalidQuantization.length - 2);
+  assert.equal(invalid.estimated_quality, null);
+
+  const customQuantization = Buffer.concat([soi, jpegSegment(0xdb, Buffer.from([0, ...Array(64).fill(7)])), eoi]);
+  assert.equal(parseJPEGStructure(customQuantization).estimated_quality, null);
+});
+
+test("JPEG reports a complete single C2PA store with an ordered continuation", () => {
+  const store = c2paManifest();
+  const first = app11(1, store.subarray(0, 40));
+  const second = app11(2, Buffer.concat([store.subarray(0, 8), store.subarray(40)]));
+  const read = (...segments) => parseJPEGStructure(Buffer.concat([soi, ...segments, eoi]));
+  assert.equal(read(app11(1, Buffer.from("ordinary JPEG JUMBF"))).c2pa_present, false);
+  assert.equal(read(first).c2pa_present, false);
+  assert.equal(read(first, jpegSegment(0xe2, Buffer.alloc(8)), second).c2pa_present, false);
+  assert.equal(read(app11(1, store), app11(1, store)).c2pa_present, false);
+  const found = read(first, second);
+  assert.equal(found.c2pa_present, true);
+  assert.equal(found.c2pa_segments, 2);
+  assert.equal(found.c2pa_bytes, store.length);
+});
+
+test("PNG requires a complete signature, bounded chunk lengths and a complete IEND", () => {
+  const ihdr = pngChunk("IHDR", Buffer.concat([uint32(7), uint32(9), Buffer.alloc(5)]));
+  const initial = Buffer.concat([pngSignature, ihdr]);
+  assert.equal(identifyImageFormat(pngSignature.subarray(0, 4)), null);
+  assert.equal(parseNonJPEGStructure(Buffer.concat([initial, uint32(0xfffffff4), Buffer.alloc(8)])).eoi_offset, -1);
+  assert.equal(parseNonJPEGStructure(Buffer.concat([initial, pngEnd.subarray(0, 8)])).eoi_offset, -1);
+  assert.equal(parseNonJPEGStructure(Buffer.concat([initial, Buffer.from("0000000049454e4400000000", "hex")])).eoi_offset, -1);
+
+  const store = c2paManifest();
+  const png = Buffer.concat([initial, pngChunk("caBX", store), pngEnd, Buffer.from("%PDF-file data")]);
+  const result = parseNonJPEGStructure(png);
+  assert.equal(result.trailing_bytes, 14);
+  assert.equal(result.trailing_payload_type, "PDF signature");
+  assert.deepEqual(result.frame_dimensions, { width: 7, height: 9 });
+  assert.equal(result.c2pa_present, true);
+  assert.equal(result.c2pa_bytes, store.length);
+});
+
+test("AI provenance separates exact metadata declarations from tool mentions", () => {
+  const findings = detectAIAndProvenance({
+    "ifd0.ImageDescription": "Photographs of a firefly at a creek, with magnetic flux.",
+    "ifd0.Software": "Midjourney",
+    "XMP.dc.description": "This article describes Midjourney.",
+    "XMP.Iptc4xmpExt.DigitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia",
+    "wrong.DigitalSourceType": "prefixtrainedAlgorithmicMedia",
+  });
+
+  assert.equal(findings.length, 2);
+  assert.equal(findings[0].confidence, "metadata_declaration");
+  assert.match(findings[0].label, /editing/);
+  assert.deepEqual(findings[1], {
+    source: "ifd0.Software", evidence: "Midjourney", label: "Midjourney", confidence: "metadata_text",
+  });
+  assert.deepEqual(detectAIAndProvenance({ Description: "Mention of the SynthID label" }), []);
+});
+
+test("capture times require the original timestamp, a valid calendar date and an explicit time zone", () => {
+  assert.equal(captureTimeUTC("2024:02:10 18:02:46", "+05:30"), "2024-02-10T12:32:46.000Z");
+  assert.equal(captureTimeUTC("2024-02-29T22:02:46.501-04:30"), "2024-03-01T02:32:46.501Z");
+  assert.equal(captureTimeUTC("2023:02:29 18:02:46", "+05:30"), null);
+  assert.equal(captureTimeUTC("2024:02:10 18:02:46"), null);
+  assert.equal(captureTimeUTC("2024:02:10 18:02:46", "-00:00"), null);
+  assert.equal(captureTimeUTC("2024:02:10 18:02:46", "+14:01"), null);
+  assert.equal(captureTimeUTC("2024-02-10T18:02:46+03:30", "+05:30"), null);
+});
+
+test("printable string counts and samples stay bounded", () => {
+  const raw = Buffer.from(`${"adobe\0".repeat(500)}${"plain\0".repeat(500)}xmp ${"a".repeat(600)}`);
+  const result = extractStrings(raw);
+  assert.equal(result.total_extracted, 1001);
+  assert.equal(result.flagged_count, 501);
+  assert.equal(result.sample_strings.length, 300);
+  assert.equal(result.sample_strings.filter(({ marker }) => marker).length, 100);
+  assert.equal(extractStrings(Buffer.from("abc\0" + "a".repeat(1200))).sample_strings[0].text.length, 513);
+});
+
+test("file inspection hashes the original bytes and uses content type rather than the extension", async (t) => {
+  const originalBitmap = globalThis.createImageBitmap;
+  let passedType;
+  globalThis.createImageBitmap = async (blob) => {
+    passedType = blob.type;
+    return { width: 400, height: 300, close() {} };
+  };
+  t.after(() => { globalThis.createImageBitmap = originalBitmap; });
+
+  const input = new File([await fixture("img9.jpg")], "mislabeled.png", { type: "image/png" });
+  const progress = [];
+  const { inspection } = await inspectFile(input, (percent) => progress.push(percent));
+  assert.equal(passedType, "image/jpeg");
+  assert.equal(inspection.metadata.format, "JPEG");
+  assert.equal(inspection.metadata.mime_type, "image/jpeg");
+  assert.equal(inspection.metadata.declared_mime_type, "image/png");
+  assert.equal(inspection.metadata.hashes.sha256, "6993a7683e03a997d99c01e0f3fdabdd05e167c47ab988a204dc35592e1fd3e6");
+  assert.deepEqual(inspection.metadata.dimensions, { width: 400, height: 300 });
+  assert.deepEqual(progress, [100]);
+  await assert.rejects(inspectFile(new File(["<svg/>"], "fake.jpg")), /supported raster image signature/);
+  await assert.rejects(inspectFile(new File([], "empty.jpg")), /empty/);
+});
+
+test("source EXIF dimensions, orientation, time offset and GPS are kept distinct", async (t) => {
+  const originalBitmap = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = async () => ({ width: 3024, height: 4032, close() {} });
+  t.after(() => { globalThis.createImageBitmap = originalBitmap; });
+  const url = new URL("../sample-images/image forensics- sample images/img7.jpeg", import.meta.url);
+  const { inspection: { metadata }, thumbnailBlob } = await inspectFile(new File([await readFile(url)], "img7.jpeg"));
+  assert.equal(metadata.orientation, 6);
+  assert.equal(metadata.thumbnail_orientation, null);
+  assert.equal(metadata.date_original, "2024:02:10 18:02:46");
+  assert.equal(metadata.capture_time_utc, "2024-02-10T12:32:46.000Z");
+  assert.equal(metadata.gps.formatted, "9.089061, 76.484961");
+  assert.equal(metadata.thumbnail_present, true);
+  assert.equal(thumbnailBlob.size, 6704);
+});

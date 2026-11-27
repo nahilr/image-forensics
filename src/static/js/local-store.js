@@ -1,63 +1,157 @@
+import { INSPECTION_VERSION, inspectLocalFile } from "./local-inspector.js";
+
 const DB_NAME = "image-forensics-studio";
-const DB_VERSION = 1;
-const STORE_NAME = "images";
+const DB_VERSION = 2;
+const IMAGE_STORE = "images";
+const CASE_STORE = "case";
+const ACTIVE_TARGET_KEY = "active-target";
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
+    if (!globalThis.indexedDB) {
+      reject(new Error("This browser does not provide local case storage."));
+      return;
+    }
+
+    let blocked = false;
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "id" });
+      if (blocked) {
+        request.transaction.abort();
+        return;
+      }
+      if (!db.objectStoreNames.contains(IMAGE_STORE)) db.createObjectStore(IMAGE_STORE, { keyPath: "id" });
+      if (!db.objectStoreNames.contains(CASE_STORE)) db.createObjectStore(CASE_STORE);
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      if (blocked) {
+        db.close();
+        return;
+      }
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error("Close other tabs running this app to open updated local case storage."));
+    };
     request.onerror = () => reject(request.error || new Error("Could not open local case storage."));
   });
 }
 
-async function withStore(mode, operation) {
+async function withStores(names, mode, operation) {
   const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(STORE_NAME, mode);
-    const store = transaction.objectStore(STORE_NAME);
-    let result;
-    try { result = operation(store); } catch (error) { reject(error); db.close(); return; }
-    transaction.oncomplete = () => { db.close(); resolve(result?.result); };
-    transaction.onerror = () => { db.close(); reject(transaction.error || new Error("Local case storage failed.")); };
-    transaction.onabort = () => { db.close(); reject(transaction.error || new Error("Local case storage was cancelled.")); };
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction(names, mode);
+      let request;
+      let failure;
+      transaction.oncomplete = () => resolve(request?.result);
+      transaction.onabort = () => reject(failure || transaction.error || new Error("Local case storage was cancelled."));
+      try {
+        request = operation(transaction);
+      } catch (error) {
+        failure = error;
+        transaction.abort();
+      }
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export function saveLocalImages(items) {
+  if (!items.length) return Promise.resolve();
+  return withStores([IMAGE_STORE], "readwrite", (transaction) => {
+    const store = transaction.objectStore(IMAGE_STORE);
+    const now = Date.now();
+    for (const [index, item] of items.entries()) {
+      store.put({
+        id: item.id,
+        name: item.filename,
+        role: item.role,
+        file: item.file,
+        inspection: item.inspection,
+        createdAt: item.createdAt ?? now,
+        order: index,
+        lastModified: item.file.lastModified,
+      });
+    }
   });
 }
 
-export function saveLocalImage(item) {
-  return withStore("readwrite", (store) => store.put({
-    id: item.id,
-    name: item.filename,
-    role: item.role,
-    file: item.file,
-    inspection: item.inspection,
-    lastModified: item.file.lastModified,
-  }));
-}
-
 export async function listLocalImages() {
-  const records = await withStore("readonly", (store) => store.getAll());
-  return (records || []).map((record) => {
+  const records = await withStores([IMAGE_STORE], "readonly", (transaction) => transaction.objectStore(IMAGE_STORE).getAll());
+  // getAll starts in primary-key order, which also breaks ties between older records.
+  records.sort((left, right) => (left.createdAt ?? 0) - (right.createdAt ?? 0) || (left.order ?? 0) - (right.order ?? 0));
+  const items = [];
+  const refreshed = [];
+  for (const record of records) {
     const file = new File([record.file], record.name, {
-      type: record.file.type || "application/octet-stream",
-      lastModified: record.lastModified || Date.now(),
+      type: record.file.type,
+      lastModified: record.lastModified ?? 0,
     });
-    return {
+    let inspection = record.inspection;
+    if (inspection?.version !== INSPECTION_VERSION) {
+      try {
+        inspection = await inspectLocalFile(file);
+        refreshed.push({ id: record.id, inspection });
+      } catch (error) {
+        inspection = {
+          metadata: { hashes: {}, parser_warning: `This saved image could not be inspected again: ${error.message}` },
+        };
+      }
+    }
+    const preview = file.slice(0, file.size, inspection.metadata?.mime_type || file.type);
+    items.push({
       id: record.id,
-      session_id: "local-case",
       filename: record.name,
       file,
-      image_path: record.id,
-      image_url: URL.createObjectURL(file),
+      image_url: URL.createObjectURL(preview),
       role: record.role,
-      inspection: record.inspection,
+      inspection,
+      createdAt: record.createdAt ?? 0,
+    });
+  }
+  if (refreshed.length) {
+    try {
+      await withStores([IMAGE_STORE], "readwrite", (transaction) => {
+        const store = transaction.objectStore(IMAGE_STORE);
+        for (const { id, inspection } of refreshed) {
+          const lookup = store.get(id);
+          lookup.onsuccess = () => {
+            const saved = lookup.result;
+            if (saved && saved.inspection?.version !== INSPECTION_VERSION) store.put({ ...saved, inspection });
+          };
+        }
+      });
+    } catch (error) {
+      console.warn("Refreshed inspections could not be saved locally.", error);
+    }
+  }
+  return items;
+}
+
+export function saveActiveTarget(id) {
+  return withStores([IMAGE_STORE, CASE_STORE], "readwrite", (transaction) => {
+    const lookup = transaction.objectStore(IMAGE_STORE).get(id);
+    lookup.onsuccess = () => {
+      if (lookup.result?.role === "suspect") {
+        transaction.objectStore(CASE_STORE).put(id, ACTIVE_TARGET_KEY);
+      }
     };
   });
 }
 
-export async function clearLocalImages() {
-  return withStore("readwrite", (store) => store.clear());
+export function readActiveTarget() {
+  return withStores([CASE_STORE], "readonly", (transaction) => transaction.objectStore(CASE_STORE).get(ACTIVE_TARGET_KEY));
+}
+
+export function clearLocalImages() {
+  return withStores([IMAGE_STORE, CASE_STORE], "readwrite", (transaction) => {
+    transaction.objectStore(IMAGE_STORE).clear();
+    transaction.objectStore(CASE_STORE).delete(ACTIVE_TARGET_KEY);
+  });
 }

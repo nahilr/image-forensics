@@ -1,26 +1,39 @@
+export const INSPECTION_VERSION = 2;
+
 export function inspectLocalFile(file, onProgress = () => {}) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./local-inspector.worker.js", import.meta.url), { type: "module" });
-    const id = crypto.randomUUID();
-    const cleanup = () => worker.terminate();
-    worker.addEventListener("message", (event) => {
-      const message = event.data;
-      if (message.id !== id) return;
-      if (message.type === "progress") onProgress(message.percent);
-      if (message.type === "result") {
-        cleanup();
-        const inspection = message.inspection || {};
-        if (message.thumbnailBlob) {
-          inspection.thumbnailBlob = message.thumbnailBlob;
+    const fail = (error) => {
+      worker.terminate();
+      reject(error);
+    };
+
+    worker.addEventListener("message", ({ data: message }) => {
+      if (message?.type === "progress") {
+        try {
+          onProgress(message.percent);
+        } catch (error) {
+          fail(error);
         }
-        resolve(inspection);
+      } else if (message?.type === "result") {
+        worker.terminate();
+        resolve({ ...message.inspection, version: INSPECTION_VERSION, thumbnailBlob: message.thumbnailBlob || null });
+      } else if (message?.type === "error") {
+        fail(new Error(message.message));
       }
-      if (message.type === "error") { cleanup(); reject(new Error(message.message)); }
     });
     worker.addEventListener("error", (event) => {
-      cleanup();
-      reject(new Error(event.message || "Local inspection worker failed."));
+      event.preventDefault();
+      fail(new Error(event.message || "Local inspection worker failed."));
     }, { once: true });
-    worker.postMessage({ id, file });
+    worker.addEventListener("messageerror", () => {
+      fail(new Error("The browser could not read the inspection worker response."));
+    }, { once: true });
+
+    try {
+      worker.postMessage({ file });
+    } catch (error) {
+      fail(error);
+    }
   });
 }

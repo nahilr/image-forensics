@@ -13,32 +13,42 @@ async function getCv() {
 
 function imageMat(cv, imageData) {
   const mat = new cv.Mat(imageData.height, imageData.width, cv.CV_8UC4);
-  mat.data.set(imageData.data);
   const gray = new cv.Mat();
-  cv.cvtColor(mat, gray, cv.COLOR_RGBA2GRAY);
-  mat.delete();
-  return gray;
+  try {
+    mat.data.set(imageData.data);
+    cv.cvtColor(mat, gray, cv.COLOR_RGBA2GRAY);
+    return gray;
+  } catch (error) {
+    gray.delete();
+    throw error;
+  } finally {
+    mat.delete();
+  }
 }
 
-async function decodeGray(cv, file) {
+async function decodeGray(cv, file, maxSide = 1200) {
   const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
-  const width = Math.max(1, Math.round(bitmap.width * scale));
-  const height = Math.max(1, Math.round(bitmap.height * scale));
-  const canvas = new OffscreenCanvas(width, height);
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  context.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close();
-  return { canvas, width, height, gray: imageMat(cv, context.getImageData(0, 0, width, height)) };
+  try {
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = new OffscreenCanvas(width, height);
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    context.drawImage(bitmap, 0, 0, width, height);
+    return { canvas, width, height, gray: imageMat(cv, context.getImageData(0, 0, width, height)) };
+  } finally {
+    bitmap.close();
+  }
 }
 
 async function analyzePairwise(targetFile, referenceFile) {
   const cv = await getCv();
   const target = await decodeGray(cv, targetFile);
-  const reference = await decodeGray(cv, referenceFile);
+  let reference;
   let keypointsTarget, keypointsReference, descriptorsTarget, descriptorsReference;
   let detector, matcher, maskTarget, maskReference, neighbors;
   try {
+    reference = await decodeGray(cv, referenceFile);
     detector = new cv.ORB(2500);
     keypointsTarget = new cv.KeyPointVector();
     keypointsReference = new cv.KeyPointVector();
@@ -48,30 +58,46 @@ async function analyzePairwise(targetFile, referenceFile) {
     maskReference = new cv.Mat();
     detector.detectAndCompute(target.gray, maskTarget, keypointsTarget, descriptorsTarget);
     detector.detectAndCompute(reference.gray, maskReference, keypointsReference, descriptorsReference);
-    if (descriptorsTarget.empty() || descriptorsReference.empty()) {
-      return {
-        metrics: { mode: "pairwise", target_keypoints: keypointsTarget.size(), reference_keypoints: keypointsReference.size(), matched_descriptors: 0 },
-        evidence: null,
-      };
-    }
-    matcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
-    neighbors = new cv.DMatchVectorVector();
-    matcher.knnMatch(descriptorsTarget, descriptorsReference, neighbors, 2);
-    const pairs = [];
-    for (let i = 0; i < neighbors.size(); i++) {
-      const row = neighbors.get(i);
-      if (row.size() >= 2) {
-        const best = row.get(0), second = row.get(1);
-        if (second.distance > 0 && best.distance < 0.75 * second.distance) {
-          pairs.push({
+    const candidates = new Map();
+    if (!descriptorsTarget.empty() && descriptorsReference.rows >= 2) {
+      matcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
+      neighbors = new cv.DMatchVectorVector();
+      matcher.knnMatch(descriptorsTarget, descriptorsReference, neighbors, 2);
+      for (let i = 0; i < neighbors.size(); i++) {
+        const row = neighbors.get(i);
+        try {
+          if (row.size() < 2) continue;
+          const best = row.get(0), second = row.get(1);
+          if (best.distance >= 0.75 * second.distance) continue;
+          const previous = candidates.get(best.trainIdx);
+          if (previous && previous.distance <= best.distance) continue;
+          candidates.set(best.trainIdx, {
             target: keypointsTarget.get(best.queryIdx).pt,
             reference: keypointsReference.get(best.trainIdx).pt,
             distance: best.distance,
           });
+        } finally {
+          row.delete();
         }
       }
-      row.delete();
     }
+    const pairs = [...candidates.values()];
+    const inliers = homographyInliers(cv, pairs);
+    const metrics = {
+      mode: "pairwise",
+      analyzed_width: target.width,
+      analyzed_height: target.height,
+      reference_width: reference.width,
+      reference_height: reference.height,
+      target_keypoints: keypointsTarget.size(),
+      reference_keypoints: keypointsReference.size(),
+      matched_descriptors: pairs.length,
+      geometric_inliers: inliers?.length ?? null,
+      geometric_inlier_ratio: inliers ? inliers.length / pairs.length : null,
+      descriptor: "ORB (Hamming)",
+    };
+    if (!pairs.length) return { metrics, evidence: null };
+
     const evidenceCanvas = new OffscreenCanvas(target.width + reference.width, Math.max(target.height, reference.height));
     const context = evidenceCanvas.getContext("2d");
     context.fillStyle = "#111114";
@@ -85,7 +111,8 @@ async function analyzePairwise(targetFile, referenceFile) {
     context.font = "12px sans-serif";
     context.fillText(`Target · ${targetFile.name}`, 8, 17, Math.max(40, target.width - 16));
     context.fillText(`Reference · ${referenceFile.name}`, target.width + 8, 17, Math.max(40, reference.width - 16));
-    for (const pair of pairs.slice(0, 160)) {
+    const shownPairs = inliers?.length ? inliers : pairs;
+    for (const pair of shownPairs.slice(0, 160)) {
       context.strokeStyle = "rgba(255, 181, 71, .65)";
       context.lineWidth = 1;
       context.beginPath();
@@ -100,111 +127,170 @@ async function analyzePairwise(targetFile, referenceFile) {
       }
     }
     return {
-      metrics: {
-        mode: "pairwise",
-        analyzed_width: target.width,
-        analyzed_height: target.height,
-        reference_width: reference.width,
-        reference_height: reference.height,
-        target_keypoints: keypointsTarget.size(),
-        reference_keypoints: keypointsReference.size(),
-        matched_descriptors: pairs.length,
-        descriptor: "ORB (Hamming), browser OpenCV.js",
-      },
+      metrics,
       evidence: await evidenceCanvas.convertToBlob({ type: "image/png" }),
     };
   } finally {
     target.gray.delete();
-    reference.gray.delete();
+    reference?.gray.delete();
     keypointsTarget?.delete(); keypointsReference?.delete();
     descriptorsTarget?.delete(); descriptorsReference?.delete();
     detector?.delete(); matcher?.delete(); maskTarget?.delete(); maskReference?.delete(); neighbors?.delete();
   }
 }
 
-async function analyze(file, referenceFile = null) {
-  if (referenceFile) return analyzePairwise(file, referenceFile);
-  const cv = await getCv();
-  const { canvas, width, height, gray } = await decodeGray(cv, file);
+function homographyInliers(cv, pairs) {
+  // Four matches can define a homography without testing its fit.
+  if (pairs.length < 5) return null;
+  return fittedInliers(cv, pairs, (target, reference, mask) =>
+    cv.findHomography(target, reference, cv.RANSAC, 4, mask, 2000, 0.995));
+}
 
-  let keypoints, descriptors, detector, matcher, matches;
+function fittedInliers(cv, pairs, fit) {
+  let target, reference, mask, transform;
   try {
-    detector = new cv.ORB(2500);
+    target = cv.matFromArray(pairs.length, 1, cv.CV_32FC2, pairs.flatMap(({ target }) => [target.x, target.y]));
+    reference = cv.matFromArray(pairs.length, 1, cv.CV_32FC2, pairs.flatMap(({ reference }) => [reference.x, reference.y]));
+    mask = new cv.Mat();
+    transform = fit(target, reference, mask);
+    const flags = mask.data;
+    return transform.empty() || flags.length !== pairs.length ? [] : pairs.filter((_, index) => flags[index]);
+  } finally {
+    target?.delete(); reference?.delete(); mask?.delete(); transform?.delete();
+  }
+}
+
+function nearbyDisplacements(pairs) {
+  const groups = [];
+  for (const pair of pairs) {
+    let nearest = null, distance = 15;
+    for (const group of groups) {
+      const difference = Math.hypot(group.x - pair.dx, group.y - pair.dy);
+      if (difference >= distance) continue;
+      nearest = group;
+      distance = difference;
+    }
+    if (nearest) {
+      nearest.pairs.push(pair);
+      nearest.x += (pair.dx - nearest.x) / nearest.pairs.length;
+      nearest.y += (pair.dy - nearest.y) / nearest.pairs.length;
+    } else groups.push({ x: pair.dx, y: pair.dy, pairs: [pair] });
+  }
+  return groups.filter(({ pairs }) => pairs.length >= 12).sort((a, b) => b.pairs.length - a.pairs.length).slice(0, 6);
+}
+
+function matchedFootprint(pairs, width, height) {
+  function bounds(side) {
+    const x = pairs.map((pair) => pair[side].x), y = pairs.map((pair) => pair[side].y);
+    return { left: Math.min(...x), top: Math.min(...y), right: Math.max(...x), bottom: Math.max(...y) };
+  }
+  const a = bounds("target"), b = bounds("reference");
+  const area = ({ left, top, right, bottom }) => Math.max(0, right - left) * Math.max(0, bottom - top);
+  const intersection = {
+    left: Math.max(a.left, b.left), top: Math.max(a.top, b.top),
+    right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom),
+  };
+  return (area(a) + area(b) - area(intersection)) / (width * height);
+}
+
+async function analyzeRepeatedRegions(file) {
+  const cv = await getCv();
+  const { canvas, gray, width, height } = await decodeGray(cv, file, 1600);
+  let detector, keypoints, descriptors, mask, matcher, neighbors;
+  try {
+    detector = new cv.ORB(5000);
     keypoints = new cv.KeyPointVector();
     descriptors = new cv.Mat();
-    detector.detectAndCompute(gray, new cv.Mat(), keypoints, descriptors);
-    if (keypoints.size() < 60 || descriptors.empty()) {
-      return { metrics: { keypoints: keypoints.size(), candidate_pairs: 0, clusters: [] }, evidence: null };
-    }
-    matcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
-    const neighbors = new cv.DMatchVectorVector();
-    matcher.knnMatch(descriptors, descriptors, neighbors, 3);
-    const minSep = 0.02 * Math.min(width, height);
+    mask = new cv.Mat();
+    detector.detectAndCompute(gray, mask, keypoints, descriptors);
     const pairs = [];
-    for (let i = 0; i < neighbors.size(); i++) {
-      const row = neighbors.get(i);
-      const candidates = [];
-      for (let j = 0; j < row.size(); j++) {
-        const match = row.get(j);
-        if (match.queryIdx !== match.trainIdx) candidates.push(match);
-      }
-      if (candidates.length < 2) continue;
-      const first = candidates[0], second = candidates[1];
-      if (second.distance > 0 && first.distance >= 0.75 * second.distance) continue;
-      const p = keypoints.get(first.queryIdx).pt;
-      const q = keypoints.get(first.trainIdx).pt;
-      let dx = q.x - p.x, dy = q.y - p.y;
-      if (Math.hypot(dx, dy) < minSep) continue;
-      let source = p, target = q;
-      if (dx < 0 || (dx === 0 && dy < 0)) {
-        dx = -dx; dy = -dy; source = q; target = p;
-      }
-      pairs.push({ dx, dy, source, target, distance: first.distance });
-      row.delete();
-    }
-    const groups = [];
-    for (const pair of pairs) {
-      let group = null, nearest = Infinity;
-      for (const candidate of groups) {
-        const distance = Math.hypot(candidate.dx - pair.dx, candidate.dy - pair.dy);
-        if (distance <= 15 && distance < nearest) { group = candidate; nearest = distance; }
-      }
-      if (!group) groups.push({ dx: pair.dx, dy: pair.dy, members: [pair] });
-      else {
-        group.members.push(pair);
-        group.dx = group.members.reduce((sum, p) => sum + p.dx, 0) / group.members.length;
-        group.dy = group.members.reduce((sum, p) => sum + p.dy, 0) / group.members.length;
-      }
-    }
-    groups.sort((a, b) => b.members.length - a.members.length);
-    const clusters = groups.filter((group) => group.members.length >= 6).slice(0, 5).map((group) => ({
-      displacement_px: [Number(group.dx.toFixed(1)), Number(group.dy.toFixed(1))],
-      candidate_matches: group.members.length,
-    }));
-    const evidenceCanvas = new OffscreenCanvas(width, height);
-    const evidenceContext = evidenceCanvas.getContext("2d");
-    evidenceContext.drawImage(canvas, 0, 0);
-    for (const group of groups.slice(0, 3)) for (const pair of group.members.slice(0, 100)) {
-      evidenceContext.strokeStyle = "rgba(255, 70, 60, 0.78)";
-      evidenceContext.beginPath(); evidenceContext.moveTo(pair.source.x, pair.source.y);
-      evidenceContext.lineTo(pair.target.x, pair.target.y); evidenceContext.stroke();
-      for (const point of [pair.source, pair.target]) {
-        evidenceContext.fillStyle = "#ffcf33"; evidenceContext.beginPath();
-        evidenceContext.arc(point.x, point.y, 3, 0, Math.PI * 2); evidenceContext.fill();
+    if (descriptors.rows >= 3) {
+      const seen = new Set();
+      const separation = Math.max(28, 0.02 * Math.min(width, height));
+      matcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
+      neighbors = new cv.DMatchVectorVector();
+      matcher.knnMatch(descriptors, descriptors, neighbors, 3);
+      for (let i = 0; i < neighbors.size(); i++) {
+        const row = neighbors.get(i);
+        try {
+          const alternatives = [];
+          for (let j = 0; j < row.size(); j++) {
+            const match = row.get(j);
+            if (match.queryIdx !== match.trainIdx) alternatives.push(match);
+          }
+          if (alternatives.length < 2) continue;
+          const [best, next] = alternatives;
+          if (best.distance >= 0.75 * next.distance) continue;
+          const key = `${Math.min(best.queryIdx, best.trainIdx)},${Math.max(best.queryIdx, best.trainIdx)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          let target = keypoints.get(best.queryIdx).pt, reference = keypoints.get(best.trainIdx).pt;
+          let dx = reference.x - target.x, dy = reference.y - target.y;
+          if (Math.hypot(dx, dy) < separation) continue;
+          if (dx < 0 || (dx === 0 && dy < 0)) {
+            [target, reference] = [reference, target];
+            dx = -dx;
+            dy = -dy;
+          }
+          pairs.push({ target, reference, dx, dy });
+        } finally {
+          row.delete();
+        }
       }
     }
-    return {
-      metrics: { analyzed_width: width, analyzed_height: height, keypoints: keypoints.size(), candidate_pairs: pairs.length, clusters, descriptor: "ORB (Hamming), browser OpenCV.js" },
-      evidence: await evidenceCanvas.convertToBlob({ type: "image/png" }),
-    };
+
+    const clusters = nearbyDisplacements(pairs).map((group) => {
+      const inliers = fittedInliers(cv, group.pairs, (target, reference, matched) =>
+        cv.estimateAffine2D(target, reference, matched, cv.RANSAC, 3, 2000, 0.995, 10));
+      const fraction = inliers.length ? matchedFootprint(inliers, width, height) : 0;
+      const ratio = inliers.length / group.pairs.length;
+      const useful = inliers.length >= 26 && ratio >= 0.6 && fraction >= 0.03;
+      return { inliers, fraction, ratio, useful };
+    }).sort((a, b) => Number(b.useful) - Number(a.useful) || b.inliers.length - a.inliers.length);
+    const best = clusters[0];
+    const inliers = best?.inliers || [];
+    const displacement = inliers.length ? ["dx", "dy"].map((axis) => {
+      const offsets = inliers.map((pair) => pair[axis]).sort((a, b) => a - b);
+      return +((offsets[Math.floor((offsets.length - 1) / 2)] + offsets[Math.floor(offsets.length / 2)]) / 2).toFixed(1);
+    }) : null;
+    const metrics = { regions: {
+      analyzed_width: width,
+      analyzed_height: height,
+      keypoints: keypoints.size(),
+      candidate_pairs: pairs.length,
+      geometric_inliers: best ? inliers.length : null,
+      geometric_inlier_ratio: best?.ratio ?? null,
+      displacement_px: displacement,
+      footprint_ratio: best?.fraction ?? null,
+      coherent_candidate: best?.useful ?? false,
+    } };
+    if (!best?.useful) return { metrics, evidence: null };
+    const ctx = canvas.getContext("2d");
+    ctx.strokeStyle = "rgba(255, 172, 69, .52)";
+    ctx.fillStyle = "#ffe7bf";
+    for (const { target, reference } of inliers.slice(0, 160)) {
+      ctx.beginPath();
+      ctx.moveTo(target.x, target.y);
+      ctx.lineTo(reference.x, reference.y);
+      ctx.stroke();
+      for (const point of [target, reference]) {
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    return { metrics, evidence: await canvas.convertToBlob({ type: "image/png" }) };
   } finally {
     gray.delete();
-    keypoints?.delete(); descriptors?.delete(); detector?.delete(); matcher?.delete(); matches?.delete();
+    detector?.delete(); keypoints?.delete(); descriptors?.delete(); mask?.delete(); matcher?.delete(); neighbors?.delete();
   }
 }
 
 self.addEventListener("message", async ({ data }) => {
-  const { id, file, referenceFile } = data || {};
-  try { const result = await analyze(file, referenceFile); self.postMessage({ id, type: "result", ...result }); }
+  const { id, key, file, referenceFile } = data || {};
+  try {
+    const result = key === "keypoint-regions" ? await analyzeRepeatedRegions(file) : await analyzePairwise(file, referenceFile);
+    self.postMessage({ id, type: "result", ...result });
+  }
   catch (error) { self.postMessage({ id, type: "error", message: error instanceof Error ? error.message : String(error) }); }
 });

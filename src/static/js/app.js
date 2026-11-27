@@ -1,33 +1,24 @@
+import { ForensicCanvasEngine, hasTransparency, pixelLuma } from "./forensic_canvas.js";
+import { ComparisonSlider } from "./slider.js";
 import { inspectLocalFile } from "./local-inspector.js";
-import { clearLocalImages, listLocalImages, saveLocalImage } from "./local-store.js";
-
-/**
- * app.js - Image Forensics Studio Main Client Orchestrator.
- *
- * Features:
- * 1. Top Horizontal Session Image Ribbon (filmstrip of suspect, compare, and reference frames).
- * 2. Active Image Selection from Ribbon driving all forensic techniques.
- * 3. Exif & Metadata first in sidebar and default active workspace.
- * 4. Universal Toggleable Before/After Comparison Slider embedded inside every forensic tool.
- * 5. Client-Side Canvas Tools: Magnifier, Level Sweep, Luminance Gradient, Noise Analysis, and Fast ELA.
- * 6. Asynchronous Deep Forensic Suite Runner with Real-Time Findings Telemetry.
- */
+import { clearLocalImages, listLocalImages, readActiveTarget, saveActiveTarget, saveLocalImages } from "./local-store.js";
+import {
+  analyzeModule, automaticKeys, buildReport, matchingResidualReferences, moduleLabels,
+  releaseEvidence, statusLabels,
+} from "./local-mode.js";
 
 const state = {
   sessionImages: [],         // Image File objects and derived inspection stay in IndexedDB on this device.
-  sessionId: null,
   currentImage: null,        // Currently active selected image item
   keypointReferenceId: null,
-  currentTaskId: null,
-  currentTaskSessionId: null,
-  pollTimer: null,
-  pollInFlight: false,
   activeTab: "tab-case", // Case workspace default
   analysisResults: null,
-  leafletMap: null,
-  leafletMarker: null,
+  caseResults: new Map(),
+  analysisJob: null,
+  intakeBusy: false,
   activeSliders: {},         // toolKey -> ComparisonSlider instance
   comparingTools: new Set(), // Set of toolKey strings currently in comparison mode
+  canvasComparisonTools: new Set(),
   // Canvas tool parameters
   magnifierZoom: 4,
   magnifierEnhancement: "none",
@@ -35,7 +26,6 @@ const state = {
   magnifierLockPos: null,
   levelSweepPos: 0.5,
   levelSweepWidth: 32,
-  cachedHistogram: null,
   luminanceIntensity: 2.0,
   noiseAmplitude: 5.0,
   noiseEqualize: true,
@@ -44,9 +34,12 @@ const state = {
   rawTags: {},
 };
 
+const forensicCanvas = new ForensicCanvasEngine();
 let sourceImgElement = null;
-let magnifierResizeObserver = null;
-let magnifierPointerInside = false;
+let canvasSource = null;
+let magnifierCrop = null;
+let elaPreview = null;
+let elaRenderQueue = Promise.resolve();
 
 function showToast(message, type = "error", durationMs = 5000) {
   const container = document.getElementById("toast-container") || createToastContainer();
@@ -54,12 +47,15 @@ function showToast(message, type = "error", durationMs = 5000) {
   toast.className = `toast-notification toast-${type}`;
   toast.innerHTML = `
     <span class="toast-message">${escapeHtml(message)}</span>
-    <button class="toast-close" onclick="this.parentElement.remove()">✕</button>
+    <button type="button" class="toast-close" aria-label="Dismiss notification">✕</button>
   `;
+  toast.setAttribute("role", type === "error" ? "alert" : "status");
+  toast.querySelector("button").addEventListener("click", () => toast.remove());
   container.appendChild(toast);
   // Trigger entrance animation
   requestAnimationFrame(() => toast.classList.add("toast-visible"));
   setTimeout(() => {
+    if (toast.contains(document.activeElement)) return;
     toast.classList.remove("toast-visible");
     setTimeout(() => toast.remove(), 300);
   }, durationMs);
@@ -68,7 +64,6 @@ function showToast(message, type = "error", durationMs = 5000) {
 function createToastContainer() {
   const c = document.createElement("div");
   c.id = "toast-container";
-  c.style.cssText = "position:fixed;top:16px;right:16px;z-index:10000;display:flex;flex-direction:column;gap:8px;pointer-events:none;";
   document.body.appendChild(c);
   return c;
 }
@@ -86,8 +81,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   initClientToolControls();
   initSearchFilters();
   initLightbox();
-  initKeyboardShortcuts();
-  registerOfflineApp();
+  initFindingsControls();
+  void registerOfflineApp();
   initClearLocalCase();
   initSidebarDrawers();
   switchTab(state.activeTab);
@@ -187,11 +182,14 @@ function initSidebarDrawers() {
     button.addEventListener("click", () => closeDrawers(true));
   });
   tools?.querySelectorAll(".nav-tab").forEach((tab) => {
-    tab.addEventListener("click", (event) => {
-      if (activeMobileDrawer === tools.id) closeDrawers(true);
+    tab.addEventListener("click", () => {
+      if (activeMobileDrawer !== tools.id) return;
+      closeDrawers();
+      workspace?.focus();
     });
   });
   document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || document.getElementById("evidence-lightbox")?.open) return;
     if (event.key === "Escape" && (activeMobileDrawer || findings?.classList.contains("is-open"))) {
       closeDrawers(true);
       return;
@@ -222,27 +220,53 @@ function initSidebarDrawers() {
 }
 
 async function registerOfflineApp() {
-  const status = document.getElementById("task-status");
+  const status = document.getElementById("offline-status");
+  let cacheState = "Preparing offline cache";
   const updateStatus = () => {
-    if (status) status.textContent = `${navigator.onLine ? "Online" : "Offline"} · images stay on this device`;
+    if (status) status.textContent = `${cacheState} · ${navigator.onLine ? "online" : "offline"}`;
   };
   window.addEventListener("online", updateStatus);
   window.addEventListener("offline", updateStatus);
   if (import.meta.env.DEV) {
-    if (status) status.textContent = "Development preview · build the app to prepare its offline cache";
+    cacheState = "Development preview";
+    updateStatus();
     return;
   }
   if (!("serviceWorker" in navigator)) {
-    if (status) status.textContent = "Local processing · offline app caching is not supported by this browser";
+    cacheState = "Offline caching unavailable";
+    updateStatus();
     return;
   }
   try {
-    await navigator.serviceWorker.register("./sw.js", { scope: "./" });
-    await navigator.serviceWorker.ready;
-    if (status) status.textContent = `Offline ready · ${navigator.onLine ? "online" : "offline"} · images stay on this device`;
+    updateStatus();
+    const registration = await navigator.serviceWorker.register("./sw.js", { scope: "./" });
+    const updateWorkerState = () => {
+      cacheState = registration.active ? "Offline ready"
+        : registration.installing?.state === "redundant" ? "Offline cache unavailable" : "Preparing offline cache";
+      updateStatus();
+    };
+    const watchInstall = () => {
+      const installing = registration.installing;
+      installing?.addEventListener("statechange", () => {
+        if (installing.state === "redundant" && !registration.active) {
+          cacheState = "Offline cache unavailable";
+          updateStatus();
+        } else {
+          updateWorkerState();
+        }
+      });
+      updateWorkerState();
+    };
+    registration.addEventListener("updatefound", watchInstall);
+    watchInstall();
+    void navigator.serviceWorker.ready.then(() => {
+      cacheState = "Offline ready";
+      updateStatus();
+    });
   } catch (error) {
     console.warn("Offline cache could not be registered:", error);
-    if (status) status.textContent = "Local processing · offline cache could not be prepared";
+    cacheState = "Offline cache unavailable";
+    updateStatus();
   }
 }
 
@@ -261,14 +285,11 @@ function initTabs() {
       const targetId = tab.dataset.target;
       if (tab.dataset.analysisMode) {
         const modeSelect = document.getElementById("keypoint-mode");
+        setToolComparison("keypoint", null);
         if (modeSelect) modeSelect.value = tab.dataset.analysisMode;
         refreshAdvancedInputControls();
       }
       switchTab(targetId);
-      const keypointAnalysis = state.analysisResults?.analyses?.keypoint;
-      if (targetId === "tab-keypoint" && tab.dataset.analysisMode === "copy-move" && state.currentImage && keypointAnalysis?.metrics?.mode === "pairwise") {
-        window.runSingleTechnique?.("keypoint-copy-move", event);
-      }
     });
   });
 }
@@ -285,41 +306,15 @@ function initHomeNavigation() {
 }
 
 function initCaseWorkspace() {
-  document.getElementById("case-dropzone-open-btn")?.addEventListener("click", (e) => {
-    e.stopPropagation();
+  document.getElementById("case-dropzone-open-btn")?.addEventListener("click", () => {
     document.getElementById("file-input")?.click();
   });
 
   const dropzone = document.getElementById("case-empty-intake-panel");
-  if (dropzone) {
-    dropzone.addEventListener("click", () => {
-      document.getElementById("file-input")?.click();
-    });
-    dropzone.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        document.getElementById("file-input")?.click();
-      }
-    });
-    ["dragenter", "dragover"].forEach((evt) => {
-      dropzone.addEventListener(evt, (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        dropzone.classList.add("drag-active");
-      });
-    });
-    ["dragleave", "drop"].forEach((evt) => {
-      dropzone.addEventListener(evt, (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        dropzone.classList.remove("drag-active");
-      });
-    });
-    dropzone.addEventListener("drop", (e) => {
-      const files = e.dataTransfer?.files;
-      if (files && files.length > 0) {
-        handleUpload(files[0], "suspect");
-      }
+  for (const type of ["dragenter", "dragover", "dragleave", "drop"]) {
+    dropzone?.addEventListener(type, (event) => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      dropzone.classList.toggle("drag-active", type === "dragenter" || type === "dragover");
     });
   }
 
@@ -328,10 +323,12 @@ function initCaseWorkspace() {
       const targetTab = button.dataset.caseGoto;
       if (button.dataset.caseMode) {
         const modeSelect = document.getElementById("keypoint-mode");
+        setToolComparison("keypoint", null);
         if (modeSelect) modeSelect.value = button.dataset.caseMode;
         refreshAdvancedInputControls();
       }
       switchTab(targetTab);
+      document.getElementById("center-stage")?.focus();
     });
   });
 }
@@ -349,6 +346,12 @@ function renderCaseWorkspace() {
   if (!activeImage) {
     activeTargetPanel?.classList.add("hidden");
     emptyIntakePanel?.classList.remove("hidden");
+    const thumb = document.getElementById("case-target-thumb");
+    thumb?.removeAttribute("src");
+    if (thumb) thumb.alt = "";
+    for (const id of ["case-target-filename", "case-target-dimensions-size", "case-target-format-badge", "case-target-sha256", "case-target-mime"]) {
+      document.getElementById(id)?.replaceChildren();
+    }
   } else {
     emptyIntakePanel?.classList.add("hidden");
     activeTargetPanel?.classList.remove("hidden");
@@ -357,8 +360,8 @@ function renderCaseWorkspace() {
     const dims = meta.dimensions;
     const size = activeImage.file?.size;
     const format = meta.format || "IMAGE";
-    const sha256 = meta.hashes?.sha256 || "Calculating...";
-    const mime = activeImage.file?.type || (format ? `image/${format.toLowerCase()}` : "image/*");
+    const sha256 = meta.hashes?.sha256 || "Unavailable";
+    const mime = meta.mime_type || "Unknown";
 
     const thumb = document.getElementById("case-target-thumb");
     const nameEl = document.getElementById("case-target-filename");
@@ -375,7 +378,7 @@ function renderCaseWorkspace() {
     if (dimsEl) {
       const parts = [];
       if (dims) parts.push(`${dims.width} × ${dims.height} px`);
-      if (size) parts.push(`${(size / 1024).toFixed(1)} KB`);
+      if (size) parts.push(`${(size / 1024).toFixed(1)} KiB`);
       dimsEl.textContent = parts.join(" · ") || "Active target image";
     }
     if (formatBadge) formatBadge.textContent = format.toUpperCase();
@@ -397,11 +400,15 @@ function renderCaseWorkspace() {
     if (inventoryGrid) {
       inventoryGrid.innerHTML = "";
       sessionImages.forEach((item) => {
-        const itemBtn = document.createElement("button");
-        itemBtn.type = "button";
+        const isTarget = item.role === "suspect";
+        const itemBtn = document.createElement(isTarget ? "button" : "div");
+        if (isTarget) {
+          itemBtn.type = "button";
+          itemBtn.dataset.caseImage = item.id;
+        }
         const isActive = activeImage && activeImage.id === item.id;
         itemBtn.className = `case-inventory-item ${isActive ? "is-active" : ""}`;
-        itemBtn.title = item.role === "suspect" ? "Active analysis target" : `Reference (${item.role})`;
+        if (isTarget) itemBtn.setAttribute("aria-pressed", String(Boolean(isActive)));
 
         const roleBadge = item.role === "suspect"
           ? `<span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 uppercase">Target</span>`
@@ -413,7 +420,7 @@ function renderCaseWorkspace() {
         const dimsText = dims ? `${dims.width}×${dims.height}` : "";
 
         itemBtn.innerHTML = `
-          <img src="${item.image_url}" alt="${escapeHtml(item.filename)}" class="case-inventory-thumb" />
+          <img src="${item.image_url}" alt="" class="case-inventory-thumb" />
           <div class="min-w-0 flex-1 text-left">
             <div class="text-xs font-semibold text-zinc-200 truncate">${escapeHtml(item.filename)}</div>
             <div class="flex items-center gap-1.5 mt-1">
@@ -422,13 +429,9 @@ function renderCaseWorkspace() {
             </div>
           </div>
         `;
-        itemBtn.addEventListener("click", () => {
-          if (item.role === "suspect") {
-            selectSessionImage(item);
-            renderCaseWorkspace();
-          } else {
-            showToast(`${item.filename} is a reference image. Only target images can be primary inspection subjects.`);
-          }
+        if (isTarget) itemBtn.addEventListener("click", () => {
+          selectSessionImage(item);
+          inventoryGrid.querySelector(`[data-case-image="${item.id}"]`)?.focus();
         });
         inventoryGrid.appendChild(itemBtn);
       });
@@ -482,11 +485,11 @@ function switchTab(targetId) {
     renderNoiseAnalysis();
   } else if (targetId === "tab-ela") {
     renderFastELA();
-  } else if (targetId === "tab-metadata" && state.currentImage?.inspection?.metadata?.has_gps) {
-    setTimeout(renderGPSMap, 200);
+
   }
 
-  // Update detailed findings in right sidebar for selected technique
+  if (targetId === "tab-keypoint") renderDeepDiveModules(state.analysisResults?.analyses);
+  renderExecutiveTriage(state.analysisResults?.triage);
   renderSelectedTechniqueFindings(targetId);
 }
 
@@ -495,120 +498,95 @@ function switchTab(targetId) {
 // ---------------------------------------------------------------------------
 
 function initRibbonUploads() {
-  const suspectInput = document.getElementById("file-input");
-  const compareInput = document.getElementById("compare-file-input");
-  const prnuInput = document.getElementById("ref-files-input");
-  const modeInput = document.getElementById("keypoint-mode");
-
-  document.getElementById("btn-upload-compare")?.addEventListener("click", () => compareInput?.click());
-  document.getElementById("btn-upload-prnu")?.addEventListener("click", () => prnuInput?.click());
-  document.getElementById("btn-run-pairwise")?.addEventListener("click", (event) => window.runSingleTechnique?.("keypoint-pairwise", event));
-  document.getElementById("btn-run-prnu")?.addEventListener("click", (event) => window.runSingleTechnique?.("prnu", event));
-  modeInput?.addEventListener("change", refreshAdvancedInputControls);
+  const inputs = [
+    ["btn-upload-suspect", "file-input", "suspect"],
+    ["btn-upload-compare", "compare-file-input", "compare"],
+    ["btn-upload-prnu", "ref-files-input", "prnu"],
+  ];
+  for (const [buttonId, inputId, role] of inputs) {
+    const input = document.getElementById(inputId);
+    document.getElementById(buttonId)?.addEventListener("click", () => input?.click());
+    input?.addEventListener("change", () => {
+      const files = Array.from(input.files);
+      input.value = "";
+      if (files.length) void importImages(files, role);
+    });
+  }
+  document.getElementById("btn-run-pairwise")?.addEventListener("click", () => runAnalysisSuite("keypoint-pairwise"));
+  document.getElementById("btn-run-prnu")?.addEventListener("click", () => runAnalysisSuite("prnu"));
   document.getElementById("keypoint-reference-select")?.addEventListener("change", (event) => {
+    setToolComparison("keypoint", null);
     state.keypointReferenceId = event.currentTarget.value || null;
     refreshAdvancedInputControls();
+    renderDeepDiveModules(state.analysisResults?.analyses);
     renderSelectedTechniqueFindings(state.activeTab);
   });
-  modeInput?.addEventListener("change", () => {
-    document.querySelectorAll('.nav-tab[data-target="tab-keypoint"]').forEach((tab) => {
-      const active = tab.dataset.analysisMode === modeInput.value;
-      tab.classList.toggle("active", active && state.activeTab === "tab-keypoint");
-      if (active && state.activeTab === "tab-keypoint") tab.setAttribute("aria-current", "page");
-      else tab.removeAttribute("aria-current");
-    });
+  window.addEventListener("dragover", (event) => {
+    if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
   });
-
-  if (suspectInput) {
-    suspectInput.addEventListener("change", async () => {
-      if (suspectInput.files && suspectInput.files.length > 0) {
-        await handleUpload(suspectInput.files[0], "suspect");
-        suspectInput.value = "";
-      }
-    });
-  }
-
-  if (compareInput) {
-    compareInput.addEventListener("change", async () => {
-      if (compareInput.files && compareInput.files.length > 0) {
-        await handleUpload(compareInput.files[0], "compare");
-        compareInput.value = "";
-      }
-    });
-  }
-
-  if (prnuInput) {
-    prnuInput.addEventListener("change", async () => {
-      if (prnuInput.files && prnuInput.files.length > 0) {
-        await handleUploadBatch(Array.from(prnuInput.files), "prnu");
-        prnuInput.value = "";
-      }
-    });
-  }
-
-  // A multiple-file drop uses the first image as target and the rest as reference images.
-  window.addEventListener("dragover", (e) => {
-    if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
-  });
-  window.addEventListener("drop", async (e) => {
-    if (!e.dataTransfer?.files?.length) return;
-    e.preventDefault();
-    const files = Array.from(e.dataTransfer.files);
-    if (files.length > 1) {
-      showToast("Open one target image here. Add comparison and reference images inside their analysis panels.", "warning");
-      return;
-    }
-    await handleUpload(files[0], "suspect");
+  window.addEventListener("drop", (event) => {
+    if (!event.dataTransfer?.files.length) return;
+    event.preventDefault();
+    void importImages(Array.from(event.dataTransfer.files), "suspect");
   });
 }
 
-async function handleUpload(file, role = "suspect") {
-  if (role !== "suspect" && !state.sessionImages.some((item) => item.role === "suspect")) {
-    showToast("Choose a target image before adding comparison or noise references.", "warning");
-    return false;
+async function importImages(files, role) {
+  if (state.intakeBusy) {
+    showToast("Wait for the current case operation to finish.", "warning");
+    return;
   }
-  setLoadingState(true, `Inspecting ${file.name} locally...`);
-  try {
-    const item = await makeLocalImageItem(file, role);
-    await saveLocalImage(item);
-    state.sessionImages.push(item);
-    if (role === "compare") state.keypointReferenceId = item.id;
-    state.sessionId = "local-case";
-    if (!state.currentImage || role === "suspect") selectSessionImage(item);
-    else renderRibbon();
-    refreshAdvancedInputControls();
-    renderSelectedTechniqueFindings(state.activeTab);
-    return true;
-  } catch (err) {
-    showToast("Local inspection error: " + err.message);
-    return false;
-  } finally {
-    setLoadingState(false);
-  }
-}
-
-async function handleUploadBatch(files, role = "prnu") {
-  if (!state.sessionImages.some((item) => item.role === "suspect")) {
-    showToast("Choose a target image before adding comparison or noise references.", "warning");
-    return false;
-  }
-  setLoadingState(true, `Inspecting ${files.length} image(s) locally...`);
+  if (role !== "suspect" && !state.currentImage) return;
+  state.intakeBusy = true;
+  updateCaseControls();
+  setLoadingState(true, files.length === 1 ? `Inspecting ${files[0].name}…` : `Inspecting ${files.length} files…`);
+  const accepted = [];
+  const rejected = [];
   try {
     for (const file of files) {
-      const item = await makeLocalImageItem(file, role);
-      await saveLocalImage(item);
-      state.sessionImages.push(item);
+      try {
+        const item = await makeLocalImageItem(file, role);
+        const duplicate = [...state.sessionImages, ...accepted].some((existing) =>
+          existing.role === role && existing.inspection.metadata.hashes.sha256 === item.inspection.metadata.hashes.sha256
+        );
+        if (duplicate) {
+          URL.revokeObjectURL(item.image_url);
+          rejected.push(`${file.name} already exists in this case for this role.`);
+        } else {
+          accepted.push(item);
+        }
+      } catch (error) {
+        rejected.push(`${file.name}: ${error.message}`);
+      }
     }
-    state.sessionId = "local-case";
-    renderRibbon();
-    refreshAdvancedInputControls();
-    renderSelectedTechniqueFindings(state.activeTab);
-    return true;
-  } catch (err) {
-    showToast("Local inspection error: " + err.message);
-    return false;
+    if (accepted.length) {
+      try {
+        await saveLocalImages(accepted);
+      } catch {
+        showToast("Local storage is unavailable. The added files are available until you close or reload this page.", "warning", 8000);
+      }
+      state.sessionImages.push(...accepted);
+      if (role === "suspect") {
+        selectSessionImage(accepted[0]);
+      } else {
+        if (role === "compare") {
+          setToolComparison("keypoint", null);
+          state.keypointReferenceId = accepted.at(-1).id;
+        } else {
+          setToolComparison("prnu", null);
+        }
+        renderRibbon();
+      }
+    }
+    if (rejected.length) showToast(rejected.join("\n"), accepted.length ? "warning" : "error", 9000);
+    if (role !== "suspect" || accepted.length === 0) announceStatus(`${accepted.length} added, ${rejected.length} skipped.`);
   } finally {
+    state.intakeBusy = false;
     setLoadingState(false);
+    updateCaseControls();
+    if (role === "suspect" && accepted.length) document.getElementById("btn-upload-suspect")?.focus();
+    renderDeepDiveModules(state.analysisResults?.analyses);
+    renderSelectedTechniqueFindings(state.activeTab);
   }
 }
 
@@ -623,7 +601,7 @@ function refreshAdvancedInputControls() {
   if (keypointTitle) keypointTitle.textContent = pairwiseMode ? "Pairwise ORB image matching" : "ORB keypoint matching & copy-move candidates";
   if (keypointDescription) keypointDescription.textContent = pairwiseMode
     ? "Compare this target with an image added here. ORB matches are exploratory and do not verify shared geometry or authenticity."
-    : "Runs locally with OpenCV.js. Search this image for repeated regions; candidates are exploratory and do not establish authenticity.";
+    : "Find similarly textured blocks with a shared displacement. Repeated scene patterns can also match.";
   keypointInputPanel?.classList.toggle("hidden", !pairwiseMode);
   if (keypointInputTitle) keypointInputTitle.textContent = pairwiseMode ? "Add a comparison image" : "Copy-move search";
   if (keypointInputDescription) keypointInputDescription.textContent = pairwiseMode
@@ -634,7 +612,10 @@ function refreshAdvancedInputControls() {
   const compareStatus = document.getElementById("keypoint-reference-status");
   const compareButton = document.getElementById("btn-upload-compare");
   const pairwiseRunButton = document.getElementById("btn-run-pairwise");
-  const compareItems = state.sessionImages.filter((item) => item.role === "compare");
+  const targetHash = state.currentImage?.inspection?.metadata?.hashes?.sha256;
+  const compareItems = state.sessionImages.filter((item) =>
+    item.role === "compare" && (!targetHash || item.inspection.metadata.hashes?.sha256 !== targetHash)
+  );
 
   pairwiseControls?.classList.toggle("hidden", mode !== "pairwise");
   document.querySelectorAll('.nav-tab[data-target="tab-keypoint"]').forEach((tab) => {
@@ -671,42 +652,23 @@ function refreshAdvancedInputControls() {
       ? `${compareItems.length} comparison image${compareItems.length === 1 ? "" : "s"} available. Pairwise matching is exploratory.`
       : state.currentImage ? "Add a comparison image to run pairwise matching." : "Choose a target image before adding a comparison.";
   }
-  if (compareButton) compareButton.disabled = !state.currentImage;
-  if (pairwiseRunButton) pairwiseRunButton.disabled = !state.currentImage || !compareItems.some((item) => item.id === state.keypointReferenceId);
-  const keypointAnalysis = state.analysisResults?.analyses?.keypoint;
-  const analysisIsPairwise = keypointAnalysis?.metrics?.mode === "pairwise";
-  if (keypointAnalysis && analysisIsPairwise !== pairwiseMode) {
-    const gallery = document.getElementById("keypoint-evidence-gallery");
-    if (gallery) {
-      const emptyState = document.createElement("div");
-      emptyState.className = "p-8 text-center text-xs font-mono text-zinc-500 col-span-3";
-      emptyState.textContent = pairwiseMode
-        ? "Add a comparison image and run pairwise matching."
-        : "Copy-move results appear here after the next analysis run.";
-      gallery.replaceChildren(emptyState);
-    }
-    if (state.activeTab === "tab-keypoint") renderSelectedTechniqueFindings("tab-keypoint");
-  }
+  if (compareButton) compareButton.disabled = !state.currentImage || state.intakeBusy;
+  if (pairwiseRunButton) pairwiseRunButton.disabled = !state.currentImage || !state.keypointReferenceId || Boolean(state.analysisJob) || state.intakeBusy;
+  updateComparisonControls();
 
   const noiseItems = state.sessionImages.filter((item) => item.role === "prnu");
   const noiseStatus = document.getElementById("prnu-reference-status");
   const noiseList = document.getElementById("prnu-reference-list");
   const noiseButton = document.getElementById("btn-upload-prnu");
   const noiseRunButton = document.getElementById("btn-run-prnu");
-  const targetDimensions = state.currentImage?.inspection?.metadata?.dimensions;
-  const matchingNoiseItems = targetDimensions
-    ? noiseItems.filter((item) => {
-      const dimensions = item.inspection?.metadata?.dimensions;
-      return dimensions?.width === targetDimensions.width && dimensions?.height === targetDimensions.height;
-    })
-    : [];
+  const matchingNoiseItems = matchingResidualReferences(state.currentImage, state.sessionImages);
   if (noiseStatus) noiseStatus.textContent = !state.currentImage
     ? "Choose a target image first."
     : !noiseItems.length
       ? "No reference images added."
       : matchingNoiseItems.length
-        ? `${matchingNoiseItems.length} dimension-matched reference image${matchingNoiseItems.length === 1 ? "" : "s"} available.`
-        : "No references match this target’s dimensions. Add images with the same dimensions.";
+        ? `${matchingNoiseItems.length} unique, dimension-matched reference image${matchingNoiseItems.length === 1 ? "" : "s"} selected (up to 6).`
+        : "Add distinct reference images with the same dimensions as the target.";
   if (noiseList) {
     noiseList.replaceChildren();
     for (const item of noiseItems) {
@@ -716,132 +678,114 @@ function refreshAdvancedInputControls() {
       noiseList.append(li);
     }
   }
-  if (noiseButton) noiseButton.disabled = !state.currentImage;
-  if (noiseRunButton) noiseRunButton.disabled = !state.currentImage || matchingNoiseItems.length === 0;
+  if (noiseButton) noiseButton.disabled = !state.currentImage || state.intakeBusy;
+  if (noiseRunButton) noiseRunButton.disabled = matchingNoiseItems.length === 0 || Boolean(state.analysisJob) || state.intakeBusy;
 }
 
 async function makeLocalImageItem(file, role) {
   const inspection = await inspectLocalFile(file, (percent) => {
     announceStatus(`Hashing ${file.name}: ${percent}%`);
   });
-  const id = crypto.randomUUID();
   return {
-    id,
-    session_id: "local-case",
+    id: crypto.randomUUID(),
+    createdAt: Date.now(),
     filename: file.name,
     file,
-    image_path: id,
-    image_url: URL.createObjectURL(file),
+    image_url: URL.createObjectURL(file.slice(0, file.size, inspection.metadata.mime_type)),
     role,
     inspection,
   };
 }
 
 async function restoreSession() {
+  state.intakeBusy = true;
+  updateCaseControls();
   try {
-    state.sessionImages = await listLocalImages();
-    if (state.sessionImages.length === 0) return;
-    state.sessionId = "local-case";
-    const target = state.sessionImages.find((item) => item.role === "suspect");
+    const [images, activeId] = await Promise.all([listLocalImages(), readActiveTarget()]);
+    state.sessionImages = images;
+    const targets = images.filter((item) => item.role === "suspect");
+    const target = targets.find((item) => item.id === activeId) || targets.at(-1);
     if (target) selectSessionImage(target);
-    refreshAdvancedInputControls();
-    const display = document.getElementById("session-id-display");
-    if (display) display.textContent = "Saved on this device";
-    renderRibbon();
+    else renderRibbon();
   } catch (error) {
     console.warn("Could not restore local case images:", error);
-    showToast("This browser could not open local case storage. The selected image will not persist after closing the page.", "warning", 8000);
+    showToast("Local case storage could not be read. New images can still be inspected during this visit.", "warning", 8000);
+  } finally {
+    state.intakeBusy = false;
+    updateCaseControls();
   }
+}
+
+function updateCaseControls() {
+  const disable = (id, disabled) => {
+    const element = document.getElementById(id);
+    if (element) element.disabled = disabled;
+  };
+  for (const id of ["btn-upload-suspect", "case-dropzone-open-btn", "workspace-empty-open"]) disable(id, state.intakeBusy);
+  disable("btn-clear-local", state.intakeBusy || !state.sessionImages.length);
+  disable("btn-run-all", state.intakeBusy || !state.currentImage || Boolean(state.analysisJob));
+  refreshAdvancedInputControls();
 }
 
 function initClearLocalCase() {
   document.getElementById("btn-clear-local")?.addEventListener("click", async () => {
-    if (!window.confirm("Remove all images stored for this case from this browser? This cannot be undone.")) return;
-    Array.from(state.comparingTools).forEach((toolKey) => toggleToolComparison(toolKey));
+    if (state.intakeBusy || !window.confirm("Remove all images from this browser’s local case?")) return;
+    state.intakeBusy = true;
+    updateCaseControls();
     try {
-      await clearLocalImages();
+      const storageError = await clearLocalImages().then(() => null, (error) => error);
+      cancelAnalysis();
+      closeLightbox();
+      for (const tool of state.comparingTools) setToolComparison(tool, null);
+      for (const item of state.sessionImages) URL.revokeObjectURL(item.image_url);
+      for (const results of state.caseResults.values()) {
+        for (const entry of Object.values(results)) releaseEvidence(entry);
+      }
+      state.caseResults.clear();
+      state.sessionImages = [];
+      state.currentImage = null;
+      state.analysisResults = null;
+      state.keypointReferenceId = null;
+      state.rawTags = {};
+      document.getElementById("keypoint-mode").value = "copy-move";
+      clearClientCanvasTools();
+      renderRibbon();
+      document.getElementById("quick-metadata-tbody")?.replaceChildren();
+      document.getElementById("raw-metadata-tbody")?.replaceChildren();
+      document.getElementById("leaflet-map")?.replaceChildren();
+      renderFileDigests({});
+      renderStringsTab({});
+      document.getElementById("metadata-content-container")?.classList.add("hidden");
+      switchTab("tab-case");
+      renderAnalysisViews();
+      setSystemStatus(storageError ? "Open case cleared" : "Case cleared");
+      if (storageError) showToast(`The browser could not clear saved case data. ${storageError.message}`, "warning");
     } catch (error) {
-      showToast("Could not clear local case storage: " + (error.message || String(error)));
-      return;
+      showToast(`Could not clear local case storage: ${error.message}`);
+    } finally {
+      state.intakeBusy = false;
+      updateCaseControls();
+      document.getElementById("btn-upload-suspect")?.focus();
     }
-    for (const item of state.sessionImages) URL.revokeObjectURL(item.image_url);
-    for (const entry of Object.values(state.analysisResults?.analyses || {})) {
-      for (const evidence of entry.evidence_files || []) if (evidence.local && evidence.url) URL.revokeObjectURL(evidence.url);
-    }
-    state.sessionImages = [];
-    state.currentImage = null;
-    state.sessionId = null;
-    state.analysisResults = null;
-    state.keypointReferenceId = null;
-    state.rawTags = {};
-    state.localAnalysisRunToken = crypto.randomUUID();
-    const keypointMode = document.getElementById("keypoint-mode");
-    if (keypointMode) keypointMode.value = "copy-move";
-    if (state.pollTimer) clearInterval(state.pollTimer);
-    state.pollTimer = null;
-    state.currentTaskId = null;
-    if (sourceImgElement) sourceImgElement.src = "";
-    document.getElementById("btn-run-all")?.setAttribute("disabled", "");
-    renderRibbon();
-    refreshAdvancedInputControls();
-    resetResultsView();
-    updateLeftSidebarAlerts({});
-    document.getElementById("quick-metadata-tbody")?.replaceChildren();
-    document.getElementById("raw-metadata-tbody")?.replaceChildren();
-    renderFileDigests({});
-    renderStringsTab({});
-    document.querySelectorAll("#center-stage canvas").forEach((canvas) => {
-      canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
-    });
-    document.getElementById("metadata-empty-notice")?.classList.remove("hidden");
-    document.getElementById("metadata-content-container")?.classList.add("hidden");
-    const map = document.getElementById("leaflet-map");
-    if (map) map.textContent = "No image selected.";
-    switchTab("tab-case");
-    renderCaseWorkspace();
-    announceStatus("Local case cleared.");
   });
 }
 
 function selectSessionImage(item) {
-  if (item.role !== "suspect") {
-    announceStatus("Reference images cannot be selected as the analysis target. Open or select a target image.");
-    return;
-  }
-  if (state.currentImage?.id === item.id) return;
-  const isNewTarget = state.currentImage?.id !== item.id;
+  if (item.role !== "suspect" || state.currentImage?.id === item.id) return;
+  cancelAnalysis();
+  closeLightbox();
+  for (const tool of state.comparingTools) setToolComparison(tool, null);
   state.currentImage = item;
-  updateWorkspaceEmptyState();
-  if (isNewTarget) {
-    const keypointMode = document.getElementById("keypoint-mode");
-    if (keypointMode) keypointMode.value = "copy-move";
-  }
-  refreshAdvancedInputControls();
-  state.sessionId = item.session_id;
-  if (state.pollTimer) clearInterval(state.pollTimer);
-  state.pollTimer = null;
-  state.currentTaskId = null;
-  state.currentTaskSessionId = null;
-  state.pollInFlight = false;
-  const runButton = document.getElementById("btn-run-all");
-  if (runButton) runButton.disabled = false;
-  for (const entry of Object.values(state.analysisResults?.analyses || {})) {
-    for (const evidence of entry.evidence_files || []) if (evidence.local && evidence.url) URL.revokeObjectURL(evidence.url);
-  }
   state.analysisResults = null;
-  state.cachedHistogram = null;
-  state.magnifierLocked = false;
-  state.magnifierLockPos = null;
-  toggleMagnifierLock(false);
-
-  // Close any active comparison views
-  Array.from(state.comparingTools).forEach((toolKey) => {
-    toggleToolComparison(toolKey);
-  });
-
+  void saveActiveTarget(item.id).catch(() => {});
+  updateWorkspaceEmptyState();
   renderRibbon();
   applyLoadedImage(item);
-  if (isNewTarget) window.runSingleImageAnalyses?.();
+  const results = state.caseResults.get(item.id);
+  const missing = automaticKeys.filter((key) => !results?.[key]);
+  renderAnalysisViews();
+  if (missing.length) void executeAnalysis(missing);
+  else setSystemStatus("Local inspection complete");
 }
 
 function announceStatus(message) {
@@ -854,7 +798,7 @@ function renderRibbon() {
   const emptyHint = document.getElementById("ribbon-empty-hint");
   const clearButton = document.getElementById("btn-clear-local");
   if (!strip) return;
-  if (clearButton) clearButton.disabled = state.sessionImages.length === 0;
+  if (clearButton) clearButton.disabled = state.intakeBusy || state.sessionImages.length === 0;
 
   if (state.sessionImages.length === 0) {
     if (emptyHint) emptyHint.classList.remove("hidden");
@@ -867,15 +811,19 @@ function renderRibbon() {
   strip.innerHTML = "";
 
   state.sessionImages.forEach((item) => {
-    const card = document.createElement("button");
-    card.type = "button";
-    const isActive = state.currentImage && state.currentImage.image_path === item.image_path;
+    const isTarget = item.role === "suspect";
+    const card = document.createElement(isTarget ? "button" : "div");
+    if (isTarget) {
+      card.type = "button";
+      card.dataset.ribbonImage = item.id;
+    }
+    const isActive = state.currentImage?.id === item.id;
     card.className = `ribbon-card ${isActive ? "active" : ""}`;
     card.title = item.role === "suspect"
       ? item.filename + " (target)\nSelect as the active analysis target"
       : item.filename + " (" + item.role + ")\nReference images are not analysis targets";
     card.setAttribute("aria-label", item.filename + ", " + item.role + (isActive ? ", active target" : ""));
-    card.setAttribute("aria-pressed", String(Boolean(isActive)));
+    if (isTarget) card.setAttribute("aria-pressed", String(isActive));
 
     const meta = item.inspection?.metadata || {};
     const dimsStr = meta.dimensions ? `${meta.dimensions.width}×${meta.dimensions.height}` : (meta.format || "IMG");
@@ -885,31 +833,37 @@ function renderRibbon() {
     const roleBadge = item.role === "suspect" ? "" : `<span class="ribbon-badge ${roleBadgeClass}">${roleLabel}</span>`;
 
     card.innerHTML = `
-      <img src="${item.image_url}" alt="${escapeHtml(item.filename)}" class="ribbon-thumb" />
+      <img src="${item.image_url}" alt="" class="ribbon-thumb" />
       <span class="ribbon-meta">
         <span class="ribbon-name">${escapeHtml(item.filename)}</span>
         <span class="ribbon-sub">
           ${roleBadge}
-          <span>${dimsStr}</span>
+          <span>${escapeHtml(dimsStr)}</span>
         </span>
       </span>
     `;
 
-    card.addEventListener("click", () => {
+    if (isTarget) card.addEventListener("click", () => {
       selectSessionImage(item);
+      strip.querySelector(`[data-ribbon-image="${item.id}"]`)?.focus();
     });
 
     strip.appendChild(card);
   });
+  const activeCard = strip.querySelector(".ribbon-card.active");
+  if (activeCard) {
+    const stripBounds = strip.getBoundingClientRect();
+    const bounds = activeCard.getBoundingClientRect();
+    if (bounds.right > stripBounds.right) strip.scrollLeft += bounds.right - stripBounds.right;
+    else if (bounds.left < stripBounds.left) strip.scrollLeft += bounds.left - stripBounds.left;
+  }
   if (state.activeTab === "tab-case") renderCaseWorkspace();
 }
 
 function applyLoadedImage(item) {
   if (state.activeTab === "tab-case") renderCaseWorkspace();
   // Reveal metadata container, hide empty notice
-  const notice = document.getElementById("metadata-empty-notice");
   const container = document.getElementById("metadata-content-container");
-  if (notice) notice.classList.add("hidden");
   if (container) container.classList.remove("hidden");
 
   const meta = item.inspection?.metadata || {};
@@ -928,17 +882,14 @@ function applyLoadedImage(item) {
   }
 
   // Render raw EXIF tag dump
+  document.getElementById("exif-search-input").value = "";
+  document.getElementById("strings-search-input").value = "";
   state.rawTags = meta.raw_tags || {};
   renderRawMetadataTable(state.rawTags);
 
   // Render embedded strings and original-file digests inside the metadata view.
   renderFileDigests(meta.hashes || {});
   renderStringsTab(item.inspection?.strings || {});
-
-  // Reset analysis results view & sidebar alerts
-  resetResultsView();
-  updateLeftSidebarAlerts({});
-  renderSelectedTechniqueFindings(state.activeTab);
 
   // Load into client canvas tools
   setupClientCanvasTools(item.image_url);
@@ -948,712 +899,493 @@ function applyLoadedImage(item) {
 // 4. Universal Toggleable Comparison Slider
 // ---------------------------------------------------------------------------
 
+const canvasComparisons = {
+  "level-sweep": "Luminance slice",
+  luminance: "Luminance gradient",
+  noise: "Median residual",
+  ela: "JPEG recompression preview",
+};
+
 function initCompareButtons() {
-  const btns = document.querySelectorAll(".btn-toggle-compare");
-  btns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const toolKey = btn.dataset.tool;
-      toggleToolComparison(toolKey);
+  for (const button of document.querySelectorAll(".btn-toggle-compare")) {
+    button.addEventListener("click", () => {
+      const key = button.dataset.tool;
+      if (state.comparingTools.has(key)) {
+        setToolComparison(key, null);
+      } else {
+        const layer = comparisonLayer(key);
+        if (layer?.canvas) layer.url = layer.canvas.toDataURL("image/png");
+        if (layer) setToolComparison(key, layer);
+      }
     });
-  });
+  }
 }
 
-async function toggleToolComparison(toolKey) {
-  if (!state.currentImage) {
-    showToast("Please open or select an image from the top ribbon first.", "warning");
-    return;
+function activeKeypointKey() {
+  return document.getElementById("keypoint-mode")?.value === "pairwise" ? "keypoint-pairwise" : "keypoint";
+}
+
+function getDisplayedAnalysis(key, analyses = state.analysisResults?.analyses) {
+  const result = analyses?.[key];
+  if (key === "keypoint-pairwise" && result?.references[0]?.id !== state.keypointReferenceId) return null;
+  if (key === "prnu" && result) {
+    const ids = matchingResidualReferences(state.currentImage, state.sessionImages).map(({ id }) => id);
+    if (ids.length !== result.references.length || ids.some((id, index) => id !== result.references[index].id)) return null;
   }
+  return result;
+}
 
-  const isComparing = state.comparingTools.has(toolKey);
-  const btn = document.querySelector(`.btn-toggle-compare[data-tool="${toolKey}"]`);
-  const toolContent = document.getElementById(`tool-content-${toolKey}`);
-  const compareMount = document.getElementById(`compare-mount-${toolKey}`);
-  if (!toolContent || !compareMount) return;
+function comparisonLayer(key) {
+  const canvas = document.getElementById(`${key}-canvas`);
+  if (canvasComparisons[key]) {
+    if (canvas?.dataset.comparable === "true") return { canvas, label: canvasComparisons[key] };
+    return null;
+  }
+  const moduleKey = key === "keypoint" ? activeKeypointKey() : key;
+  return getDisplayedAnalysis(moduleKey)?.evidence_files.find((item) => item.comparable);
+}
 
-  if (!isComparing) {
-    // Capture forensic layer visual
-    let proofDataUrl = null;
-    let label = "Forensic " + toolKey;
+function updateComparisonControls() {
+  for (const button of document.querySelectorAll(".btn-toggle-compare")) {
+    const key = button.dataset.tool;
+    const open = state.comparingTools.has(key);
+    button.disabled = !open && !comparisonLayer(key);
+    button.setAttribute("aria-pressed", String(open));
+    button.classList.toggle("active", open);
+    const label = button.querySelector("span");
+    if (label) label.textContent = open ? "Exit comparison" : "Compare";
+  }
+}
 
-    if (toolKey === "magnifier") {
-      const c = document.getElementById("magnifier-canvas");
-      proofDataUrl = c ? c.toDataURL() : state.currentImage.image_url;
-      label = "Magnifier Enhancement";
-    } else if (toolKey === "level-sweep") {
-      const c = document.getElementById("level-sweep-canvas");
-      proofDataUrl = c ? c.toDataURL() : state.currentImage.image_url;
-      label = `Level Sweep (${state.levelSweepPos})`;
-    } else if (toolKey === "luminance") {
-      const c = document.getElementById("luminance-canvas");
-      proofDataUrl = c ? c.toDataURL() : state.currentImage.image_url;
-      label = `Luminance Gradient (${state.luminanceIntensity}×)`;
-    } else if (toolKey === "noise") {
-      const c = document.getElementById("noise-canvas");
-      proofDataUrl = c ? c.toDataURL() : state.currentImage.image_url;
-      label = `Noise Residual (${state.noiseAmplitude}×)`;
-    } else if (toolKey === "ela") {
-      const c = document.getElementById("ela-canvas");
-      proofDataUrl = c ? c.toDataURL() : state.currentImage.image_url;
-      label = `ELA (Q${state.elaQuality})`;
-    } else if (toolKey === "keypoint") {
-      const proofImg = toolContent.querySelector("img");
-      proofDataUrl = proofImg ? proofImg.src : state.currentImage.image_url;
-      label = "ORB Copy-Move Candidates";
-    } else if (toolKey === "statistical") {
-      const proofImg = toolContent.querySelector("img");
-      proofDataUrl = proofImg ? proofImg.src : state.currentImage.image_url;
-      label = "2D FFT Power Spectrum";
-    } else if (toolKey === "metadata") {
-      const proofImg = toolContent.querySelector("img");
-      proofDataUrl = proofImg ? proofImg.src : state.currentImage.image_url;
-      label = "Thumbnail vs Decoded Pixels";
-    } else if (toolKey === "prnu") {
-      const proofImg = toolContent.querySelector("img");
-      proofDataUrl = proofImg ? proofImg.src : state.currentImage.image_url;
-      label = "Experimental Reference Residuals";
-    } else if (toolKey === "shadow") {
-      const proofImg = toolContent.querySelector("img");
-      proofDataUrl = proofImg ? proofImg.src : state.currentImage.image_url;
-      label = "Shadow & Solar Geometry";
-    } else {
-      const proofImg = toolContent.querySelector("img");
-      proofDataUrl = proofImg ? proofImg.src : state.currentImage.image_url;
-      label = "Forensic " + toolKey;
-    }
-
-    toolContent.classList.add("hidden");
-    compareMount.classList.remove("hidden");
-
-    let slider = state.activeSliders[toolKey];
-    if (!slider) {
-      slider = new window.ComparisonSlider(`compare-mount-${toolKey}`);
-      state.activeSliders[toolKey] = slider;
-    }
-    slider.setImages(state.currentImage.image_url, proofDataUrl, label);
+function setToolComparison(key, layer) {
+  const mount = document.getElementById(`compare-mount-${key}`);
+  const content = document.getElementById(`tool-content-${key}`);
+  if (!mount || !content) return;
+  mount.classList.toggle("hidden", !layer);
+  content.classList.toggle("hidden", Boolean(layer));
+  if (layer && state.currentImage) {
+    const slider = state.activeSliders[key] ||= new ComparisonSlider(mount.id);
+    slider.setImages(state.currentImage.image_url, layer.url, layer.label);
     slider.setPosition(50);
-
-    state.comparingTools.add(toolKey);
-    if (btn) {
-      btn.classList.add("active");
-      const span = btn.querySelector("span");
-      if (span) span.textContent = "Exit Compare ✕";
-    }
+    state.comparingTools.add(key);
+    if (layer.canvas) state.canvasComparisonTools.add(key);
+    else state.canvasComparisonTools.delete(key);
   } else {
-    compareMount.classList.add("hidden");
-    toolContent.classList.remove("hidden");
-    state.comparingTools.delete(toolKey);
-    if (btn) {
-      btn.classList.remove("active");
-      const span = btn.querySelector("span");
-      if (span) span.textContent = "Compare ↔";
+    const slider = state.activeSliders[key];
+    if (slider) {
+      for (const img of mount.querySelectorAll("img")) img.removeAttribute("src");
+    }
+    state.comparingTools.delete(key);
+    state.canvasComparisonTools.delete(key);
+  }
+  updateComparisonControls();
+}
+
+function refreshCanvasComparison(key, canvas) {
+  if (state.canvasComparisonTools.has(key)) {
+    if (canvas.dataset.comparable === "true") {
+      state.activeSliders[key].setImages(state.currentImage.image_url, canvas.toDataURL("image/png"), canvasComparisons[key]);
+    } else {
+      setToolComparison(key, null);
     }
   }
+  updateComparisonControls();
 }
 
 // ---------------------------------------------------------------------------
 // 5. Client-Side Interactive Forensic Tools
 // ---------------------------------------------------------------------------
 
-function setupClientCanvasTools(imageUrl) {
-  // Clean up previous image to prevent memory leaks
+function clearClientCanvasTools() {
   if (sourceImgElement) {
     sourceImgElement.onload = null;
     sourceImgElement.onerror = null;
-    sourceImgElement.src = "";
     sourceImgElement = null;
   }
+  canvasSource = null;
+  elaPreview = null;
+  state.magnifierLockPos = null;
+  const lockButton = document.getElementById("btn-toggle-lock");
+  state.magnifierLocked = false;
+  lockButton.setAttribute("aria-pressed", "false");
+  document.getElementById("magnifier-lens").classList.remove("active");
+  document.getElementById("magnifier-hud").classList.add("hidden");
+  document.getElementById("magnifier-announcement").textContent = "";
 
-  // Auto-calibrate ELA slider from DQT estimated quality if available
-  const estQ = state.currentImage?.inspection?.metadata?.jpeg_structure?.estimated_quality;
-  if (estQ && estQ >= 40 && estQ <= 100) {
-    state.elaQuality = estQ;
-    const matchingBtn = document.querySelector(`.ela-quality-btn[data-quality="${estQ}"]`);
-    if (matchingBtn) {
-      document.querySelectorAll(".ela-quality-btn").forEach((b) => b.classList.remove("active"));
-      matchingBtn.classList.add("active");
-    }
+  for (const key of ["magnifier", "level-sweep", "luminance", "noise", "ela"]) {
+    const canvas = document.getElementById(`${key}-canvas`);
+    canvas.width = 1;
+    canvas.height = 1;
+    canvas.hidden = true;
+    if (key !== "magnifier") setCanvasComparable(key, canvas, false);
   }
-
-  sourceImgElement = new Image();
-  sourceImgElement.crossOrigin = "anonymous";
-  sourceImgElement.onload = () => {
-    initMagnifier();
-    renderLevelSweep();
-    renderLuminanceGradient();
-    renderNoiseAnalysis();
-    renderFastELA();
-  };
-  sourceImgElement.src = imageUrl;
+  const histogram = document.getElementById("histogram-preview-canvas");
+  histogram.getContext("2d").clearRect(0, 0, histogram.width, histogram.height);
+  const status = document.getElementById("ela-preview-status");
+  status.hidden = true;
+  status.textContent = "";
 }
 
-// --- Magnifier & Loupe ---
+function setupClientCanvasTools(imageUrl) {
+  clearClientCanvasTools();
+  const metadata = state.currentImage?.inspection?.metadata;
+  const estimatedQuality = metadata?.jpeg_structure?.estimated_quality;
+  state.elaQuality = Number.isFinite(estimatedQuality) ? Math.max(1, Math.min(100, Math.round(estimatedQuality))) : 90;
+  document.getElementById("ela-quality-slider").value = state.elaQuality;
+  document.getElementById("ela-quality-val").textContent = state.elaQuality;
+
+  const image = new Image();
+  sourceImgElement = image;
+  image.onload = () => {
+    if (image !== sourceImgElement) return;
+    const scale = Math.min(1, 1000 / Math.max(image.naturalWidth, image.naturalHeight));
+    const preview = document.createElement("canvas");
+    preview.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    preview.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = preview.getContext("2d", { willReadFrequently: true });
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image, 0, 0, preview.width, preview.height);
+    const pixels = context.getImageData(0, 0, preview.width, preview.height);
+    canvasSource = {
+      preview,
+      pixels,
+      transparent: hasTransparency(pixels),
+      histogram: null,
+      jpeg: Boolean(metadata?.jpeg_structure),
+    };
+    updateELAControls(canvasSource.transparent);
+    initMagnifier();
+    const render = canvasRenderers[state.activeTab];
+    if (render) void render();
+  };
+  image.onerror = () => {
+    if (image !== sourceImgElement) return;
+    clearClientCanvasTools();
+    showToast("The browser could not decode this image for pixel inspection.");
+  };
+  image.src = imageUrl;
+}
+
+function setCanvasComparable(tool, canvas, isReady) {
+  if (isReady) canvas.dataset.comparable = "true";
+  else delete canvas.dataset.comparable;
+  const button = document.querySelector(`.btn-toggle-compare[data-tool="${tool}"]`);
+  if (button) button.disabled = !isReady && !state.comparingTools.has(tool);
+  if (isReady) refreshCanvasComparison(tool, canvas);
+}
+
 function initMagnifier() {
   const canvas = document.getElementById("magnifier-canvas");
-  const lens = document.getElementById("magnifier-lens");
-  const lensCanvas = document.getElementById("lens-canvas");
-  if (!canvas || !lens || !lensCanvas || !sourceImgElement) return;
-
-  const w = Math.min(1000, sourceImgElement.naturalWidth);
-  const scale = w / sourceImgElement.naturalWidth;
-  const h = Math.round(sourceImgElement.naturalHeight * scale);
-
-  canvas.width = w;
-  canvas.height = h;
-  magnifierPointerInside = false;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(sourceImgElement, 0, 0, w, h);
-
-  const lensSize = 240;
-  lens.style.width = `${lensSize}px`;
-  lens.style.height = `${lensSize}px`;
-  lensCanvas.width = lensSize;
-  lensCanvas.height = lensSize;
-
-  if (!state.magnifierLockPos) {
-    state.magnifierLockPos = { mx: w / 2, my: h / 2 };
-  }
-
-  canvas.onpointerenter = () => { magnifierPointerInside = true; };
-  canvas.onpointermove = (e) => {
-    magnifierPointerInside = true;
-    const point = magnifierPointFromEvent(e, canvas);
-    if (!point) return;
-
-    if (!state.magnifierLocked) {
-      state.magnifierLockPos = point;
-      renderMagnifierLens(point.mx, point.my);
-    } else {
-      updateMagnifierHUD(point.mx, point.my);
-    }
+  const { preview } = canvasSource;
+  canvas.width = preview.width;
+  canvas.height = preview.height;
+  canvas.getContext("2d").drawImage(preview, 0, 0);
+  canvas.hidden = false;
+  state.magnifierLockPos = {
+    mx: Math.floor(sourceImgElement.naturalWidth / 2),
+    my: Math.floor(sourceImgElement.naturalHeight / 2),
   };
+  renderMagnifierAtCurrentPoint();
+}
 
-  canvas.onpointerleave = () => {
-    magnifierPointerInside = false;
-    if (!state.magnifierLocked) {
-      lens.classList.remove("active");
-      const hud = document.getElementById("magnifier-hud");
-      if (hud) hud.classList.add("hidden");
-    }
-  };
-
-  canvas.onclick = (e) => {
-    const point = magnifierPointFromEvent(e, canvas);
-    if (!point) return;
-    toggleMagnifierLock();
-    state.magnifierLockPos = point;
-    renderMagnifierLens(point.mx, point.my);
-  };
-
-  magnifierResizeObserver?.disconnect();
-  if (typeof ResizeObserver !== "undefined") {
-    magnifierResizeObserver = new ResizeObserver(() => {
-      if (state.magnifierLockPos) renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
-    });
-    magnifierResizeObserver.observe(canvas);
-  }
-
-  // Render initial center state
-  renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
+function renderMagnifierAtCurrentPoint(announce = false) {
+  const point = state.magnifierLockPos;
+  if (point) renderMagnifierLens(point.mx, point.my, announce);
 }
 
 function magnifierPointFromEvent(event, canvas) {
   const rect = canvas.getBoundingClientRect();
-  if (!rect.width || !rect.height) return null;
   return {
-    mx: Math.max(0, Math.min(canvas.width - 1, (event.clientX - rect.left) * canvas.width / rect.width)),
-    my: Math.max(0, Math.min(canvas.height - 1, (event.clientY - rect.top) * canvas.height / rect.height)),
+    mx: Math.floor(Math.min(sourceImgElement.naturalWidth - 1, Math.max(0, (event.clientX - rect.left) / rect.width * sourceImgElement.naturalWidth))),
+    my: Math.floor(Math.min(sourceImgElement.naturalHeight - 1, Math.max(0, (event.clientY - rect.top) / rect.height * sourceImgElement.naturalHeight))),
   };
 }
 
-function renderMagnifierLens(mx, my) {
+function renderMagnifierLens(mx, my, announce = false) {
+  if (!canvasSource || state.activeTab !== "tab-magnifier") return;
   const canvas = document.getElementById("magnifier-canvas");
   const lens = document.getElementById("magnifier-lens");
   const lensCanvas = document.getElementById("lens-canvas");
-  if (!canvas || !lens || !lensCanvas || !sourceImgElement) return;
+  if (!canvas.clientWidth || !canvas.clientHeight) return;
 
+  const image = sourceImgElement;
+  const size = Math.min(220, canvas.clientWidth, Math.max(64, canvas.clientHeight));
+  const maxLeft = Math.max(0, canvas.clientWidth - size);
+  const maxTop = Math.max(0, canvas.clientHeight - size);
+  const centerX = (mx + 0.5) / image.naturalWidth * canvas.clientWidth;
+  const centerY = (my + 0.5) / image.naturalHeight * canvas.clientHeight;
+  lens.style.left = `${Math.min(maxLeft, Math.max(0, centerX - size / 2))}px`;
+  lens.style.top = `${Math.min(maxTop, Math.max(0, centerY - size / 2))}px`;
+  lens.style.width = `${size}px`;
+  lens.style.height = `${size}px`;
   lens.classList.add("active");
-  const canvasRect = canvas.getBoundingClientRect();
-  const wrapper = canvas.parentElement;
-  const wrapperRect = wrapper.getBoundingClientRect();
-  const displayScaleX = canvasRect.width ? canvasRect.width / canvas.width : 1;
-  const displayScaleY = canvasRect.height ? canvasRect.height / canvas.height : 1;
-  const lensSize = lensCanvas.width || 240;
-  const insetX = canvasRect.width ? canvasRect.left - wrapperRect.left - wrapper.clientLeft : 0;
-  const insetY = canvasRect.height ? canvasRect.top - wrapperRect.top - wrapper.clientTop : 0;
-  const displayWidth = wrapper.clientWidth || canvasRect.width || canvas.width;
-  const displayHeight = wrapper.clientHeight || canvasRect.height || canvas.height;
-  const lensLeft = Math.max(0, Math.min(insetX + mx * displayScaleX - lensSize / 2, displayWidth - lensSize));
-  const lensTop = Math.max(0, Math.min(insetY + my * displayScaleY - lensSize / 2, displayHeight - lensSize));
-  lens.style.left = `${lensLeft}px`;
-  lens.style.top = `${lensTop}px`;
 
-  const zoom = state.magnifierZoom || 4;
-  const lCtx = lensCanvas.getContext("2d", { willReadFrequently: true });
-  const lensW = lensCanvas.width;
-  const lensH = lensCanvas.height;
+  const zoom = state.magnifierZoom;
+  const radius = Math.floor((size - 1) / (2 * zoom));
+  const cropSize = radius * 2 + 1;
+  if (!magnifierCrop) magnifierCrop = document.createElement("canvas");
+  magnifierCrop.width = cropSize;
+  magnifierCrop.height = cropSize;
+  const cropContext = magnifierCrop.getContext("2d", { willReadFrequently: true });
+  cropContext.drawImage(image, mx - radius, my - radius, cropSize, cropSize, 0, 0, cropSize, cropSize);
+  const data = cropContext.getImageData(0, 0, cropSize, cropSize);
+  const center = (radius * cropSize + radius) * 4;
+  const [red, green, blue, alpha] = data.data.subarray(center, center + 4);
 
-  lCtx.imageSmoothingEnabled = false;
-  lCtx.clearRect(0, 0, lensW, lensH);
-
-  const srcBoxW = lensW / zoom / displayScaleX;
-  const srcBoxH = lensH / zoom / displayScaleY;
-  const sx = mx - srcBoxW / 2;
-  const sy = my - srcBoxH / 2;
-
-  lCtx.drawImage(canvas, sx, sy, srcBoxW, srcBoxH, 0, 0, lensW, lensH);
-
-  // Apply enhancement filter
-  if (state.magnifierEnhancement !== "none" && window.ForensicEngine) {
-    const imgData = lCtx.getImageData(0, 0, lensW, lensH);
-    if (state.magnifierEnhancement === "histeq") {
-      window.ForensicEngine.equalizeRGB(imgData);
-    } else if (state.magnifierEnhancement === "contrast") {
-      window.ForensicEngine.autoContrast(imgData);
-    } else if (state.magnifierEnhancement === "contrast-channel") {
-      window.ForensicEngine.autoContrastByChannel(imgData);
-    } else if (state.magnifierEnhancement === "edges") {
-      window.ForensicEngine.laplacianEdges(imgData);
-    } else if (state.magnifierEnhancement === "invert") {
-      const d = imgData.data;
-      for (let i = 0; i < d.length; i += 4) {
-        d[i] = 255 - d[i];
-        d[i + 1] = 255 - d[i + 1];
-        d[i + 2] = 255 - d[i + 2];
-      }
-    }
-    lCtx.putImageData(imgData, 0, 0);
+  switch (state.magnifierEnhancement) {
+    case "histeq": forensicCanvas.equalizeRGB(data); break;
+    case "contrast": forensicCanvas.autoContrast(data); break;
+    case "contrast-channel": forensicCanvas.autoContrast(data, true); break;
+    case "edges": forensicCanvas.laplacianEdges(data); break;
+    case "invert": forensicCanvas.invertColors(data); break;
   }
+  if (state.magnifierEnhancement !== "none") cropContext.putImageData(data, 0, 0);
 
-  updateMagnifierHUD(mx, my);
+  lensCanvas.width = size;
+  lensCanvas.height = size;
+  const lensContext = lensCanvas.getContext("2d");
+  lensContext.imageSmoothingEnabled = false;
+  const drawSize = cropSize * zoom;
+  const offset = Math.floor((size - drawSize) / 2);
+  lensContext.drawImage(magnifierCrop, offset, offset, drawSize, drawSize);
+  updateMagnifierHUD(mx, my, red, green, blue, alpha, announce);
 }
 
-function updateMagnifierHUD(mx, my) {
-  const canvas = document.getElementById("magnifier-canvas");
-  const hud = document.getElementById("magnifier-hud");
-  if (!canvas || !hud) return;
-
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  const x = Math.max(0, Math.min(canvas.width - 1, Math.floor(mx)));
-  const y = Math.max(0, Math.min(canvas.height - 1, Math.floor(my)));
-  const pixel = ctx.getImageData(x, y, 1, 1).data;
-
-  const r = pixel[0];
-  const g = pixel[1];
-  const b = pixel[2];
-  const hex = `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase()}`;
-  const luma = Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b);
-
+function updateMagnifierHUD(x, y, red, green, blue, alpha, announce) {
+  const hex = alpha ? `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("").toUpperCase()}` : "Transparent";
+  const luma = Math.round(pixelLuma(red, green, blue));
   document.getElementById("hud-hex").textContent = hex;
   document.getElementById("hud-coords").textContent = `X: ${x}, Y: ${y}`;
-  document.getElementById("hud-rgb").textContent = `RGB: ${r}, ${g}, ${b}`;
-  document.getElementById("hud-luma").textContent = `Luminance: ${luma} (${Math.round((luma / 255) * 100)}%)`;
-  document.getElementById("hud-color-swatch").style.backgroundColor = hex;
+  document.getElementById("hud-rgb").textContent = alpha ? `sRGB: ${red}, ${green}, ${blue} · Alpha: ${alpha}` : "Alpha: 0";
+  document.getElementById("hud-luma").textContent = alpha ? `Luma: ${luma} / 255` : "Luma: —";
+  document.getElementById("hud-color-swatch").style.backgroundColor = alpha ? `rgb(${red} ${green} ${blue} / ${alpha / 255})` : "transparent";
   document.getElementById("hud-zoom-tag").textContent = `${state.magnifierZoom}×`;
-
-  hud.classList.remove("hidden");
+  document.getElementById("magnifier-hud").classList.remove("hidden");
+  if (announce) {
+    document.getElementById("magnifier-announcement").textContent = `Pixel ${x}, ${y}. ${hex}. ${alpha ? `Luma ${luma}.` : ""}`;
+  }
 }
 
-function toggleMagnifierLock(explicitState) {
-  state.magnifierLocked = explicitState !== undefined ? explicitState : !state.magnifierLocked;
-  const lockIcon = document.getElementById("lock-icon");
-  const lockLabel = document.getElementById("lock-label");
-  const btn = document.getElementById("btn-toggle-lock");
-
-  if (!btn) return;
-
-  if (state.magnifierLocked) {
-    btn.classList.add("bg-white", "text-black", "border-white");
-    btn.classList.remove("bg-[#202024]", "text-zinc-300");
-    if (lockLabel) lockLabel.textContent = "Locked";
-    if (lockIcon) {
-      lockIcon.innerHTML = `
-        <svg class="w-3.5 h-3.5 text-black" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
-        </svg>
-      `;
-    }
-  } else {
-    btn.classList.remove("bg-white", "text-black", "border-white");
-    btn.classList.add("bg-[#202024]", "text-zinc-300");
-    if (lockLabel) lockLabel.textContent = "Free float";
-    if (lockIcon) {
-      lockIcon.innerHTML = `
-        <svg class="w-3.5 h-3.5 text-zinc-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z"/>
-        </svg>
-      `;
-    }
-  }
-  const lens = document.getElementById("magnifier-lens");
-  const hud = document.getElementById("magnifier-hud");
-  if (state.magnifierLockPos && (state.magnifierLocked || magnifierPointerInside)) {
-    renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
-  } else if (!state.magnifierLocked) {
-    lens?.classList.remove("active");
-    hud?.classList.add("hidden");
-  }
-  if (state.activeTab === "tab-magnifier") renderSelectedTechniqueFindings("tab-magnifier");
+function toggleMagnifierLock() {
+  if (!canvasSource || state.activeTab !== "tab-magnifier") return;
+  state.magnifierLocked = !state.magnifierLocked;
+  document.getElementById("btn-toggle-lock").setAttribute("aria-pressed", String(state.magnifierLocked));
+  syncInteractiveTelemetry();
 }
 
-// --- Level Sweep Tool ---
+function paintCanvasTool(tool, transform) {
+  if (!canvasSource) return;
+  const { pixels } = canvasSource;
+  const canvas = document.getElementById(`${tool}-canvas`);
+  canvas.width = pixels.width;
+  canvas.height = pixels.height;
+  const context = canvas.getContext("2d");
+  const output = context.createImageData(pixels.width, pixels.height);
+  transform(pixels, output);
+  context.putImageData(output, 0, 0);
+  canvas.hidden = false;
+  setCanvasComparable(tool, canvas, true);
+}
+
 function renderLevelSweep() {
-  const canvas = document.getElementById("level-sweep-canvas");
-  if (!canvas || !sourceImgElement || !window.ForensicEngine) return;
-
-  const w = Math.min(1000, sourceImgElement.naturalWidth);
-  const scale = w / sourceImgElement.naturalWidth;
-  const h = Math.round(sourceImgElement.naturalHeight * scale);
-
-  canvas.width = w;
-  canvas.height = h;
-
-  const off = document.createElement("canvas");
-  off.width = w;
-  off.height = h;
-  const offCtx = off.getContext("2d", { willReadFrequently: true });
-  offCtx.drawImage(sourceImgElement, 0, 0, w, h);
-  const srcData = offCtx.getImageData(0, 0, w, h);
-
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  const dstData = ctx.createImageData(w, h);
-
-  window.ForensicEngine.processLevelSweep(
-    srcData,
-    dstData,
-    state.levelSweepPos,
-    state.levelSweepWidth
-  );
-  ctx.putImageData(dstData, 0, 0);
-
-  renderHistogramPreview();
-}
-
-function renderHistogramPreview() {
-  const hCanvas = document.getElementById("histogram-preview-canvas");
-  if (!hCanvas || !sourceImgElement || !window.ForensicEngine) return;
-
-  if (!state.cachedHistogram) {
-    const off = document.createElement("canvas");
-    off.width = 300;
-    off.height = 300;
-    const offCtx = off.getContext("2d", { willReadFrequently: true });
-    offCtx.drawImage(sourceImgElement, 0, 0, 300, 300);
-    const data = offCtx.getImageData(0, 0, 300, 300);
-    state.cachedHistogram = window.ForensicEngine.computeLuminanceHistogram(data);
-  }
-
-  const ctx = hCanvas.getContext("2d");
-  const w = hCanvas.width;
-  const h = hCanvas.height;
-  ctx.clearRect(0, 0, w, h);
-
-  const hist = state.cachedHistogram;
-  let maxCount = 1;
-  for (let i = 0; i < 256; i++) {
-    if (hist[i] > maxCount) maxCount = hist[i];
-  }
-
-  ctx.fillStyle = "#27272a";
-  for (let x = 0; x < 256; x++) {
-    const barH = Math.round((hist[x] / maxCount) * (h - 2));
-    ctx.fillRect(x, h - barH, 1, barH);
-  }
-
-  // Active slice highlight
-  const centerBin = Math.round(state.levelSweepPos * 255);
-  const halfW = Math.round(state.levelSweepWidth / 2);
-  const x1 = Math.max(0, centerBin - halfW);
-  const x2 = Math.min(255, centerBin + halfW);
-
-  ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
-  ctx.fillRect(x1, 0, x2 - x1, h);
-
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(centerBin, 0, 1.5, h);
-}
-
-// --- Luminance Gradient ---
-function renderLuminanceGradient() {
-  const canvas = document.getElementById("luminance-canvas");
-  if (!canvas || !sourceImgElement || !window.ForensicEngine) return;
-
-  if (!sourceImgElement.complete || !sourceImgElement.naturalWidth) {
-    sourceImgElement.onload = () => renderLuminanceGradient();
-    return;
-  }
-
-  const naturalW = sourceImgElement.naturalWidth || sourceImgElement.width;
-  const naturalH = sourceImgElement.naturalHeight || sourceImgElement.height;
-  if (!naturalW || !naturalH) return;
-
-  const w = Math.min(1000, naturalW);
-  const scale = w / naturalW;
-  const h = Math.round(naturalH * scale);
-
-  canvas.width = w;
-  canvas.height = h;
-
-  const off = document.createElement("canvas");
-  off.width = w;
-  off.height = h;
-  const offCtx = off.getContext("2d", { willReadFrequently: true });
-  offCtx.drawImage(sourceImgElement, 0, 0, w, h);
-  const srcData = offCtx.getImageData(0, 0, w, h);
-
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  const dstData = ctx.createImageData(w, h);
-
-  window.ForensicEngine.processLuminanceGradient(
-    srcData,
-    dstData,
-    w,
-    h,
-    state.luminanceIntensity,
-    true
-  );
-  ctx.putImageData(dstData, 0, 0);
-}
-
-// --- Noise Analysis ---
-function renderNoiseAnalysis() {
-  const canvas = document.getElementById("noise-canvas");
-  if (!canvas || !sourceImgElement || !window.ForensicEngine) return;
-
-  if (!sourceImgElement.complete || !sourceImgElement.naturalWidth) {
-    sourceImgElement.onload = () => renderNoiseAnalysis();
-    return;
-  }
-
-  const naturalW = sourceImgElement.naturalWidth || sourceImgElement.width;
-  const naturalH = sourceImgElement.naturalHeight || sourceImgElement.height;
-  if (!naturalW || !naturalH) return;
-
-  const w = Math.min(1000, naturalW);
-  const scale = w / naturalW;
-  const h = Math.round(naturalH * scale);
-
-  canvas.width = w;
-  canvas.height = h;
-
-  const off = document.createElement("canvas");
-  off.width = w;
-  off.height = h;
-  const offCtx = off.getContext("2d", { willReadFrequently: true });
-  offCtx.drawImage(sourceImgElement, 0, 0, w, h);
-  const srcData = offCtx.getImageData(0, 0, w, h);
-
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  const dstData = ctx.createImageData(w, h);
-
-  window.ForensicEngine.processNoiseAnalysis(
-    srcData,
-    dstData,
-    w,
-    h,
-    state.noiseAmplitude,
-    state.noiseEqualize
-  );
-  ctx.putImageData(dstData, 0, 0);
-}
-
-// --- Fast ELA ---
-async function renderFastELA() {
-  const canvas = document.getElementById("ela-canvas");
-  if (!canvas || !sourceImgElement || !window.ForensicEngine) return;
-
-  const w = Math.min(1000, sourceImgElement.naturalWidth);
-  const scale = w / sourceImgElement.naturalWidth;
-  const h = Math.round(sourceImgElement.naturalHeight * scale);
-
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(sourceImgElement, 0, 0, w, h);
-
-  try {
-    const elaCanvas = await window.ForensicEngine.processFastELA(
-      canvas,
-      state.elaQuality || 90,
-      state.elaScale || 20
+  paintCanvasTool("level-sweep", (pixels, output) => {
+    forensicCanvas.processLevelSweep(pixels, output, state.levelSweepPos, state.levelSweepWidth);
+    canvasSource.histogram ??= forensicCanvas.computeLumaHistogram(pixels);
+    forensicCanvas.drawSweepHistogram(
+      document.getElementById("histogram-preview-canvas"),
+      canvasSource.histogram,
+      state.levelSweepPos,
+      state.levelSweepWidth,
     );
-    ctx.clearRect(0, 0, w, h);
-    ctx.drawImage(elaCanvas, 0, 0, w, h);
-  } catch (err) {
-    console.warn("Fast ELA calculation error:", err);
+  });
+}
+
+function renderLuminanceGradient() {
+  paintCanvasTool("luminance", (pixels, output) =>
+    forensicCanvas.processLuminanceGradient(pixels, output, state.luminanceIntensity));
+}
+
+function renderNoiseAnalysis() {
+  paintCanvasTool("noise", (pixels, output) =>
+    forensicCanvas.processNoiseAnalysis(pixels, output, state.noiseAmplitude, state.noiseEqualize));
+}
+
+function updateELAControls(disabled) {
+  for (const id of ["ela-quality-slider", "ela-scale-slider"]) {
+    document.getElementById(id).disabled = disabled;
   }
 }
 
-// --- Interactive Telemetry Synchronization ---
+async function renderFastELA() {
+  const source = canvasSource;
+  if (!source) return;
+  const canvas = document.getElementById("ela-canvas");
+  const status = document.getElementById("ela-preview-status");
+  status.hidden = false;
+  if (source.transparent) {
+    status.textContent = "JPEG recompression is unavailable because the decoded preview contains transparency.";
+    return;
+  }
+
+  const { width, height } = source.pixels;
+  const quality = state.elaQuality;
+  if (elaPreview?.source !== source || elaPreview.quality !== quality) {
+    setCanvasComparable("ela", canvas, false);
+    canvas.hidden = true;
+    status.textContent = "Rendering JPEG recompression preview…";
+    const preview = { source, quality };
+    elaPreview = preview;
+    preview.result = elaRenderQueue.then(() => {
+      if (preview !== elaPreview) return null;
+      return forensicCanvas.processFastELA(source.preview, source.pixels, quality);
+    });
+    elaRenderQueue = preview.result.catch(() => {});
+  }
+  const preview = elaPreview;
+  try {
+    const differences = await preview.result;
+    if (!differences || preview !== elaPreview || source !== canvasSource) return;
+    canvas.width = width;
+    canvas.height = height;
+    forensicCanvas.drawELAPreview(canvas.getContext("2d"), differences, width, height, state.elaScale);
+    canvas.hidden = false;
+    status.textContent = [
+      source.jpeg ? "JPEG recompression preview." : "JPEG conversion preview for a non-JPEG source.",
+      width !== sourceImgElement.naturalWidth || height !== sourceImgElement.naturalHeight
+        ? `Reduced to ${width} × ${height} pixels.`
+        : "",
+    ].filter(Boolean).join(" ");
+    setCanvasComparable("ela", canvas, true);
+  } catch (error) {
+    if (preview !== elaPreview || source !== canvasSource) return;
+    elaPreview = null;
+    status.textContent = error instanceof Error ? error.message : "Could not render a JPEG preview.";
+    setCanvasComparable("ela", canvas, false);
+    refreshCanvasComparison("ela", canvas);
+  }
+}
+
+const canvasRenderers = {
+  "tab-level-sweep": renderLevelSweep,
+  "tab-luminance": renderLuminanceGradient,
+  "tab-noise": renderNoiseAnalysis,
+  "tab-ela": renderFastELA,
+};
+
 function syncInteractiveTelemetry() {
-  const sweepPosEl = document.getElementById("findings-telemetry-sweep-pos");
-  if (sweepPosEl) sweepPosEl.textContent = state.levelSweepPos.toFixed(2);
-
-  const sweepWidthEl = document.getElementById("findings-telemetry-sweep-width");
-  if (sweepWidthEl) sweepWidthEl.textContent = `${state.levelSweepWidth} / 255`;
-
-  const lumGainEl = document.getElementById("findings-telemetry-lum-gain");
-  if (lumGainEl) lumGainEl.textContent = `${state.luminanceIntensity.toFixed(1)}×`;
-
-  const noiseGainEl = document.getElementById("findings-telemetry-noise-gain");
-  if (noiseGainEl) noiseGainEl.textContent = `${state.noiseAmplitude.toFixed(1)}×`;
-
-  const noiseEqEl = document.getElementById("findings-telemetry-noise-eq");
-  if (noiseEqEl) noiseEqEl.textContent = state.noiseEqualize ? "Enabled" : "Disabled";
-
-  const magZoomEl = document.getElementById("findings-telemetry-mag-zoom");
-  if (magZoomEl) magZoomEl.textContent = `${state.magnifierZoom}×`;
-
-  const magFilterEl = document.getElementById("findings-telemetry-mag-filter");
-  if (magFilterEl) magFilterEl.textContent = state.magnifierEnhancement;
-
-  const magLockEl = document.getElementById("findings-telemetry-mag-lock");
-  if (magLockEl) {
-    magLockEl.textContent = state.magnifierLocked ? "LOCKED (L)" : "UNLOCKED";
-    magLockEl.className = `findings-metric-value ${state.magnifierLocked ? "text-amber-400 font-bold" : "text-zinc-400"}`;
+  const values = {
+    "sweep-pos": state.levelSweepPos.toFixed(2),
+    "sweep-width": `${state.levelSweepWidth} / 255`,
+    "lum-gain": `${state.luminanceIntensity.toFixed(1)}×`,
+    "noise-gain": `${state.noiseAmplitude.toFixed(1)}×`,
+    "noise-eq": state.noiseEqualize ? "Enabled" : "Disabled",
+    "mag-zoom": `${state.magnifierZoom}×`,
+    "mag-filter": document.getElementById("magnifier-enhancement-select").selectedOptions[0].text,
+    "mag-lock": state.magnifierLocked ? "Locked" : "Follows pointer",
+  };
+  for (const [metric, value] of Object.entries(values)) {
+    const output = document.getElementById(`findings-telemetry-${metric}`);
+    if (output) output.textContent = value;
   }
 }
 
-// --- Client Controls Listeners ---
 function initClientToolControls() {
-  // Magnifier Zoom segmented buttons
-  document.querySelectorAll("[data-zoom]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll("[data-zoom]").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      state.magnifierZoom = parseInt(btn.dataset.zoom, 10);
-      if (state.magnifierLockPos) {
-        renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
-      }
-      syncInteractiveTelemetry();
-      renderSelectedTechniqueFindings("tab-magnifier");
-    });
+  let renderFrame = 0;
+  const schedule = (render) => {
+    cancelAnimationFrame(renderFrame);
+    renderFrame = requestAnimationFrame(() => { void render(); });
+  };
+
+  const magnifier = document.getElementById("magnifier-canvas");
+  magnifier.addEventListener("pointermove", (event) => {
+    if (!canvasSource || state.magnifierLocked || event.pointerType === "touch") return;
+    state.magnifierLockPos = magnifierPointFromEvent(event, magnifier);
+    schedule(renderMagnifierAtCurrentPoint);
   });
-
-  // Magnifier Filter select
-  const filterSelect = document.getElementById("magnifier-enhancement-select");
-  if (filterSelect) {
-    filterSelect.addEventListener("change", (e) => {
-      state.magnifierEnhancement = e.target.value;
-      if (state.magnifierLockPos) {
-        renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
-      }
-      syncInteractiveTelemetry();
-      renderSelectedTechniqueFindings("tab-magnifier");
-    });
-  }
-
-  // Lock button
-  const lockBtn = document.getElementById("btn-toggle-lock");
-  if (lockBtn) {
-    lockBtn.addEventListener("click", () => {
-      toggleMagnifierLock();
-      syncInteractiveTelemetry();
-    });
-  }
-
-  // Level sweep sliders
-  const sweepPos = document.getElementById("sweep-pos-slider");
-  const sweepWidth = document.getElementById("sweep-width-slider");
-  if (sweepPos) {
-    sweepPos.addEventListener("input", (e) => {
-      state.levelSweepPos = parseFloat(e.target.value);
-      document.getElementById("sweep-pos-val").textContent = state.levelSweepPos.toFixed(2);
-      renderLevelSweep();
-      syncInteractiveTelemetry();
-    });
-  }
-  if (sweepWidth) {
-    sweepWidth.addEventListener("input", (e) => {
-      state.levelSweepWidth = parseInt(e.target.value, 10);
-      document.getElementById("sweep-width-val").textContent = state.levelSweepWidth;
-      renderLevelSweep();
-      syncInteractiveTelemetry();
-    });
-  }
-
-  // Level sweep canvas mousewheel
-  const sweepCanvas = document.getElementById("level-sweep-canvas");
-  if (sweepCanvas) {
-    sweepCanvas.addEventListener("wheel", (e) => {
-      e.preventDefault();
-      const delta = e.deltaY > 0 ? -0.02 : 0.02;
-      state.levelSweepPos = Math.max(0, Math.min(1, state.levelSweepPos + delta));
-      if (sweepPos) sweepPos.value = state.levelSweepPos;
-      document.getElementById("sweep-pos-val").textContent = state.levelSweepPos.toFixed(2);
-      renderLevelSweep();
-      syncInteractiveTelemetry();
-    }, { passive: false });
-  }
-
-  // Luminance Intensity presets and slider
-  document.querySelectorAll(".lum-preset-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".lum-preset-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      const val = parseFloat(btn.dataset.lum);
-      state.luminanceIntensity = val;
-      const slider = document.getElementById("luminance-intensity-slider");
-      if (slider) slider.value = val;
-      document.getElementById("luminance-intensity-val").textContent = val.toFixed(1);
-      renderLuminanceGradient();
-      syncInteractiveTelemetry();
-    });
+  magnifier.addEventListener("click", (event) => {
+    if (!canvasSource) return;
+    state.magnifierLockPos = magnifierPointFromEvent(event, magnifier);
+    renderMagnifierAtCurrentPoint(true);
   });
-
-  const lumSlider = document.getElementById("luminance-intensity-slider");
-  if (lumSlider) {
-    lumSlider.addEventListener("input", (e) => {
-      state.luminanceIntensity = parseFloat(e.target.value);
-      document.getElementById("luminance-intensity-val").textContent = state.luminanceIntensity.toFixed(1);
-      renderLuminanceGradient();
-      syncInteractiveTelemetry();
-    });
-  }
-
-  // Noise Analysis slider and equalize checkbox
-  const noiseSlider = document.getElementById("noise-amp-slider");
-  if (noiseSlider) {
-    noiseSlider.addEventListener("input", (e) => {
-      state.noiseAmplitude = parseFloat(e.target.value);
-      document.getElementById("noise-amp-val").textContent = `${state.noiseAmplitude.toFixed(1)}×`;
-      renderNoiseAnalysis();
-      syncInteractiveTelemetry();
-    });
-  }
-
-  const noiseEq = document.getElementById("noise-equalize-check");
-  if (noiseEq) {
-    noiseEq.addEventListener("change", (e) => {
-      state.noiseEqualize = e.target.checked;
-      renderNoiseAnalysis();
-      syncInteractiveTelemetry();
-    });
-  }
-
-  // ELA Quality buttons and scale slider
-  document.querySelectorAll(".ela-quality-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".ela-quality-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      state.elaQuality = parseInt(btn.dataset.quality, 10);
-      renderFastELA();
-    });
+  magnifier.addEventListener("keydown", (event) => {
+    const movement = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+    if (!canvasSource || !movement) return;
+    event.preventDefault();
+    const distance = event.shiftKey ? 10 : 1;
+    const point = state.magnifierLockPos;
+    point.mx = Math.max(0, Math.min(sourceImgElement.naturalWidth - 1, point.mx + movement[0] * distance));
+    point.my = Math.max(0, Math.min(sourceImgElement.naturalHeight - 1, point.my + movement[1] * distance));
+    renderMagnifierAtCurrentPoint(true);
   });
+  const magnifierResizeObserver = new ResizeObserver(() => renderMagnifierAtCurrentPoint());
+  magnifierResizeObserver.observe(magnifier);
 
-  const elaSlider = document.getElementById("ela-scale-slider");
-  if (elaSlider) {
-    elaSlider.addEventListener("input", (e) => {
-      state.elaScale = parseInt(e.target.value, 10);
-      document.getElementById("ela-scale-val").textContent = `${state.elaScale}×`;
-      renderFastELA();
+  function selectPreset(buttons, field, value) {
+    for (const button of buttons) {
+      const selected = Number(button.dataset[field]) === value;
+      button.classList.toggle("active", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    }
+  }
+
+  const zoomButtons = document.querySelectorAll("[data-zoom]");
+  for (const button of zoomButtons) {
+    button.addEventListener("click", () => {
+      state.magnifierZoom = Number(button.dataset.zoom);
+      selectPreset(zoomButtons, "zoom", state.magnifierZoom);
+      renderMagnifierAtCurrentPoint();
+      syncInteractiveTelemetry();
     });
   }
+  document.getElementById("magnifier-enhancement-select").addEventListener("change", (event) => {
+    state.magnifierEnhancement = event.currentTarget.value;
+    renderMagnifierAtCurrentPoint();
+    syncInteractiveTelemetry();
+  });
+  document.getElementById("btn-toggle-lock").addEventListener("click", toggleMagnifierLock);
 
-  // Run full analysis button in right sidebar
-  const runBtn = document.getElementById("btn-run-all");
-  if (runBtn) {
-    runBtn.addEventListener("click", () => window.runAnalysisSuite("single"));
+  function bindRange(id, stateKey, format, render) {
+    const input = document.getElementById(`${id}-slider`);
+    const output = document.getElementById(`${id}-val`);
+    input.addEventListener("input", () => {
+      const value = input.valueAsNumber;
+      state[stateKey] = value;
+      output.textContent = format(value);
+      syncInteractiveTelemetry();
+      schedule(render);
+    });
+    return input;
   }
+
+  const sweepPosition = bindRange("sweep-pos", "levelSweepPos", (value) => value.toFixed(2), renderLevelSweep);
+  bindRange("sweep-width", "levelSweepWidth", String, renderLevelSweep);
+  document.getElementById("level-sweep-canvas").addEventListener("wheel", (event) => {
+    if (!event.shiftKey || !event.deltaY || !canvasSource) return;
+    event.preventDefault();
+    sweepPosition.value = Math.max(0, Math.min(1, sweepPosition.valueAsNumber + (event.deltaY > 0 ? -0.02 : 0.02)));
+    sweepPosition.dispatchEvent(new Event("input"));
+  }, { passive: false });
+
+  const luminanceButtons = document.querySelectorAll(".lum-preset-btn");
+  const luminanceRange = bindRange("luminance-intensity", "luminanceIntensity", (value) => {
+    selectPreset(luminanceButtons, "lum", value);
+    return `${value.toFixed(1)}×`;
+  }, renderLuminanceGradient);
+  for (const button of luminanceButtons) {
+    button.addEventListener("click", () => {
+      luminanceRange.value = button.dataset.lum;
+      luminanceRange.dispatchEvent(new Event("input"));
+    });
+  }
+  bindRange("noise-amp", "noiseAmplitude", (value) => `${value.toFixed(1)}×`, renderNoiseAnalysis);
+  document.getElementById("noise-equalize-check").addEventListener("change", (event) => {
+    state.noiseEqualize = event.currentTarget.checked;
+    syncInteractiveTelemetry();
+    schedule(renderNoiseAnalysis);
+  });
+  bindRange("ela-quality", "elaQuality", String, renderFastELA);
+  bindRange("ela-scale", "elaScale", (value) => `${value}×`, renderFastELA);
+  document.getElementById("btn-run-all").addEventListener("click", () => runAnalysisSuite("all"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1687,143 +1419,158 @@ function initSearchFilters() {
 }
 
 // ---------------------------------------------------------------------------
-// 7. Browser-local analysis entry points. The static frontend overrides these with its local runner.
+// 7. Local analysis lifecycle and result views
 // ---------------------------------------------------------------------------
 
-async function runAnalysisSuite(moduleKey = "all") {
-  return window.runAnalysisSuiteLocal?.(moduleKey);
+function setSystemStatus(message) {
+  const status = document.getElementById("system-status-text");
+  if (status) status.textContent = message;
+  announceStatus(message);
 }
 
-async function runSingleTechnique(moduleKey, event) {
-  event?.stopPropagation?.();
-  return window.runAnalysisSuiteLocal?.(moduleKey);
+function updateProgress(completed, total) {
+  const progress = document.getElementById("ribbon-progress-container");
+  progress?.classList.toggle("hidden", !total);
+  const percent = document.getElementById("ribbon-progress-pct");
+  if (percent && total) percent.textContent = `${Math.round(completed / total * 100)}%`;
 }
 
-function updateLeftSidebarAlerts(analyses) {
-  if (!analyses) analyses = {};
-  const MODULE_KEYS = ["metadata", "ela", "keypoint", "prnu", "shadow", "statistical"];
-  let totalAlerts = 0;
+function cancelAnalysis() {
+  const job = state.analysisJob;
+  state.analysisJob = null;
+  job?.controller.abort();
+  updateProgress(0, 0);
+}
 
-  MODULE_KEYS.forEach((key) => {
-    const badgeEl = document.getElementById(`badge-nav-${key}`);
-    const entry = analyses[key];
-    if (!badgeEl) return;
+function runAnalysisSuite(key = "all") {
+  if (!state.currentImage || state.analysisJob || state.intakeBusy) return;
+  const keys = key === "all" ? automaticKeys : [key];
+  return executeAnalysis(keys);
+}
 
-    if (!entry) {
-      badgeEl.className = "nav-tab-badge hidden";
-      badgeEl.textContent = "";
-      return;
+async function executeAnalysis(keys) {
+  const image = state.currentImage;
+  if (!image) return;
+  const controller = new AbortController();
+  const job = { controller, key: keys[0] };
+  state.analysisJob = job;
+  const results = state.caseResults.get(image.id) || {};
+  state.caseResults.set(image.id, results);
+  const pairwiseReference = state.sessionImages.find((item) => item.id === state.keypointReferenceId);
+  const residualReferences = matchingResidualReferences(image, state.sessionImages);
+  updateCaseControls();
+
+  try {
+    for (const [index, key] of keys.entries()) {
+      job.key = key;
+      updateProgress(index, keys.length);
+      setSystemStatus(`Running ${moduleLabels[key]} (${index + 1}/${keys.length})`);
+      renderSelectedTechniqueFindings(state.activeTab);
+      const references = key === "prnu" ? residualReferences
+        : key === "keypoint-pairwise" && pairwiseReference ? [pairwiseReference]
+        : [];
+      const result = await analyzeModule(key, image, references, controller.signal);
+      if (state.analysisJob !== job) {
+        releaseEvidence(result);
+        return;
+      }
+      if (state.comparingTools.has(key) && !state.canvasComparisonTools.has(key)) setToolComparison(key, null);
+      if (results[key]) closeLightbox(results[key].evidence_files);
+      releaseEvidence(results[key]);
+      results[key] = result;
+      renderAnalysisViews();
     }
-
-    badgeEl.classList.remove("hidden");
-    if (entry.is_positive) {
-      totalAlerts++;
-      badgeEl.className = "nav-tab-badge badge-positive";
-      badgeEl.textContent = "ALERT";
-    } else if (
-      entry.verdict === "NO_TAMPER_SIGNAL" ||
-      entry.verdict === "CONSISTENT" ||
-      entry.verdict === "SAME_SOURCE" ||
-      entry.verdict === "NORMAL_STATISTICS"
-    ) {
-      badgeEl.className = "nav-tab-badge badge-clean";
-      badgeEl.textContent = "CLEAN";
-    } else if (entry.verdict === "INCONCLUSIVE" || entry.verdict === "INSUFFICIENT_REFERENCE") {
-      badgeEl.className = "nav-tab-badge hidden";
-      badgeEl.textContent = "";
-    } else {
-      badgeEl.className = "nav-tab-badge badge-warning";
-      badgeEl.textContent = entry.verdict || "WARN";
+    const failed = keys.filter((key) => results[key].status === "error").length;
+    setSystemStatus(failed ? `Analysis finished with ${failed} failed tool${failed === 1 ? "" : "s"}` : "Local inspection complete");
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      setSystemStatus("Analysis interrupted");
+      showToast(`Analysis error: ${error.message}`);
     }
-  });
-
-  const sidebarAlertPill = document.getElementById("sidebar-alert-pill");
-  if (sidebarAlertPill) {
-    sidebarAlertPill.textContent = `${totalAlerts} alert${totalAlerts === 1 ? "" : "s"}`;
-    sidebarAlertPill.className = totalAlerts > 0
-      ? "text-[10px] font-mono px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30 font-semibold"
-      : "text-[10px] font-mono px-2 py-0.5 rounded bg-[#202024] text-zinc-400";
+  } finally {
+    if (state.analysisJob === job) {
+      state.analysisJob = null;
+      updateProgress(0, 0);
+      updateCaseControls();
+      renderSelectedTechniqueFindings(state.activeTab);
+    }
   }
+}
+
+function renderAnalysisViews() {
+  const results = state.caseResults.get(state.currentImage?.id);
+  state.analysisResults = results && Object.keys(results).length ? buildReport(state.currentImage, results) : null;
+  const analyses = state.analysisResults?.analyses;
+  updateLeftSidebarAlerts(analyses);
+  renderDeepDiveModules(analyses);
+  renderExecutiveTriage(state.analysisResults?.triage);
+  renderExportTab(state.analysisResults);
+  renderSelectedTechniqueFindings(state.activeTab);
+  updateCaseControls();
+}
+
+function updateLeftSidebarAlerts(analyses = {}) {
+  let total = 0;
+  for (const [key] of Object.entries(moduleLabels)) {
+    const badge = document.getElementById(`badge-nav-${key}`);
+    const count = analyses[key]?.observations.length || 0;
+    total += count;
+    if (badge) {
+      badge.className = count ? "nav-tab-badge badge-warning" : "nav-tab-badge hidden";
+      badge.textContent = count ? String(count) : "";
+      if (count) badge.setAttribute("aria-label", `${count} review flag${count === 1 ? "" : "s"}`);
+      else badge.removeAttribute("aria-label");
+    }
+  }
+  const summary = document.getElementById("sidebar-alert-pill");
+  if (summary) summary.textContent = `${total} review flag${total === 1 ? "" : "s"}`;
 }
 
 function renderDeepDiveModules(analyses) {
-  if (!analyses) return;
-
-  // 1. Metadata Proofs in Tab 1
-  const meta = analyses.metadata;
-  if (meta && meta.evidence_files && meta.evidence_files.length > 0) {
-    const proofContainer = document.getElementById("metadata-proof-container");
-    const proofGallery = document.getElementById("metadata-proof-gallery");
-    if (proofGallery) {
-      proofGallery.innerHTML = "";
-      meta.evidence_files.forEach((ef) => {
-        proofGallery.appendChild(createEvidenceCard(ef, "Thumbnail vs Pixels", "metadata"));
-      });
-      if (proofContainer) proofContainer.classList.remove("hidden");
+  const displays = {
+    metadata: ["metadata-proof-gallery", "Metadata comparison", "metadata-proof-container"],
+    ela: ["ela-proof-gallery", "JPEG recompression", "ela-evidence-proof"],
+    keypoint: ["keypoint-evidence-gallery", "Repeated-region candidates"],
+    prnu: ["prnu-evidence-gallery", "Reference residuals"],
+    shadow: ["shadow-evidence-gallery", "Shadow candidates"],
+    statistical: ["statistical-evidence-gallery", "Image statistics"],
+  };
+  for (const [tool, [id, category, wrapper]] of Object.entries(displays)) {
+    const gallery = document.getElementById(id);
+    if (!gallery) continue;
+    const key = tool === "keypoint" ? activeKeypointKey() : tool;
+    const entry = getDisplayedAnalysis(key, analyses);
+    const files = entry?.evidence_files || [];
+    document.getElementById(wrapper)?.classList.toggle("hidden", !files.length);
+    if (files.length) {
+      gallery.replaceChildren(...files.map((file) => createEvidenceCard(file, file.category || category, tool)));
+    } else if (!wrapper) {
+      const message = document.createElement("p");
+      message.className = "col-span-full p-6 text-sm text-zinc-400";
+      message.textContent = entry?.findings[0] || (["keypoint-pairwise", "prnu"].includes(key)
+        ? "Select references and run this comparison." : "Results appear here after analysis.");
+      gallery.replaceChildren(message);
+    } else {
+      gallery.replaceChildren();
     }
   }
+  updateComparisonControls();
+}
 
-  // 2. ELA Proofs in Tab 6
-  const ela = analyses.ela;
-  if (ela && ela.evidence_files && ela.evidence_files.length > 0) {
-    const proofDiv = document.getElementById("ela-evidence-proof");
-    const proofGallery = document.getElementById("ela-proof-gallery");
-    if (proofGallery) {
-      proofGallery.innerHTML = "";
-      ela.evidence_files.forEach((ef) => {
-        proofGallery.appendChild(createEvidenceCard(ef, "ELA Anomaly Map", "ela"));
-      });
-      if (proofDiv) proofDiv.classList.remove("hidden");
+function initFindingsControls() {
+  document.getElementById("findings-detail-body")?.addEventListener("click", (event) => {
+    const run = event.target.closest("[data-run-technique]");
+    if (run) {
+      void runAnalysisSuite(run.dataset.runTechnique);
+      return;
     }
-  }
-
-  // 3. Keypoint Matching Proofs in Tab 7
-  const kp = analyses.keypoint;
-  if (kp && kp.evidence_files && kp.evidence_files.length > 0) {
-    const gallery = document.getElementById("keypoint-evidence-gallery");
-    if (gallery) {
-      gallery.innerHTML = "";
-      kp.evidence_files.forEach((ef) => {
-        gallery.appendChild(createEvidenceCard(ef, "ORB Match Map", "keypoint"));
-      });
+    const proof = event.target.closest("[data-evidence-index]");
+    if (proof) {
+      const entry = getDisplayedAnalysis(proof.dataset.evidenceTool);
+      const file = entry?.evidence_files[Number(proof.dataset.evidenceIndex)];
+      if (file) openLightbox(file.url, file.label || file.name, entry.label, file.name);
     }
-  }
-
-  // 4. Experimental Reference Residual Proofs in Tab 8
-  const prnu = analyses.prnu;
-  if (prnu && prnu.evidence_files && prnu.evidence_files.length > 0) {
-    const gallery = document.getElementById("prnu-evidence-gallery");
-    if (gallery) {
-      gallery.innerHTML = "";
-      prnu.evidence_files.forEach((ef) => {
-        gallery.appendChild(createEvidenceCard(ef, "High-Pass Reference Residual Map", "prnu"));
-      });
-    }
-  }
-
-  // 5. Shadow & Solar Proofs in Tab 9
-  const shadow = analyses.shadow;
-  if (shadow && shadow.evidence_files && shadow.evidence_files.length > 0) {
-    const gallery = document.getElementById("shadow-evidence-gallery");
-    if (gallery) {
-      gallery.innerHTML = "";
-      shadow.evidence_files.forEach((ef) => {
-        gallery.appendChild(createEvidenceCard(ef, "Shadow Geometry & Rose Plot", "shadow"));
-      });
-    }
-  }
-
-  // 6. Statistical & 2D FFT Proofs in Tab 10
-  const stat = analyses.statistical;
-  if (stat && stat.evidence_files && stat.evidence_files.length > 0) {
-    const gallery = document.getElementById("statistical-evidence-gallery");
-    if (gallery) {
-      gallery.innerHTML = "";
-      stat.evidence_files.forEach((ef) => {
-        gallery.appendChild(createEvidenceCard(ef, ef.category || "Statistical Analysis", "statistical"));
-      });
-    }
-  }
+  });
 }
 
 function renderSelectedTechniqueFindings(tabId) {
@@ -1863,19 +1610,19 @@ function renderSelectedTechniqueFindings(tabId) {
       key: "luminance",
       title: "Luminance Gradient",
       type: "interactive",
-      desc: "Approximates surface normal vectors from luminance derivatives. Real-world surfaces facing the same light source must exhibit coherent directional gradients.",
+      desc: "Shows the magnitude and direction of local brightness changes.",
     },
     "tab-noise": {
       key: "noise",
       title: "Noise Residual",
       type: "interactive",
-      desc: "Applies a 1D median filter to subtract underlying image structure, exposing sensor pattern noise. Spliced objects frequently exhibit inconsistent noise grain density.",
+      desc: "Subtracts a median-filtered image to highlight fine texture, edges and noise.",
     },
     "tab-ela": {
       key: "ela",
       title: "Error Level Analysis",
       type: "engine",
-      desc: "Resaves the image at calibrated quality levels to compute block-level compression error residuals. Modified regions display distinct error rates compared to original pixels.",
+      desc: "Shows pixel differences after JPEG recompression. Image detail, scaling and the browser encoder affect this preview.",
     },
     "tab-keypoint": {
       key: "keypoint",
@@ -1899,7 +1646,7 @@ function renderSelectedTechniqueFindings(tabId) {
       key: "statistical",
       title: "Statistical & 2D FFT",
       type: "engine",
-      desc: "Computes 2D Fast Fourier Transform (FFT) frequency spectrum, PCA color-space noise floor (PC3), JPEG 8×8 Block Artifact Grid (BAG), multi-quality JPEG Ghost detection, and LSB Bit-Plane 0 pairs-of-values χ² steganography test.",
+      desc: "Computes 2D Fast Fourier Transform (FFT) frequency spectrum, RGB principal component (PC3), JPEG 8×8 Block Artifact Grid (BAG), JPEG recompression minima, and a least-significant-bit pairs-of-values statistic.",
     },
     "tab-export": {
       key: "export",
@@ -1918,7 +1665,8 @@ function renderSelectedTechniqueFindings(tabId) {
   if (currentTab === "tab-keypoint" && document.getElementById("keypoint-mode")?.value === "pairwise") {
     tech = {
       ...tech,
-      title: "Pairwise ORB Image Matching",
+      key: "keypoint-pairwise",
+      title: "Pairwise ORB image matching",
       desc: "Compares ORB descriptors between the selected target and reference image. Candidate matches are exploratory and do not verify shared geometry or authenticity.",
     };
   }
@@ -1931,11 +1679,6 @@ function renderSelectedTechniqueFindings(tabId) {
       badgeEl.textContent = state.currentImage ? "Active Case" : "Empty Case";
       badgeEl.className = `text-[10px] px-2 py-0.5 rounded font-mono ${state.currentImage ? "badge-clean" : "badge-neutral"}`;
     }
-    const triageMount = document.getElementById("executive-triage-mount");
-    if (triageMount && state.analysisResults?.analyses) {
-      triageMount.classList.remove("hidden");
-      renderExecutiveTriageCard();
-    }
     const targetsCount = state.sessionImages.filter((img) => img.role === "suspect").length;
     const refCount = state.sessionImages.length - targetsCount;
     bodyEl.innerHTML = `
@@ -1946,10 +1689,6 @@ function renderSelectedTechniqueFindings(tabId) {
           <div class="flex justify-between border-b border-white/5 py-1">
             <span class="text-zinc-500">Active Target:</span>
             <span class="text-zinc-200 truncate max-w-[150px]">${state.currentImage ? escapeHtml(state.currentImage.filename) : "None"}</span>
-          </div>
-          <div class="flex justify-between border-b border-white/5 py-1">
-            <span class="text-zinc-500">Session ID:</span>
-            <span class="text-zinc-200">${escapeHtml(state.sessionId || "local-case")}</span>
           </div>
           <div class="flex justify-between border-b border-white/5 py-1">
             <span class="text-zinc-500">Case Images:</span>
@@ -1965,206 +1704,51 @@ function renderSelectedTechniqueFindings(tabId) {
     return;
   }
 
-  // Case 1: Engine Technique (Metadata, ELA, Keypoint, Reference Residuals, Shadow, Statistical)
   if (tech.type === "engine") {
-    const selectedPairwise = tech.key === "keypoint" && document.getElementById("keypoint-mode")?.value === "pairwise";
-    const targetDimensions = state.currentImage?.inspection?.metadata?.dimensions;
-    const hasPairwiseReference = Boolean(state.keypointReferenceId && state.sessionImages.some((item) => item.id === state.keypointReferenceId && item.role === "compare"));
-    const hasResidualReference = Boolean(targetDimensions && state.sessionImages.some((item) => {
-      const dimensions = item.inspection?.metadata?.dimensions;
-      return item.role === "prnu" && dimensions?.width === targetDimensions.width && dimensions?.height === targetDimensions.height;
-    }));
-    const runDisabled = !state.currentImage || (selectedPairwise && !hasPairwiseReference) || (tech.key === "prnu" && !hasResidualReference);
-    let analysis = state.analysisResults?.analyses?.[tech.key];
-    if (tech.key === "keypoint" && analysis) {
-      if (selectedPairwise !== (analysis.metrics?.mode === "pairwise")) analysis = null;
-    }
-
-    if (!analysis) {
-      if (badgeEl) {
-        badgeEl.textContent = !state.currentImage ? "No target" : runDisabled ? "Needs input" : "Awaiting Run";
-        badgeEl.className = "text-[10px] px-2 py-0.5 rounded font-mono bg-[#202024] text-zinc-400";
-      }
-
-      const runGuidance = !state.currentImage
-        ? "Choose a target image to begin."
-        : tech.key === "prnu"
-          ? "Add at least one reference image with the target’s dimensions."
-          : selectedPairwise
-            ? "Add a comparison image, then run pairwise matching from this panel."
-            : "This analysis runs automatically when you select a target image. Use the button above to rerun it.";
-
-      bodyEl.innerHTML = `
-        <div class="findings-detail-card">
-          <div class="findings-card-title">Technique Overview</div>
-          <p class="text-xs text-zinc-300 leading-relaxed">${escapeHtml(tech.desc)}</p>
-          <div class="pt-2">
-            <button class="findings-btn-run" onclick="runSingleTechnique('${tech.key}', event)" ${runDisabled ? "disabled" : ""}>
-              <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
-              <span>Run ${escapeHtml(tech.title)}</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="findings-detail-card">
-          <div class="findings-card-title">Inspection Target</div>
-          <div class="text-xs font-mono text-zinc-300 truncate">${state.currentImage ? escapeHtml(state.currentImage.filename) : "No image selected"}</div>
-          <div class="text-[10px] text-zinc-500 font-mono mt-1">${escapeHtml(runGuidance)}</div>
-        </div>
-      `;
-      return;
-    }
-
-    // Engine HAS run! Render deep technical telemetry & findings
-    let badgeClass = "badge-neutral";
-    if (analysis.is_positive) {
-      badgeClass = "badge-positive";
-    } else if (
-      analysis.verdict === "NO_TAMPER_SIGNAL" ||
-      analysis.verdict === "CONSISTENT" ||
-      analysis.verdict === "SAME_SOURCE" ||
-      analysis.verdict === "NORMAL_STATISTICS"
-    ) {
-      badgeClass = "badge-clean";
-    } else if (analysis.verdict === "INCONCLUSIVE" || analysis.verdict === "INSUFFICIENT_REFERENCE") {
-      badgeClass = "badge-neutral";
-    } else {
-      badgeClass = "badge-warning";
-    }
-
+    const analysis = getDisplayedAnalysis(tech.key);
+    const pending = state.analysisJob?.key === tech.key;
+    const referencesRequired = tech.key === "keypoint-pairwise" || tech.key === "prnu";
+    const hasReferences = tech.key === "keypoint-pairwise" ? Boolean(state.keypointReferenceId)
+      : matchingResidualReferences(state.currentImage, state.sessionImages).length > 0;
+    const cannotRun = !state.currentImage || Boolean(state.analysisJob) || state.intakeBusy || (referencesRequired && !hasReferences);
+    const status = pending ? "Running" : analysis ? statusLabels[analysis.status]
+      : !state.currentImage ? "No target" : referencesRequired && !hasReferences ? "Needs input" : "Ready";
     if (badgeEl) {
-      badgeEl.textContent = analysis.verdict;
-      badgeEl.className = `text-[10px] px-2 py-0.5 rounded font-mono ${badgeClass}`;
+      badgeEl.textContent = status;
+      badgeEl.className = `text-xs px-2 py-0.5 rounded ${analysis?.status === "error" ? "badge-warning" : "badge-neutral"}`;
     }
-
-    // Build metric boxes
-    const metricsHtml = `
-      <div class="findings-metric-grid">
-        <div class="findings-metric-box">
-          <span class="findings-metric-label">Verdict</span>
-          <span class="findings-metric-value ${analysis.is_positive ? "text-rose-400 font-bold" : "text-zinc-200"}">${escapeHtml(analysis.verdict)}</span>
-        </div>
-        <div class="findings-metric-box">
-          <span class="findings-metric-label">Confidence</span>
-          <span class="findings-metric-value text-zinc-300 capitalize">${escapeHtml(analysis.confidence || "normal")}</span>
-        </div>
-        <div class="findings-metric-box">
-          <span class="findings-metric-label">Execution Time</span>
-          <span class="findings-metric-value text-zinc-300">${analysis.seconds ? analysis.seconds + "s" : "< 1s"}</span>
-        </div>
-        <div class="findings-metric-box">
-          <span class="findings-metric-label">Signal Status</span>
-          <span class="findings-metric-value ${analysis.is_positive ? "text-rose-400" : "text-emerald-400"}">${analysis.is_positive ? "Tamper Signal" : "Clean / Consistent"}</span>
-        </div>
-      </div>
-    `;
-
-    // Build findings bullets
-    const findingsList = (analysis.findings && analysis.findings.length > 0)
-      ? analysis.findings.map((f) => `<div class="findings-bullet-item ${analysis.is_positive ? "positive" : ""}">${escapeHtml(f)}</div>`).join("")
-      : `<div class="text-xs text-zinc-500 font-mono">No localized anomalies or tampering indicators detected.</div>`;
-
-    // Build limitations bullets
-    const limitationsList = (analysis.limitations && analysis.limitations.length > 0)
-      ? analysis.limitations.map((l) => `<div class="findings-bullet-item">${escapeHtml(l)}</div>`).join("")
-      : `<div class="text-xs text-zinc-500 font-mono">Standard forensic tolerance applied.</div>`;
-
-    // Build proof thumbnails
-    let proofsHtml = "";
-    if (analysis.evidence_files && analysis.evidence_files.length > 0) {
-      proofsHtml = `
-        <div class="findings-detail-card">
-          <div class="findings-card-title">
-            <span>Evidence Proofs (${analysis.evidence_files.length})</span>
-            <span class="text-[9px] text-zinc-500">Click to enlarge</span>
-          </div>
-          <div class="findings-proof-grid">
-            ${analysis.evidence_files.map((ef) => `
-              <div class="findings-proof-thumb-card" onclick="openLightbox('${ef.url}', '${escapeHtml(ef.name)}', '${escapeHtml(tech.title)}')">
-                <img src="${ef.url}" alt="${escapeHtml(ef.name)}" class="findings-proof-thumb-img" />
-                <span class="findings-proof-thumb-title" title="${escapeHtml(ef.name)}">${escapeHtml(ef.name)}</span>
-              </div>
-            `).join("")}
-          </div>
-        </div>
-      `;
-    }
-
-    let subMetricsHtml = "";
-    if (tech.key === "statistical" && analysis.metrics) {
-      const m = analysis.metrics;
-      subMetricsHtml = `
-        <div class="findings-detail-card">
-          <div class="findings-card-title">Statistical Sub-Engine Readouts</div>
-          <div class="grid grid-cols-2 gap-2 text-[11px] font-mono">
-            <div class="p-2 rounded bg-black/30 border border-white/5">
-              <span class="text-zinc-500 block text-[10px]">2D FFT Spikes</span>
-              <span class="font-bold ${m.fft?.periodic_peaks_detected ? "text-amber-400" : "text-zinc-300"}">${m.fft?.spike_count ?? 0} peaks</span>
-            </div>
-            <div class="p-2 rounded bg-black/30 border border-white/5">
-              <span class="text-zinc-500 block text-[10px]">BAG Phase Mismatch</span>
-              <span class="font-bold ${m.bag?.mismatched_blocks_pct > 15 ? "text-amber-400" : "text-zinc-300"}">${m.bag?.mismatched_blocks_pct !== undefined ? m.bag.mismatched_blocks_pct.toFixed(1) + "%" : "0.0%"}</span>
-            </div>
-            <div class="p-2 rounded bg-black/30 border border-white/5">
-              <span class="text-zinc-500 block text-[10px]">JPEG Ghost Foreign Q</span>
-              <span class="font-bold ${m.ghost?.foreign_cluster_detected ? "text-rose-400" : "text-zinc-300"}">${m.ghost?.foreign_cluster_detected ? `~Q${m.ghost.foreign_quality} (${m.ghost.largest_cluster} blks)` : "None"}</span>
-            </div>
-            <div class="p-2 rounded bg-black/30 border border-white/5">
-              <span class="text-zinc-500 block text-[10px]">LSB χ²/dof Stego</span>
-              <span class="font-bold ${m.lsb?.stego_anomaly ? "text-rose-400" : "text-emerald-400"}">${m.lsb?.chi_per_dof !== undefined ? m.lsb.chi_per_dof.toFixed(2) : "N/A"} ${m.lsb?.stego_anomaly ? "(ALERT)" : "(Normal)"}</span>
-            </div>
-          </div>
-        </div>
-      `;
-    } else if (tech.key === "keypoint" && analysis.metrics) {
-      const m = analysis.metrics;
-      subMetricsHtml = `
-        <div class="findings-detail-card">
-          <div class="findings-card-title">Spatial Copy-Move Readouts</div>
-          <div class="grid grid-cols-2 gap-2 text-[11px] font-mono">
-            <div class="p-2 rounded bg-black/30 border border-white/5">
-              <span class="text-zinc-500 block text-[10px]">Matched Clone Pairs</span>
-              <span class="font-bold ${m.matched_pairs >= 30 ? "text-rose-400" : "text-zinc-300"}">${m.matched_pairs ?? 0}</span>
-            </div>
-            <div class="p-2 rounded bg-black/30 border border-white/5">
-              <span class="text-zinc-500 block text-[10px]">Displacement Clusters</span>
-              <span class="font-bold ${m.clusters?.length > 0 ? "text-amber-400" : "text-zinc-300"}">${m.clusters?.length ?? 0}</span>
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
+    const list = (items) => items.map((item) => `<li>${escapeHtml(item)}</li>`).join("");
     bodyEl.innerHTML = `
       <div class="findings-detail-card">
-        <div class="findings-card-title">Executive Telemetry</div>
-        ${metricsHtml}
-      </div>
-
-      ${subMetricsHtml}
-
-      <div class="findings-detail-card">
-        <div class="findings-card-title">Technical Findings</div>
-        <div class="findings-bullet-list">
-          ${findingsList}
+        <p class="text-xs text-zinc-300 leading-relaxed">${escapeHtml(tech.desc)}</p>
+        ${analysis ? `<p class="text-xs text-zinc-400 mt-2">${statusLabels[analysis.status]} in ${analysis.seconds.toFixed(2)} s</p>` : ""}
+        <div class="pt-2">
+          <button type="button" class="findings-btn-run" data-run-technique="${tech.key}" ${cannotRun ? "disabled" : ""}>
+            ${analysis ? "Run again" : "Run analysis"}
+          </button>
         </div>
       </div>
-
-      <div class="findings-detail-card">
-        <div class="findings-card-title">Methodology & Limitations</div>
-        <div class="findings-bullet-list">
-          ${limitationsList}
-        </div>
-      </div>
-
-      ${proofsHtml}
-
-      <div class="pt-1">
-        <button class="findings-btn-run" onclick="runSingleTechnique('${tech.key}', event)" ${runDisabled ? "disabled" : ""}>
-          <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20"></polygon></svg>
-          <span>Re-analyze ${escapeHtml(tech.title)}</span>
-        </button>
-      </div>
+      ${analysis?.findings.length ? `
+        <div class="findings-detail-card">
+          <h3 class="findings-card-title">Results</h3>
+          <ul class="text-xs text-zinc-300 space-y-2 list-disc pl-4">${list(analysis.findings)}</ul>
+        </div>` : ""}
+      ${analysis?.limitations.length ? `
+        <div class="findings-detail-card">
+          <h3 class="findings-card-title">Method limits</h3>
+          <ul class="text-xs text-zinc-300 space-y-2 list-disc pl-4">${list(analysis.limitations)}</ul>
+        </div>` : ""}
+      ${analysis?.evidence_files.length ? `
+        <div class="findings-detail-card">
+          <h3 class="findings-card-title">Evidence images</h3>
+          <div class="findings-proof-grid">
+            ${analysis.evidence_files.map(({ url, name, label }, index) => `
+              <button type="button" class="findings-proof-thumb-card" data-evidence-tool="${tech.key}" data-evidence-index="${index}">
+                <img src="${escapeHtml(url)}" alt="" class="findings-proof-thumb-img" loading="lazy">
+                <span class="findings-proof-thumb-title" title="${escapeHtml(label || name)}">${escapeHtml(label || name)}</span>
+              </button>`).join("")}
+          </div>
+        </div>` : ""}
     `;
     return;
   }
@@ -2172,7 +1756,7 @@ function renderSelectedTechniqueFindings(tabId) {
   // Case 2: Interactive Canvas Tool (Magnifier, Level Sweep, Luminance, Noise)
   if (tech.type === "interactive") {
     if (badgeEl) {
-      badgeEl.textContent = "Live Inspection";
+      badgeEl.textContent = state.currentImage ? "Live inspection" : "No target";
       badgeEl.className = "text-[10px] px-2 py-0.5 rounded font-mono bg-[#202024] text-zinc-300";
     }
 
@@ -2186,15 +1770,11 @@ function renderSelectedTechniqueFindings(tabId) {
           </div>
           <div class="findings-metric-box">
             <span class="findings-metric-label">Filter Mode</span>
-            <span id="findings-telemetry-mag-filter" class="findings-metric-value text-zinc-300 capitalize">${escapeHtml(state.magnifierEnhancement)}</span>
+            <span id="findings-telemetry-mag-filter" class="findings-metric-value text-zinc-300">${escapeHtml(document.getElementById("magnifier-enhancement-select").selectedOptions[0].text)}</span>
           </div>
           <div class="findings-metric-box">
             <span class="findings-metric-label">Loupe Lock</span>
-            <span id="findings-telemetry-mag-lock" class="findings-metric-value ${state.magnifierLocked ? "text-amber-400 font-bold" : "text-zinc-400"}">${state.magnifierLocked ? "LOCKED (L)" : "UNLOCKED"}</span>
-          </div>
-          <div class="findings-metric-box">
-            <span class="findings-metric-label">Loupe Diameter</span>
-            <span class="findings-metric-value text-zinc-300">240 px</span>
+            <span id="findings-telemetry-mag-lock" class="findings-metric-value text-zinc-300">${state.magnifierLocked ? "Locked" : "Follows pointer"}</span>
           </div>
         </div>
       `;
@@ -2219,8 +1799,8 @@ function renderSelectedTechniqueFindings(tabId) {
             <span id="findings-telemetry-lum-gain" class="findings-metric-value text-white">${state.luminanceIntensity.toFixed(1)}×</span>
           </div>
           <div class="findings-metric-box">
-            <span class="findings-metric-label">Sobel Kernel</span>
-            <span class="findings-metric-value text-zinc-300">3×3 Convolution</span>
+            <span class="findings-metric-label">Gradient method</span>
+            <span class="findings-metric-value text-zinc-300">Central differences</span>
           </div>
         </div>
       `;
@@ -2254,8 +1834,8 @@ function renderSelectedTechniqueFindings(tabId) {
         <div class="findings-card-title">Interactive Controls</div>
         <div class="text-[11px] text-zinc-400 space-y-1.5">
           <div>• Use the sub-toolbar at the top of the canvas to adjust sensitivity.</div>
-          <div>• Click <strong class="text-white">Compare ↔</strong> in the top-right of the workspace to wipe against the original image.</div>
-          ${tech.key === "magnifier" ? `<div>• Press <kbd class="px-1 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-white font-mono text-[10px]">L</kbd> to lock or unlock the floating loupe on a specific point of interest.</div>` : ""}
+          ${tech.key !== "magnifier" ? `<div>• Use <strong class="text-white">Compare</strong> to inspect the preview alongside the original.</div>` : ""}
+          ${tech.key === "magnifier" ? `<div>• Use <strong class="text-white">Lock position</strong> to keep the loupe over a selected pixel.</div>` : ""}
         </div>
       </div>
     `;
@@ -2279,70 +1859,52 @@ function renderSelectedTechniqueFindings(tabId) {
       <div class="findings-detail-card">
         <div class="findings-card-title">Included Artifacts</div>
         <div class="text-xs text-zinc-400 space-y-1 font-mono">
-          <div>✓ Multi-engine forensic verdicts & confidence</div>
-          <div>✓ Technical findings & detection limitations</div>
-          <div>✓ Hash signatures & provenance audit logs</div>
-          <div>✓ Contact sheet & proof references</div>
+          <div>Tool results and limits</div>
+          <div>Original-file digests</div>
+          <div>Evidence image names and reference digests</div>
         </div>
       </div>
     `;
   }
 }
 
-function createEvidenceCard(ef, category, toolKey) {
-  const div = document.createElement("div");
-  div.className = "rounded-lg border border-white/10 bg-[#101014] p-3 hover:border-zinc-700 transition flex flex-col justify-between";
-  const displayName = ef.label || ef.name;
-  const safeName = escapeHtml(displayName);
-  const safeFile = escapeHtml(ef.name);
-  const safeUrl = ef.url;
-  const safeCat = escapeHtml(category);
-
-  div.innerHTML = `
-    <div>
-      <div class="flex items-center justify-between mb-2">
-        <span class="text-xs font-mono font-medium text-zinc-300 truncate max-w-[180px]" title="${safeFile}">${safeName}</span>
-        <button class="text-[11px] text-zinc-400 hover:text-white font-mono transition" onclick="compareProofWithOriginal('${safeUrl}', '${safeName}', '${toolKey}')">Compare ↔</button>
-      </div>
-      <img src="${safeUrl}" alt="${safeName}" class="w-full h-44 object-contain rounded bg-black/40 border border-white/10 mb-2 hover:scale-[1.01] transition cursor-pointer" onclick="openLightbox('${safeUrl}', '${safeName}', '${safeCat}')" />
-    </div>
-    <div class="text-[10px] text-zinc-500 font-mono flex items-center justify-between">
-      <span>${safeCat}</span>
-      <div class="flex items-center gap-2">
-        <button class="text-zinc-400 hover:text-white hover:underline" onclick="openLightbox('${safeUrl}', '${safeName}', '${safeCat}')">Enlarge ⤢</button>
-        <a href="${safeUrl}" download="${safeFile}" class="hover:text-zinc-300 transition">Download ↓</a>
-      </div>
-    </div>
-  `;
-  return div;
-}
-
-function compareProofWithOriginal(proofUrl, label, toolKey) {
-  if (!state.currentImage) return;
-
-  const compareMount = document.getElementById(`compare-mount-${toolKey}`);
-  const toolContent = document.getElementById(`tool-content-${toolKey}`);
-  const btn = document.querySelector(`.btn-toggle-compare[data-tool="${toolKey}"]`);
-
-  if (compareMount && toolContent) {
-    toolContent.classList.add("hidden");
-    compareMount.classList.remove("hidden");
-
-    let slider = state.activeSliders[toolKey];
-    if (!slider) {
-      slider = new window.ComparisonSlider(`compare-mount-${toolKey}`);
-      state.activeSliders[toolKey] = slider;
-    }
-    slider.setImages(state.currentImage.image_url, proofUrl, label);
-    slider.setPosition(50);
-    state.comparingTools.add(toolKey);
-
-    if (btn) {
-      btn.classList.add("active");
-      const span = btn.querySelector("span");
-      if (span) span.textContent = "Exit Compare ✕";
-    }
+function createEvidenceCard(file, category, tool) {
+  const card = document.createElement("article");
+  card.className = "rounded-lg border border-white/10 bg-[#101014] p-3 flex flex-col gap-2 min-w-0";
+  const title = document.createElement("h3");
+  title.className = "text-sm font-medium text-zinc-200";
+  title.textContent = file.label || file.name;
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "block w-full rounded bg-black/40 border border-white/10";
+  open.setAttribute("aria-label", `Enlarge ${title.textContent}`);
+  const img = document.createElement("img");
+  img.src = file.url;
+  img.alt = "";
+  img.loading = "lazy";
+  img.className = "w-full h-44 object-contain";
+  open.append(img);
+  open.addEventListener("click", () => openLightbox(file.url, title.textContent, category, file.name));
+  const actions = document.createElement("div");
+  actions.className = "flex flex-wrap items-center gap-3 text-xs text-zinc-300";
+  if (file.comparable && document.getElementById(`compare-mount-${tool}`)) {
+    const compare = document.createElement("button");
+    compare.type = "button";
+    compare.textContent = "Compare";
+    compare.addEventListener("click", () => {
+      setToolComparison(tool, file);
+      document.querySelector(`.btn-toggle-compare[data-tool="${tool}"]`)?.focus();
+    });
+    actions.append(compare);
   }
+  const download = document.createElement("a");
+  download.href = file.url;
+  download.download = file.name;
+  download.textContent = "Download";
+  download.setAttribute("aria-label", `Download ${title.textContent}`);
+  actions.append(download);
+  card.append(title, open, actions);
+  return card;
 }
 
 // ---------------------------------------------------------------------------
@@ -2355,13 +1917,13 @@ function renderQuickMetadata(meta) {
 
   container.innerHTML = "";
   const rows = [
-    ["Capture Device / Camera", meta.camera || "Not recorded in EXIF"],
-    ["Editing Software Tag", meta.software || "None declared"],
-    ["Date / Time Original", meta.date_original || "Absent"],
-    ["Date / Time Modified", meta.date_modified || "Absent"],
+    ["Capture Device / Camera", escapeHtml(meta.camera || "Not recorded in Exif")],
+    ["Editing Software Tag", escapeHtml(meta.software || "None declared")],
+    ["Date / Time Original", escapeHtml(meta.date_original || "Absent")],
+    ["Date / Time Modified", escapeHtml(meta.date_modified || "Absent")],
     ["GPS Coordinates", meta.has_gps ? `<span class="text-emerald-400 font-mono">${escapeHtml(meta.gps.formatted)}</span>` : "No GPS geotags"],
-    ["Image Dimensions", meta.dimensions ? `${meta.dimensions.width} × ${meta.dimensions.height} px (${meta.dimensions.channels} ch)` : "-"],
-    ["File Size", meta.size_bytes ? `${(meta.size_bytes / 1024).toFixed(1)} KB` : "-"],
+    ["Image Dimensions", meta.dimensions ? `${meta.dimensions.width} × ${meta.dimensions.height} px` : "-"],
+    ["File Size", meta.size_bytes ? `${(meta.size_bytes / 1024).toFixed(1)} KiB` : "-"],
   ];
 
   // Sprint 1 additions
@@ -2375,30 +1937,32 @@ function renderQuickMetadata(meta) {
 
   if (meta.trailing_bytes > 0) {
     const desc = meta.trailing_payload_type ? ` (${escapeHtml(meta.trailing_payload_type)})` : "";
-    rows.push(["Trailing Payload (EOI)", `<span class="text-rose-400 font-mono font-semibold">${meta.trailing_bytes.toLocaleString()} bytes${desc}</span>`]);
-  } else if (meta.jpeg_structure?.is_jpeg) {
-    rows.push(["Trailing Payload (EOI)", `<span class="text-emerald-400 font-mono">Clean (0 bytes past EOI)</span>`]);
+    rows.push(["Bytes after image terminator", `<span class="text-amber-300 font-mono">${meta.trailing_bytes.toLocaleString()} bytes${desc}</span>`]);
+  } else if (meta.image_end_found === true) {
+    rows.push(["Bytes after image terminator", "0 bytes"]);
   }
+  if (meta.structure_warning) rows.push(["Container parsing", escapeHtml(meta.structure_warning)]);
+  if (meta.parser_warning) rows.push(["Metadata parsing", escapeHtml(meta.parser_warning)]);
 
   if (meta.c2pa_present) {
     const c2 = meta.c2pa_details || {};
-    rows.push(["Content Credentials", `<span class="text-emerald-400 font-mono">C2PA Manifest Present (${c2.segments || 1} seg)</span>`]);
+    rows.push(["Content Credentials", `<span class="text-emerald-400 font-mono">C2PA manifest store, unverified (${c2.segments || 1} seg)</span>`]);
   }
 
   if (meta.ai_provenance && meta.ai_provenance.length > 0) {
     const aiLabels = meta.ai_provenance.map(a => `${a.label} (${a.source})`).join(", ");
-    rows.push(["AI Generation Provenance", `<span class="text-amber-300 font-mono font-semibold">${escapeHtml(aiLabels)}</span>`]);
+    rows.push(["Generation-related metadata", `<span class="text-amber-300 font-mono font-semibold">${escapeHtml(aiLabels)}</span>`]);
   }
 
   if (meta.thumbnail_present) {
-    rows.push(["Embedded Hardware Thumbnail", `<span class="text-zinc-200 font-mono">Present (${Math.round((meta.thumbnail_bytes || 0) / 1024)} KB)</span>`]);
+    rows.push(["Embedded Exif thumbnail", `<span class="text-zinc-200 font-mono">Present (${(meta.thumbnail_bytes || 0).toLocaleString()} bytes)</span>`]);
   }
 
   rows.forEach(([k, v]) => {
     const tr = document.createElement("tr");
     tr.className = "border-b border-zinc-800/40 text-xs";
     tr.innerHTML = `
-      <td class="py-2.5 px-3 font-medium text-zinc-400">${k}</td>
+      <th scope="row" class="py-2.5 px-3 text-left font-medium text-zinc-400">${k}</th>
       <td class="py-2.5 px-3 text-zinc-200 font-mono">${v}</td>
     `;
     container.appendChild(tr);
@@ -2508,60 +2072,6 @@ function renderExportTab(results) {
 // 10. Utilities & Lightbox
 // ---------------------------------------------------------------------------
 
-function resetResultsView() {
-  const sidebarList = document.getElementById("sidebar-findings-list");
-  const findingsBadge = document.getElementById("findings-count-badge");
-  const overallBanner = document.getElementById("overall-verdict-banner");
-
-  if (sidebarList) {
-    renderSummaryMatrix({});
-  }
-  if (findingsBadge) {
-    findingsBadge.textContent = "0 alerts";
-    findingsBadge.className = "text-[10px] px-2 py-0.5 rounded bg-[#202024] text-zinc-400 font-mono";
-  }
-  if (overallBanner) {
-    overallBanner.className = "p-3 rounded-lg bg-[#18181b] border border-white/10 text-zinc-400 text-xs";
-    overallBanner.innerHTML = `
-      <div class="font-medium flex items-center gap-1.5">
-        <span class="w-1.5 h-1.5 rounded-full bg-zinc-500"></span>
-        <span>Awaiting analysis</span>
-      </div>
-      <div class="text-[10px] text-zinc-500 mt-1">Select an image and run the available browser analysis.</div>
-    `;
-  }
-
-  document.getElementById("metadata-proof-container")?.classList.add("hidden");
-  document.getElementById("metadata-proof-gallery")?.replaceChildren();
-  document.getElementById("ela-evidence-proof")?.classList.add("hidden");
-  document.getElementById("ela-proof-gallery")?.replaceChildren();
-
-  const resetGallery = (id, message) => {
-    const gallery = document.getElementById(id);
-    if (!gallery) return;
-    const empty = document.createElement("div");
-    empty.className = "p-8 text-center text-xs font-mono text-zinc-500 col-span-full";
-    empty.textContent = message;
-    gallery.replaceChildren(empty);
-  };
-  const pairwise = document.getElementById("keypoint-mode")?.value === "pairwise";
-  resetGallery("keypoint-evidence-gallery", pairwise
-    ? "Add a comparison image and run pairwise matching."
-    : "Copy-move candidates appear after the automatic image analysis completes.");
-  resetGallery("prnu-evidence-gallery", state.currentImage
-    ? "Run the reference comparison to generate a residual map."
-    : "Add a target image and dimension-matched references to compare.");
-  resetGallery("shadow-evidence-gallery", "Shadow geometry evidence appears after image analysis completes.");
-  resetGallery("statistical-evidence-gallery", "Descriptive statistics appear after image analysis completes.");
-  const triageMount = document.getElementById("executive-triage-mount");
-  if (triageMount) {
-    triageMount.classList.add("hidden");
-    triageMount.innerHTML = "";
-  }
-  renderExportTab(null);
-  updateLeftSidebarAlerts({});
-}
-
 function setLoadingState(isLoading, message = "") {
   const overlay = document.getElementById("global-loading-overlay");
   const msgEl = document.getElementById("loading-message");
@@ -2575,12 +2085,11 @@ function setLoadingState(isLoading, message = "") {
 }
 
 function escapeHtml(str) {
-  if (!str) return "";
-  return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return String(str ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 function downloadFile(filename, content) {
-  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+  const blob = new Blob([content], { type: filename.endsWith(".json") ? "application/json" : "text/markdown;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -2588,147 +2097,59 @@ function downloadFile(filename, content) {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function openLightbox(imgUrl, title, subtitle = "") {
-  const lb = document.getElementById("evidence-lightbox");
-  const lbImg = document.getElementById("lightbox-img");
-  const lbTitle = document.getElementById("lightbox-title");
-  const lbSubtitle = document.getElementById("lightbox-subtitle");
-  const lbDownload = document.getElementById("lightbox-download-btn");
-
-  if (!lb || !lbImg) return;
-
-  lbImg.src = imgUrl;
-  if (lbTitle) lbTitle.textContent = title;
-  if (lbSubtitle) lbSubtitle.textContent = subtitle;
-  if (lbDownload) {
-    lbDownload.href = imgUrl;
-    lbDownload.download = title || "evidence_proof.png";
-  }
-
-  lb.classList.remove("hidden");
+function openLightbox(imgUrl, title, subtitle, filename) {
+  const dialog = document.getElementById("evidence-lightbox");
+  if (!dialog) return;
+  const image = document.getElementById("lightbox-img");
+  image.src = imgUrl;
+  image.alt = title;
+  document.getElementById("lightbox-title").textContent = title;
+  document.getElementById("lightbox-subtitle").textContent = subtitle;
+  const download = document.getElementById("lightbox-download-btn");
+  download.href = imgUrl;
+  download.download = filename;
+  if (!dialog.open) dialog.showModal();
 }
 
-function closeLightbox() {
-  const lb = document.getElementById("evidence-lightbox");
-  if (lb) lb.classList.add("hidden");
+function closeLightbox(files) {
+  const dialog = document.getElementById("evidence-lightbox");
+  if (!dialog?.open || (files && !files.some(({ url }) => document.getElementById("lightbox-img").src === url))) return;
+  dialog.close();
 }
 
 function initLightbox() {
-  const closeBtn = document.getElementById("lightbox-close-btn");
-  if (closeBtn) closeBtn.onclick = closeLightbox;
-
-  const lb = document.getElementById("evidence-lightbox");
-  if (lb) {
-    lb.addEventListener("click", (e) => {
-      if (e.target === lb) closeLightbox();
-    });
-  }
-}
-
-function initKeyboardShortcuts() {
-  document.addEventListener("keydown", (e) => {
-    if ((e.key === "l" || e.key === "L") && state.activeTab === "tab-magnifier") {
-      toggleMagnifierLock();
-    } else if (e.key === "Escape") {
-      closeLightbox();
-    }
+  const dialog = document.getElementById("evidence-lightbox");
+  dialog?.addEventListener("close", () => {
+    document.getElementById("lightbox-img").removeAttribute("src");
+    document.getElementById("lightbox-download-btn").removeAttribute("href");
   });
 }
 
-function renderExecutiveTriage(triage, analyses) {
+function renderExecutiveTriage(triage) {
   const mount = document.getElementById("executive-triage-mount");
   if (!mount) return;
-
+  mount.classList.toggle("hidden", !triage || state.activeTab !== "tab-case");
   if (!triage) {
-    mount.classList.add("hidden");
-    mount.innerHTML = "";
+    mount.replaceChildren();
     return;
   }
-
-  mount.classList.remove("hidden");
-
-  let meterBg = "bg-emerald-500";
-  if (triage.score >= 70) meterBg = "bg-rose-500";
-  else if (triage.score >= 40) meterBg = "bg-amber-500";
-
-  const anomalyPills = (triage.anomalies || []).map((a) => {
-    const isCrit = a.severity === "critical";
-    const pillBorder = isCrit ? "border-rose-500/40 bg-rose-500/10 text-rose-300" : "border-amber-500/40 bg-amber-500/10 text-amber-300";
-    return `
-      <div class="flex items-start gap-1.5 p-1.5 rounded text-[11px] font-mono border ${pillBorder}">
-        <span class="font-bold uppercase tracking-wider ${isCrit ? "text-rose-400" : "text-amber-400"}">[${escapeHtml(a.severity.substring(0, 4))}]</span>
-        <div class="flex-1 min-w-0">
-          <div class="font-medium text-white truncate">${escapeHtml(a.label)}</div>
-          <div class="text-[10px] text-zinc-400 line-clamp-2">${escapeHtml(a.description)}</div>
-        </div>
-      </div>
-    `;
-  }).join("");
-
+  const count = triage.observations.length;
   mount.innerHTML = `
-    <div class="findings-detail-card bg-[#141418] border border-white/10 p-2.5 rounded-lg mb-2">
-      <div class="flex items-center justify-between mb-2">
-        <span class="text-[10px] font-mono font-medium text-zinc-400 uppercase tracking-wider">Forensic Triage</span>
-        <span class="text-[10px] px-2 py-0.5 rounded font-mono font-semibold border ${triage.badgeColor}">${escapeHtml(triage.badgeText)}</span>
-      </div>
-
-      <!-- Severity Meter -->
-      <div class="mb-2.5">
-        <div class="flex items-center justify-between text-[11px] font-mono mb-1">
-          <span class="text-zinc-400">Tamper Risk Score</span>
-          <span class="font-bold text-white">${triage.score}%</span>
-        </div>
-        <div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
-          <div class="h-full ${meterBg} transition-all duration-500 rounded-full" style="width: ${triage.score}%"></div>
-        </div>
-      </div>
-
-      <!-- Discrepancy & Corroboration Summary -->
-      <div class="flex items-center justify-between text-[10px] font-mono text-zinc-400 border-t border-white/10 pt-2 mb-2">
-        <span class="flex items-center gap-1">
-          <span class="w-2 h-2 rounded-full ${triage.criticalCount > 0 ? "bg-rose-500" : "bg-zinc-600"}"></span>
-          <span>${triage.criticalCount} Critical</span>
-        </span>
-        <span class="flex items-center gap-1">
-          <span class="w-2 h-2 rounded-full ${triage.warningCount > 0 ? "bg-amber-500" : "bg-zinc-600"}"></span>
-          <span>${triage.warningCount} Warning</span>
-        </span>
-        <span class="flex items-center gap-1">
-          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-          <span>${triage.cleanSignals?.length || 0} Clean</span>
-        </span>
-      </div>
-
-      <!-- Anomaly List or Clean State -->
-      <div class="space-y-1.5">
-        ${triage.anomalies?.length > 0 ? anomalyPills : `
-          <div class="p-2 rounded bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-300 font-mono">
-            ✓ Container, EXIF, and statistical engines show no cross-engine tampering discrepancies.
-          </div>
-        `}
-      </div>
-    </div>
+    <section class="findings-detail-card">
+      <h3 class="findings-card-title">Review observations</h3>
+      <p class="text-sm font-medium text-zinc-200">${count} review flag${count === 1 ? "" : "s"}</p>
+      <p class="text-xs text-zinc-400">${triage.completed} completed · ${triage.unavailable} unavailable · ${triage.failed} failed</p>
+      ${count ? `<ul class="mt-2 space-y-2">
+        ${triage.observations.map(({ label, description }) => `
+          <li class="rounded border border-amber-500/30 px-2 py-1.5">
+            <p class="text-xs font-medium text-amber-200">${escapeHtml(label)}</p>
+            <p class="text-xs text-zinc-300">${escapeHtml(description)}</p>
+          </li>`).join("")}
+      </ul>` : ""}
+      <p class="mt-2 text-xs text-zinc-400">The measurements support manual review and do not establish authenticity.</p>
+    </section>
   `;
 }
-
-// Global exports
-window.state = state;
-window.refreshAdvancedInputControls = refreshAdvancedInputControls;
-window.switchTab = switchTab;
-window.toggleToolComparison = toggleToolComparison;
-window.compareProofWithOriginal = compareProofWithOriginal;
-window.openLightbox = openLightbox;
-window.closeLightbox = closeLightbox;
-window.toggleMagnifierLock = toggleMagnifierLock;
-if (!window.runSingleTechnique) window.runSingleTechnique = runSingleTechnique;
-window.renderSelectedTechniqueFindings = renderSelectedTechniqueFindings;
-window.renderExecutiveTriage = renderExecutiveTriage;
-window.updateLeftSidebarAlerts = updateLeftSidebarAlerts;
-if (!window.runAnalysisSuite) window.runAnalysisSuite = runAnalysisSuite;
-window.renderDeepDiveModules = renderDeepDiveModules;
-window.renderExportTab = renderExportTab;
-window.handleUpload = handleUpload;
-window.showToast = showToast;

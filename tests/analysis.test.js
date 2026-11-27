@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import cvModule from "@techstark/opencv-js";
+
+class TestCanvas {
+  getContext() {
+    return {
+      createImageData: (width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+      drawImage() {}, fillRect() {}, putImageData() {}, beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, stroke() {},
+    };
+  }
+
+  async convertToBlob() { return new Blob([], { type: "image/png" }); }
+}
+
+function loadWorker(name, helpers) {
+  const url = new URL(`../src/static/js/${name}.worker.js`, import.meta.url);
+  const source = readFileSync(url, "utf8").replace(/^import .*\n/gm, "");
+  return runInNewContext(`${source}\n({ ${helpers.join(", ")} })`, {
+    self: { addEventListener() {} }, OffscreenCanvas: TestCanvas,
+  }, { filename: url.pathname });
+}
+
+const {
+  statistics, correlation, generate2DFftSpectrum, generatePcaNoise,
+  generateBlockArtifactGrid, generateLsbStego, generateSpatialCopyMove,
+} = loadWorker("local-analysis", [
+  "statistics", "correlation", "generate2DFftSpectrum", "generatePcaNoise",
+  "generateBlockArtifactGrid", "generateLsbStego", "generateSpatialCopyMove",
+]);
+
+function image(width, height, color) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const pixel = color(x, y);
+    data.set(typeof pixel === "number" ? [pixel, pixel, pixel, 255] : pixel, (y * width + x) * 4);
+  }
+  return { width, height, data, canvas: new TestCanvas(), sourceWidth: width, sourceHeight: height };
+}
+
+test("single-row RGB statistics preserve neighbor differences and mark undefined correlation", () => {
+  const result = statistics(image(3, 1, (x) => [40, 40 + x * 10, 60, 255]));
+  assert.equal(result.channel_correlations.red_green, null);
+  assert.ok(Math.abs(result.mean_neighbor_difference - 7.152) < 1e-9);
+  assert.equal(correlation([0, 0], [0, 1], 2, 1), null);
+  assert.equal(correlation([1, 2], [2, 1], 2, 1), -1);
+});
+
+test("the FFT reports high-band peaks for a periodic image and none for a flat field", async () => {
+  const flat = await generate2DFftSpectrum(image(2, 2, () => 100));
+  assert.equal(flat.metrics.spike_count, 0);
+  const wave = await generate2DFftSpectrum(image(256, 256, (x) => 128 + 100 * Math.cos(x * 2 * Math.PI * 47 / 256)));
+  assert.ok(wave.metrics.spike_count > 0);
+  assert.equal(wave.metrics.sample_width, 256);
+});
+
+test("PCA explains common grayscale variation in the first color component", async () => {
+  const { metrics } = await generatePcaNoise(image(8, 8, (x, y) => x * 7 + y * 9));
+  assert.deepEqual(Array.from(metrics.variance_pct), [100, 0, 0]);
+  assert.ok(metrics.eigenvalues[0] > 0);
+});
+
+test("JPEG grid phases identify both axes and avoid fabricating results for a flat field", async () => {
+  const makeBlocks = (x, y) => Math.floor(x / 8) % 2 * 100 + Math.floor((y - 3) / 8) % 2 * 40 + 60;
+  const { metrics } = await generateBlockArtifactGrid(image(96, 80, makeBlocks));
+  assert.equal(metrics.offset_x, 0);
+  assert.equal(metrics.offset_y, 3);
+  assert.equal(metrics.mismatched_blocks_pct, 0);
+  const flat = await generateBlockArtifactGrid(image(64, 64, () => 95));
+  assert.equal(flat.metrics.grid_detected, false);
+  assert.equal(flat.metrics.mismatched_blocks_pct, null);
+  assert.equal(flat.blob, null);
+});
+
+test("blue-channel LSB statistics use both counts, with no made-up score for sparse data", async () => {
+  const input = image(20, 1, (x) => [0, 0, x < 15 ? 100 : 101, 255]);
+  const { metrics } = await generateLsbStego(input);
+  assert.equal(metrics.chi_per_dof, 5);
+  assert.equal(metrics.dof, 1);
+  assert.equal(metrics.lsb_one_ratio, 0.25);
+  assert.equal((await generateLsbStego(image(1, 1, () => 100))).metrics.chi_per_dof, null);
+  assert.equal((await generateLsbStego(image(20, 1, () => [0, 0, 100, 128]))).metrics.available, false);
+});
+
+test("copy-move matching locates a contiguous exact copy with an off-grid translation", async () => {
+  let seed = 0x5bc48177;
+  const next = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed >>> 24;
+  };
+  const input = image(192, 144, next);
+  const clean = await generateSpatialCopyMove(input);
+  assert.equal(clean.metrics.matched_pairs, 0);
+  assert.equal(clean.blob, null);
+
+  const dx = 73, dy = 53;
+  for (let y = 16; y < 72; y++) {
+    const source = (y * input.width + 12) * 4;
+    input.data.copyWithin(source + (dy * input.width + dx) * 4, source, source + 56 * 4);
+  }
+  const result = await generateSpatialCopyMove(input);
+  assert.equal(result.metrics.coherent_candidate, true);
+  assert.deepEqual(Array.from(result.metrics.clusters[0].displacement_px), [dx, dy]);
+});
+
+test("pairwise RANSAC preserves correct projective correspondence and rejects outliers", async () => {
+  const cv = await cvModule;
+  const { homographyInliers } = loadWorker("local-keypoint", ["homographyInliers"]);
+  const translated = [[0, 0], [70, 2], [12, 101], [81, 80], [28, 15], [26, 68], [70, 39], [45, 56]]
+    .map(([x, y]) => ({ target: { x, y }, reference: { x: x + 15, y: y - 29 } }));
+  const outliers = [{ target: { x: 100, y: 100 }, reference: { x: 0, y: 0 } }];
+  const result = homographyInliers(cv, [...translated, ...outliers]);
+  assert.deepEqual(Array.from(result), translated);
+  assert.equal(homographyInliers(cv, translated.slice(0, 4)), null);
+});
+
+test("copy-move keypoint footprint counts matched regions without counting the gap between them", () => {
+  const { matchedFootprint, nearbyDisplacements } = loadWorker("local-keypoint", ["matchedFootprint", "nearbyDisplacements"]);
+  const matches = Array.from({ length: 12 }, (_, i) => ({
+    target: { x: i % 2 ? 10 : 20, y: i % 3 ? 10 : 20 },
+    reference: { x: i % 2 ? 40 : 50, y: i % 3 ? 70 : 80 },
+    dx: 30, dy: 60,
+  }));
+  assert.equal(matchedFootprint(matches, 100, 100), 0.02);
+  assert.equal(nearbyDisplacements([...matches, { dx: 250, dy: 250 }])[0].pairs.length, matches.length);
+});

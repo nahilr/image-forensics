@@ -3,45 +3,63 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 
 const output = resolve("dist");
-const files = [];
+const paths = [];
 
 async function walk(directory) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const absolute = join(directory, entry.name);
     if (entry.isDirectory()) await walk(absolute);
-    else if (entry.name !== "sw.js") files.push(`./${relative(output, absolute).replaceAll("\\", "/")}`);
+    else if (entry.name !== "sw.js") paths.push(relative(output, absolute));
   }
 }
 
 await walk(output);
-files.sort();
-const manifest = JSON.stringify(files);
-const revision = createHash("sha256").update(manifest).digest("hex").slice(0, 12);
-const source = `
-const CACHE_NAME = "forensic-studio-${revision}";
-const APP_FILES = ${manifest};
+paths.sort();
+const revision = createHash("sha256");
+const urls = [];
+for (const path of paths) {
+  const url = path.split(/[\\/]/).map(encodeURIComponent).join("/");
+  urls.push(url);
+  revision.update(url).update("\0").update(createHash("sha256").update(await readFile(join(output, path))).digest());
+}
+
+const source = `const CACHE_PREFIX = "forensic-studio-";
+const CACHE_NAME = CACHE_PREFIX + "${revision.digest("hex").slice(0, 16)}";
+const APP_FILES = ${JSON.stringify(urls)};
+const INDEX_URL = self.registration.scope;
+const APP_URLS = new Set(APP_FILES.map((path) => path === "index.html" ? INDEX_URL : new URL(path, INDEX_URL).href));
+
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_FILES)).then(() => self.skipWaiting()));
-});
-self.addEventListener("activate", (event) => {
-  event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith("forensic-studio-") && key !== CACHE_NAME).map((key) => caches.delete(key)))).then(() => self.clients.claim()));
-});
-self.addEventListener("fetch", (event) => {
-  const request = event.request;
-  if (request.method !== "GET") return;
-  const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-  event.respondWith(caches.match(request).then((cached) => cached || fetch(request).then((response) => {
-    if (response.ok && response.type === "basic") {
-      const copy = response.clone();
-      caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    try {
+      await cache.addAll([...APP_URLS].map((url) => new Request(url, { cache: "reload" })));
+    } catch (error) {
+      await caches.delete(CACHE_NAME);
+      throw error;
     }
-    return response;
-  })).catch(async () => {
-    if (request.mode === "navigate") return (await caches.match("./index.html")) || Response.error();
-    return Response.error();
-  }));
+  })());
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
+      .map((key) => caches.delete(key)));
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  if (request.method !== "GET") return;
+  if (request.mode === "navigate" && request.url.startsWith(self.registration.scope)) {
+    event.respondWith(caches.open(CACHE_NAME).then(async (cache) => (await cache.match(INDEX_URL)) || fetch(request)));
+  } else if (APP_URLS.has(request.url)) {
+    event.respondWith(caches.open(CACHE_NAME).then(async (cache) => (await cache.match(request)) || fetch(request)));
+  }
 });
 `;
-await writeFile(join(output, "sw.js"), source.trimStart());
-console.log(`Wrote offline service worker for ${files.length} app assets.`);
+
+await writeFile(join(output, "sw.js"), source);
+console.log(`Wrote offline service worker for ${urls.length} app assets.`);

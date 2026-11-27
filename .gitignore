@@ -28,3 +28,6 @@ Thumbs.db
 
 # Sample images directory
 image-forensics-sample-images/
+
+# Local documentation
+/docs/
