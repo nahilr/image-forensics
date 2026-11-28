@@ -1,34 +1,66 @@
 # Image Forensics Studio
 
-A browser-only image inspection app. It analyzes selected files locally in the browser; the deployed site serves static assets and does not need a server-side image-processing service.
+A privacy-first, browser-only workspace for inspecting images and recording what the measurements do and do not show. Files are decoded on the device. The deployed site is a static PWA served from Cloudflare Workers Static Assets; there is no upload endpoint and no server-side image processing.
 
-## Run locally
+## What it does
+
+| Area | Capability |
+| --- | --- |
+| Case workspace | Add a target, comparison images, and noise references; keep the case in IndexedDB; collect review flags; export Markdown and JSON reports. |
+| File inspection | Signature-based format detection, JPEG/PNG structure parsing, EXIF/XMP/IPTC metadata, embedded thumbnail comparison, printable strings, MD5/SHA-1/SHA-256 digests, C2PA container detection. |
+| Pixel tools | Forensic magnifier with pixel readout, level sweep, luminance gradient, median-filter noise residual, error level analysis. |
+| Statistical engine | Channel distributions and moments, 2D FFT spectrum, PCA color decomposition, JPEG 8×8 block-artifact grid, JPEG ghost sweep, LSB pairs-of-values test. |
+| Matching | Spatial copy-move candidates, ORB feature matching and affine checks, pairwise ORB matching with RANSAC homography. |
+| Reference comparison | High-pass residual correlation against dimension-matched local references. |
+| Geometry | NOAA solar position from GPS and capture time plus heuristic shadow-vector candidates. |
+
+Every result is descriptive. The application reports measurements and candidate regions for manual review; it does not assign an authenticity score or verdict.
+
+## Quick start
+
+Requires Node.js `^20.19.0` or `>=22.12.0` (the Vite 8 requirement).
 
 ```sh
 npm ci
-npm run dev
+npm run dev        # local development server
+npm test           # regression suite, 26 tests
+npm run build      # static build + generated service worker
+npm run preview    # serve the production build locally
 ```
 
-Run the regression tests with `npm test`.
-
-Build the static site with `npm run build`. Deploy to Cloudflare Workers Static Assets with:
+Deploy to Cloudflare Workers Static Assets:
 
 ```sh
 npx wrangler login
-npm run deploy
+npm run deploy     # runs the build, then wrangler deploy
 ```
 
-The Wrangler configuration is in [wrangler.jsonc](wrangler.jsonc). The deploy command builds `dist/` and publishes it as static assets.
+Configuration lives in [`wrangler.jsonc`](wrangler.jsonc); the deploy publishes `dist/` with single-page-application fallback.
 
-## Local processing and storage
+## Privacy model
 
-- A worker identifies the file format from its bytes, extracts metadata, scans printable strings, and calculates MD5, SHA-1 and SHA-256 digests. Supported files depend on the browser decoder. The limits are 50 MiB and 40 megapixels. Pixel analysis uses a single frame for animated images.
-- Analysis workers generate recompression maps, descriptive pixel statistics, repeated-region candidates, experimental high-pass reference comparisons, and estimated solar positions and shadow vectors. OpenCV.js powers ORB feature matching.
-- The case and active target persist in IndexedDB. Analysis results stay in the current page. Use **Export report** to save the findings and hashes, and download evidence images from their cards. **Clear case** removes locally stored evidence.
-- Image bytes stay on the device. The OpenStreetMap link opens the displayed coordinates in an external service when selected.
+- Image bytes, derived pixels, and results stay in the browser tab and in the local IndexedDB case store.
+- Analysis workers are loaded from the same origin and receive only the files you select.
+- The only external navigation is the optional OpenStreetMap link shown next to parsed coordinates.
+- There are no analytics, accounts, cookies, or server calls in the application code.
 
-## Forensic limitations
+## Bounded processing
 
-Review flags identify measurements worth investigating. They have no calibrated probability or authenticity verdict. File metadata records declarations, JPEG recompression depends on the browser encoder, and shadow vectors come from heuristic segmentation.
+- 50 MiB maximum file size and 40 megapixels maximum decoded image.
+- Analysis runs on downscaled copies (900–1800 px longest side) except where native pixels are required; original bytes are always hashed in full.
+- A single analysis run is limited to 90 seconds and is aborted when the active target changes.
+- The OpenCV.js worker is about 15.6 MB uncompressed, so the first offline install needs bandwidth and storage.
 
-The production app works offline after the service worker finishes caching the app and its roughly 15.6 MB OpenCV.js bundle. Processing time and memory depend on the device and browser.
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [docs/README.md](docs/README.md) | Documentation index and reading paths. |
+| [docs/architecture.md](docs/architecture.md) | Runtime components, data flow, storage, build, and deployment. |
+| [docs/algorithms.md](docs/algorithms.md) | Inspection and analysis algorithms, thresholds, and evidence artifacts. |
+| [docs/methodology.md](docs/methodology.md) | Investigation workflow, interpretation, validation, and limits. |
+| [docs/development.md](docs/development.md) | Repository layout, tests, extension points, and release checks. |
+
+## Licence
+
+No licence has been added yet. Treat the source as all rights reserved until one is chosen.

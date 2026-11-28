@@ -1,0 +1,132 @@
+# Architecture
+
+Image Forensics Studio is a client-side application. The server publishes static assets; every computation happens in the browser that holds the file.
+
+## System context
+
+```mermaid
+flowchart LR
+  subgraph Device["User's browser"]
+    UI["Main thread UI<br/>app.js + canvases"]
+    IW["Inspector worker<br/>bytes, metadata, hashes"]
+    AW["Analysis worker<br/>pixels, statistics, maps"]
+    KW["Keypoint worker<br/>OpenCV.js ORB"]
+    DB[("IndexedDB<br/>case + images")]
+    SW["Service worker<br/>offline cache"]
+    UI --> IW
+    UI --> AW
+    UI --> KW
+    UI <--> DB
+    SW -. precaches .-> UI
+  end
+
+  CDN["Cloudflare Workers Static Assets<br/>dist/"] --> UI
+  UI -. optional user click .-> OSM["OpenStreetMap"]
+```
+
+There is no API, database, queue, or account service. Cloudflare only serves the build output.
+
+## Components
+
+| Component | File | Responsibility | Runs where |
+| --- | --- | --- | --- |
+| Shell and workspace | `src/static/js/app.js`, `src/static/index.html` | Navigation, intake, case rendering, canvas tools, findings, report download, lightbox. | Main thread |
+| Inspector facade | `src/static/js/local-inspector.js` | Starts the inspector worker and forwards progress. | Main thread |
+| Inspector worker | `src/static/js/local-inspector.worker.js` | Format detection, JPEG/PNG/WebP structure, metadata extraction, strings, digests. | Dedicated worker |
+| Analysis worker | `src/static/js/local-analysis.worker.js` | ELA, statistics, FFT, PCA, block grid, JPEG ghost, LSB, copy-move, residuals, shadow and solar. | Dedicated worker |
+| Keypoint worker | `src/static/js/local-keypoint.worker.js` | ORB detection, pairwise descriptor matching, affine/homography models. | Dedicated worker |
+| Analysis orchestration | `src/static/js/local-mode.js` | Maps tools to workers, turns metrics into findings and review flags, builds reports. | Main thread |
+| Case store | `src/static/js/local-store.js` | IndexedDB records, inspection-version refresh, active target. | Main thread |
+| Canvas engine | `src/static/js/forensic_canvas.js` | Magnifier filters, level sweep, luminance, noise, fast ELA. | Main thread |
+| Slider | `src/static/js/slider.js` | Before/after comparison divider. | Main thread |
+| Service worker generator | `scripts/write-service-worker.mjs` | Builds `dist/sw.js` with a content-derived cache revision. | Build step |
+
+Workers are created per run and terminated when the run completes, fails, or is aborted. OpenCV.js is only loaded by the keypoint worker, so ordinary inspection does not pay its startup cost.
+
+## Data flow
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant UI as Main thread
+  participant I as Inspector worker
+  participant A as Analysis worker
+  participant R as Report
+
+  U->>UI: select file
+  UI->>I: File
+  I->>I: signature, structure, metadata, strings
+  I->>I: MD5 / SHA-1 / SHA-256
+  I-->>UI: inspection + thumbnail
+  UI->>UI: persist to IndexedDB, render summary
+  U->>UI: run suite / single tool
+  UI->>A: File + metadata (+ references)
+  A-->>UI: metrics + evidence PNGs
+  UI->>UI: findings, observations, badges
+  UI->>R: buildReport()
+  R-->>U: Markdown + JSON download
+```
+
+1. **Intake.** `importImages` de-duplicates by filename and role within the case and rejects files that fail inspection. Files over 50 MiB or 40 megapixels are refused.
+2. **Inspection.** The inspector reads the whole file into memory, identifies the format from bytes (not the extension), parses structure, extracts metadata from the primary image region, then hashes the original bytes in 1 MiB chunks with progress events.
+3. **Persistence.** Records keep the `File`, inspection result, role, order, and timestamps. If the stored inspection version differs from `INSPECTION_VERSION`, the file is re-inspected on restore.
+4. **Analysis.** Each tool runs in isolation. The orchestrator converts raw metrics into `findings`, `limitations`, `observations`, and `evidence_files`.
+5. **Reporting.** `buildReport` strips object URLs, summarises completed/unavailable/failed tools, and emits Markdown and JSON.
+
+## Case model
+
+| Role | Used by | Rules |
+| --- | --- | --- |
+| `target` | All tools | Exactly one active target per case at a time; selecting another switches the workspace. |
+| `compare` | Pairwise ORB matching | Choose one reference for the pairwise run. |
+| `prnu` | Reference residuals | Must decode to the same pixel dimensions as the target; up to six references are used, excluding identical SHA-256. |
+
+The case is local to one browser profile on one device. It is not synchronised and is not encrypted at rest beyond the browser's own storage protections.
+
+## Storage schema
+
+- Database: `image-forensics-studio`, version `2`.
+- Object store `images`, key path `id`; value fields: `id`, `name`, `role`, `file`, `inspection`, `createdAt`, `order`, `lastModified`.
+- Object store `case`, key `active-target`; value: the active image id.
+- `clearLocalImages` removes every record. There is no partial deletion UI.
+
+IndexedDB can be blocked by another tab holding an older schema version; the store rejects with a message asking the user to close other tabs.
+
+## Build and deploy
+
+```mermaid
+flowchart LR
+  SRC["src/static + src/public"] --> VITE["vite build<br/>target es2022, base ./"]
+  VITE --> DIST["dist/"]
+  DIST --> SW["write-service-worker.mjs<br/>content hash revision"]
+  SW --> DIST
+  DIST --> WR["wrangler deploy<br/>assets.directory = ./dist"]
+  WR --> CF["Cloudflare edge"]
+```
+
+- `vite.config.js` uses `src/static` as the root, `./` as the base, `dist/` as output, no inlined assets, and no legacy transforms.
+- `scripts/write-service-worker.mjs` walks `dist/`, hashes every URL and file, and writes `sw.js`. The cache name changes whenever any deployed file changes; old caches are deleted on activation.
+- The service worker serves navigations from the cached `index.html`, and only serves other requests from the cache when the URL is part of the build. Unlisted requests are left to the network.
+- `wrangler.jsonc` serves `./dist` with `not_found_handling: "single-page-application"`. No Worker script, binding, secret, or storage product is required.
+
+## Runtime limits and failure handling
+
+| Concern | Behaviour |
+| --- | --- |
+| File size | Rejected above 50 MiB (`MAX_FILE_BYTES`). |
+| Pixel count | Rejected above 40 MP, checked from stored dimensions when available and again after decode. |
+| Analysis scale | ELA/statistics/FFT sample at ≤1800/1600 px; copy-move at 900 px; ORB at 1200/1600 px; residuals and shadow at 1000/900 px. |
+| Native-pixel tools | Block grid, JPEG ghost, and LSB use an unscaled, orientation-neutral decode capped at 1600 px and report `comparable: false` when the sample is cropped or rotated. |
+| Time | Each worker run has a 90-second timeout and is terminated on abort. |
+| Target switch | The running analysis is aborted; the unfinished result is discarded. |
+| Worker error | Recorded as a failed result for that tool; other tools are unaffected. |
+| Missing codec | Inspection fails with a browser-decoding message; no partial record is kept. |
+| Offline | After first install the app and workers are cached; large-image work still needs the tab to stay alive. |
+
+## Security and privacy boundaries
+
+- No file content is transmitted. There is no fetch of user data anywhere in `src/static/js`.
+- Evidence images are `blob:` URLs owned by the page and revoked when a case result is released.
+- Reports deliberately omit object URLs; they contain names, labels, metrics, findings, and hashes only.
+- Metadata can be forged. The application reports declarations and structure and never treats either as proof.
+- The only outbound interaction is a user-initiated navigation to OpenStreetMap with parsed coordinates; it is not an automatic request.
