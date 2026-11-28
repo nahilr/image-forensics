@@ -55,7 +55,7 @@ function app11(sequence, bytes) {
 }
 
 test("JPEG stops at the primary EOI and skips embedded JPEG markers", async () => {
-  const jpeg = await fixture("img9.jpg");
+  const jpeg = await fixture("forensic-target.jpg");
   const double = Buffer.concat([jpeg, jpeg]);
   const result = parseJPEGStructure(double);
   assert.equal(result.eoi_offset, jpeg.length - 2);
@@ -165,14 +165,14 @@ test("file inspection hashes the original bytes and uses content type rather tha
   };
   t.after(() => { globalThis.createImageBitmap = originalBitmap; });
 
-  const input = new File([await fixture("img9.jpg")], "mislabeled.png", { type: "image/png" });
+  const input = new File([await fixture("forensic-target.jpg")], "mislabeled.png", { type: "image/png" });
   const progress = [];
   const { inspection } = await inspectFile(input, (percent) => progress.push(percent));
   assert.equal(passedType, "image/jpeg");
   assert.equal(inspection.metadata.format, "JPEG");
   assert.equal(inspection.metadata.mime_type, "image/jpeg");
   assert.equal(inspection.metadata.declared_mime_type, "image/png");
-  assert.equal(inspection.metadata.hashes.sha256, "6993a7683e03a997d99c01e0f3fdabdd05e167c47ab988a204dc35592e1fd3e6");
+  assert.equal(inspection.metadata.hashes.sha256, "3a4591c672f5ed4dfee98e864d89cef192c1c351eab91de8abe4ee2d5a4b7433");
   assert.deepEqual(inspection.metadata.dimensions, { width: 400, height: 300 });
   assert.deepEqual(progress, [100]);
   await assert.rejects(inspectFile(new File(["<svg/>"], "fake.jpg")), /supported raster image signature/);
@@ -183,13 +183,13 @@ test("source EXIF dimensions, orientation, time offset and GPS are kept distinct
   const originalBitmap = globalThis.createImageBitmap;
   globalThis.createImageBitmap = async () => ({ width: 3024, height: 4032, close() {} });
   t.after(() => { globalThis.createImageBitmap = originalBitmap; });
-  const url = new URL("../sample-images/image forensics- sample images/img7.jpeg", import.meta.url);
-  const { inspection: { metadata }, thumbnailBlob } = await inspectFile(new File([await readFile(url)], "img7.jpeg"));
+  const url = new URL("./fixtures/forensic-target.jpg", import.meta.url);
+  const { inspection: { metadata }, thumbnailBlob } = await inspectFile(new File([await readFile(url)], "forensic-target.jpg"));
   assert.equal(metadata.orientation, 6);
   assert.equal(metadata.thumbnail_orientation, null);
   assert.equal(metadata.date_original, "2024:02:10 18:02:46");
   assert.equal(metadata.capture_time_utc, "2024-02-10T12:32:46.000Z");
-  assert.equal(metadata.gps.formatted, "9.089061, 76.484961");
+  assert.equal(metadata.gps.formatted, "48.858400, 2.294500");
   assert.equal(metadata.thumbnail_present, true);
-  assert.equal(thumbnailBlob.size, 6704);
+  assert.equal(thumbnailBlob.size, 3969);
 });
