@@ -221,12 +221,10 @@ function initSidebarDrawers() {
 
 async function registerOfflineApp() {
   const status = document.getElementById("offline-status");
-  let cacheState = "Preparing offline cache";
+  let cacheState = "Caching app for offline use";
   const updateStatus = () => {
-    if (status) status.textContent = `${cacheState} · ${navigator.onLine ? "online" : "offline"}`;
+    if (status) status.textContent = cacheState;
   };
-  window.addEventListener("online", updateStatus);
-  window.addEventListener("offline", updateStatus);
   if (import.meta.env.DEV) {
     cacheState = "Development preview";
     updateStatus();
@@ -242,14 +240,14 @@ async function registerOfflineApp() {
     const registration = await navigator.serviceWorker.register("./sw.js", { scope: "./" });
     const updateWorkerState = () => {
       cacheState = registration.active ? "Offline ready"
-        : registration.installing?.state === "redundant" ? "Offline cache unavailable" : "Preparing offline cache";
+        : registration.installing?.state === "redundant" ? "Offline caching unavailable" : "Caching app for offline use";
       updateStatus();
     };
     const watchInstall = () => {
       const installing = registration.installing;
       installing?.addEventListener("statechange", () => {
         if (installing.state === "redundant" && !registration.active) {
-          cacheState = "Offline cache unavailable";
+          cacheState = "Offline caching unavailable";
           updateStatus();
         } else {
           updateWorkerState();
@@ -265,7 +263,7 @@ async function registerOfflineApp() {
     });
   } catch (error) {
     console.warn("Offline cache could not be registered:", error);
-    cacheState = "Offline cache unavailable";
+    cacheState = "Offline caching unavailable";
     updateStatus();
   }
 }
