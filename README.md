@@ -63,4 +63,4 @@ Configuration lives in [`wrangler.jsonc`](wrangler.jsonc); the deploy publishes 
 
 ## Licence
 
-No licence has been added yet. Treat the source as all rights reserved until one is chosen.
+MIT © 2026 nahilr. See [LICENSE](LICENSE).
