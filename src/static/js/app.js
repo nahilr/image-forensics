@@ -1,9 +1,15 @@
-import { ForensicCanvasEngine, hasTransparency, pixelLuma } from "./forensic_canvas.js";
+import { cloneSettings } from "./clone-settings.js";
+import { ForensicCanvasEngine, hasTransparency, pixelLuma, blendPixels } from "./forensic_canvas.js";
 import { ComparisonSlider } from "./slider.js";
 import { inspectLocalFile } from "./local-inspector.js";
+import { outputInfo } from "./output-info.js";
+import { makeReportLink, readSharedReport } from "./share-report.js";
+import { collectPortableEvidence, imageDataUrl, portableReport } from "./portable-report.js";
+import { clearContentCredentials, showContentCredentials } from "./c2pa-view.js";
+import { fetchRemoteImage } from "./remote-image.js";
 import { clearLocalImages, listLocalImages, readActiveTarget, saveActiveTarget, saveLocalImages } from "./local-store.js";
 import {
-  analyzeModule, automaticKeys, buildReport, matchingResidualReferences, moduleLabels,
+  analyzeModule, automaticKeys, buildReport, groupEvidenceFiles, matchingResidualReferences, moduleLabels,
   releaseEvidence, statusLabels,
 } from "./local-mode.js";
 
@@ -32,6 +38,7 @@ const state = {
   elaQuality: 90,
   elaScale: 20,
   rawTags: {},
+  outputFilters: {},         // toolKey -> category filter for grouped evidence ("all" by default)
 };
 
 const forensicCanvas = new ForensicCanvasEngine();
@@ -40,6 +47,12 @@ let canvasSource = null;
 let magnifierCrop = null;
 let elaPreview = null;
 let elaRenderQueue = Promise.resolve();
+let pixelInspectionGeneration = 0;
+let pcaWorker = null;
+let pcaPreviewUrl = null;
+let stringsWorker = null;
+let stringsTimer = null;
+let stringsPage = 0;
 
 function showToast(message, type = "error", durationMs = 5000) {
   const container = document.getElementById("toast-container") || createToastContainer();
@@ -73,13 +86,17 @@ function createToastContainer() {
 // ---------------------------------------------------------------------------
 
 document.addEventListener("DOMContentLoaded", async () => {
+  initOutputInfo();
   initTabs();
+  initMetadataSubtabs();
   initHomeNavigation();
   initCaseWorkspace();
+  initPcaPreview();
   initRibbonUploads();
   initCompareButtons();
   initClientToolControls();
   initSearchFilters();
+  initSharedReport();
   initLightbox();
   initFindingsControls();
   void registerOfflineApp();
@@ -88,6 +105,79 @@ document.addEventListener("DOMContentLoaded", async () => {
   switchTab(state.activeTab);
   await restoreSession();
 });
+
+function initOutputInfo() {
+  const explanations = {
+    '#tab-metadata .workspace-heading': 'Displays file structure, embedded metadata and hashes. Tags can be missing or edited; a hash identifies the exact file, not whether it is authentic.',
+    '#hidden-pixels-heading': 'Shows stored color beneath PNG transparency or encoded pixels beyond supported JPEG edges. ICC comparison shows the effect of applying the embedded profile. Neither result proves editing.',
+    '#jpeg-details-heading': 'Lists JPEG markers, comments and quantization tables. Table matches describe compatible compression settings, not the identity of the editor.',
+    '#metadata-strings-heading': 'Shows printable sequences from the original file and its cryptographic digests. Strings may be unrelated binary data; matching hashes identify identical bytes.',
+    '#tab-magnifier .workspace-heading': 'Enlarges source pixels and optionally enhances contrast or edges. Pixel values and visible patterns reflect the decoded image and selected enhancement.',
+    '#tab-level-sweep .workspace-heading': 'Stretches a selected range of brightness values. Abrupt edges or changes can reveal detail, but may come from normal image content or compression.',
+    '#tab-luminance .workspace-heading': 'Maps the direction of local brightness changes to color. Similar edges can be compared, but lighting and texture also change the gradient.',
+    '#tab-noise .workspace-heading': 'Shows differences from a median-filtered image. Bright regions contain fine detail, edges or noise; differences can arise naturally.',
+    '#tab-ela .workspace-heading': 'Shows differences after JPEG recompression. Bright areas are more affected at the selected settings, but edges, texture and earlier compression can also cause them.',
+    '#keypoint-main-title': 'Finds repeated regions within the image or matches features against a reference. Colored regions and lines are candidates; repeated scenery can also match.',
+    '#tab-prnu .workspace-heading': 'Compares high-pass residuals against selected reference images. Colored tiles show correlation, not a verified camera fingerprint or proof of manipulation.',
+    '#tab-shadow .workspace-heading': 'Estimates sun position from recorded coordinates and time and proposes image-space shadow vectors. Camera direction and scene geometry are unknown.',
+    '#tab-statistical .workspace-heading': 'Shows frequency, color, compression and bit-plane measurements. Patterns describe the image and need context; they are not authenticity verdicts.',
+    '#pca-preview-heading': 'Projects image colors onto a selected principal component or shows their difference from it. Contrast and inversion change the display; unusual colors do not alone establish editing.',
+    '#tab-export .workspace-heading': 'Packages the selected case findings, limitations and available evidence. A report records measurements; it does not establish authenticity.',
+  };
+  for (const [selector, explanation] of Object.entries(explanations)) {
+    const heading = document.querySelector(selector);
+    if (heading) heading.append(' ', outputInfo(heading.textContent.trim(), explanation));
+  }
+}
+
+function initMetadataSubtabs() {
+  const tablist = document.getElementById("metadata-tablist");
+  if (!tablist) return;
+  const tabs = [...tablist.querySelectorAll('[role="tab"], button[data-meta-panel]')];
+  const panels = tabs.map((tab) => document.getElementById(tab.dataset.metaPanel)).filter(Boolean);
+
+  const selectMetaTab = (targetTab, focusTab = false) => {
+    for (const tab of tabs) {
+      const selected = tab === targetTab;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.toggleAttribute("focusgroupstart", selected);
+      const panel = document.getElementById(tab.dataset.metaPanel);
+      if (panel) {
+        if (selected) {
+          panel.removeAttribute("hidden");
+          panel.setAttribute("tabindex", "0");
+        } else {
+          panel.setAttribute("hidden", "until-found");
+          panel.removeAttribute("tabindex");
+        }
+      }
+    }
+    if (focusTab) {
+      targetTab.focus();
+      targetTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  };
+
+  for (const tab of tabs) {
+    tab.setAttribute("role", "tab");
+    tab.addEventListener("click", () => selectMetaTab(tab));
+    tab.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home" && event.key !== "End") return;
+      event.preventDefault();
+      const idx = tabs.indexOf(tab);
+      const nextIdx = event.key === "Home" ? 0
+        : event.key === "End" ? tabs.length - 1
+        : (idx + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+      selectMetaTab(tabs[nextIdx], true);
+    });
+  }
+  for (const panel of panels) {
+    panel.addEventListener("beforematch", () => {
+      const matchingTab = tabs.find((t) => t.dataset.metaPanel === panel.id);
+      if (matchingTab) selectMetaTab(matchingTab);
+    });
+  }
+}
 
 function initSidebarDrawers() {
   const tools = document.getElementById("sidebar-tools");
@@ -99,19 +189,19 @@ function initSidebarDrawers() {
   const workspace = document.getElementById("center-stage");
   const mobileLayout = window.matchMedia("(max-width: 900px)");
   let activeMobileDrawer = null;
-  let desktopFindingsOpen = !mobileLayout.matches && findings?.classList.contains("is-open");
-  if (mobileLayout.matches) findings?.classList.remove("is-open");
+  let desktopFindingsOpen = false;
+  findings?.classList.remove("is-open");
 
   const setExpanded = (button, expanded) => {
     if (!button) return;
     button.setAttribute("aria-expanded", String(expanded));
     if (button === findingsToggle) {
-      const actionLabel = `${expanded ? "Close" : "Open"} findings sidebar`;
+      const actionLabel = `${expanded ? "Close" : "Open"} triage panel`;
       button.setAttribute("aria-label", actionLabel);
       button.title = actionLabel;
     }
   };
-  setExpanded(findingsToggle, desktopFindingsOpen);
+  setExpanded(findingsToggle, false);
   const closeDrawers = (restoreFocus = false) => {
     const previous = activeMobileDrawer;
     activeMobileDrawer = null;
@@ -215,7 +305,7 @@ function initSidebarDrawers() {
     }
   });
   window.closeSidebarDrawers = (restoreFocus = false) => {
-    if (activeMobileDrawer) closeDrawers(restoreFocus);
+    if (activeMobileDrawer || findings?.classList.contains("is-open")) closeDrawers(restoreFocus);
   };
 }
 
@@ -304,11 +394,52 @@ function initHomeNavigation() {
 }
 
 function initCaseWorkspace() {
+  const bindRemoteForm = (formId, inputId, buttonId) => {
+    document.getElementById(formId)?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (state.intakeBusy) { showToast("Wait for the current case operation to finish.", "warning"); return; }
+      const button = document.getElementById(buttonId);
+      const input = document.getElementById(inputId);
+      button.disabled = true;
+      state.intakeBusy = true;
+      updateCaseControls();
+      let file;
+      try {
+        file = await fetchRemoteImage(input.value);
+      } catch (error) {
+        showToast(error.message);
+      } finally {
+        button.disabled = false;
+        state.intakeBusy = false;
+        updateCaseControls();
+      }
+      if (file) await importImages([file], "suspect");
+    });
+  };
+  bindRemoteForm("remote-image-form", "remote-image-url", "remote-image-submit");
+  bindRemoteForm("remote-image-form-loaded", "remote-image-url-loaded", "remote-image-submit-loaded");
+
   document.getElementById("case-dropzone-open-btn")?.addEventListener("click", () => {
     document.getElementById("file-input")?.click();
   });
 
-  const dropzone = document.getElementById("case-empty-intake-panel");
+  document.getElementById("btn-enlarge-target")?.addEventListener("click", () => {
+    if (!state.currentImage) return;
+    openLightbox(state.currentImage.image_url, state.currentImage.filename, "Active target image", state.currentImage.filename);
+  });
+
+  document.getElementById("btn-copy-target-sha256")?.addEventListener("click", async () => {
+    const sha = state.currentImage?.inspection?.metadata?.hashes?.sha256;
+    if (!sha) return;
+    try {
+      await navigator.clipboard.writeText(sha);
+      showToast("SHA-256 copied.", "success", 2500);
+    } catch {
+      showToast("Could not copy SHA-256.", "warning");
+    }
+  });
+
+  const dropzone = document.getElementById("case-dropzone-area");
   for (const type of ["dragenter", "dragover", "dragleave", "drop"]) {
     dropzone?.addEventListener(type, (event) => {
       if (!event.dataTransfer?.types.includes("Files")) return;
@@ -331,12 +462,69 @@ function initCaseWorkspace() {
   });
 }
 
+const MODULE_TAB_MAP = {
+  metadata: "tab-metadata",
+  ela: "tab-ela",
+  statistical: "tab-statistical",
+  keypoint: "tab-keypoint",
+  shadow: "tab-shadow",
+};
+
+function renderCaseModuleMatrix() {
+  const matrix = document.getElementById("case-module-matrix");
+  if (!matrix) return;
+  const analyses = state.analysisResults?.analyses || {};
+  const runningKey = state.analysisJob?.key;
+
+  matrix.replaceChildren(...automaticKeys.map((key) => {
+    const entry = analyses[key];
+    const isRunning = runningKey === key;
+    const obsCount = entry?.observations?.length || 0;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "module-matrix-row";
+
+    const badgeText = isRunning ? "Running…"
+      : !entry ? "Pending"
+      : obsCount > 0 ? `${obsCount} flag${obsCount === 1 ? "" : "s"}`
+      : statusLabels[entry.status] || "Complete";
+    const badgeClass = isRunning ? "badge-neutral"
+      : obsCount > 0 ? "badge-warning"
+      : entry?.status === "error" ? "badge-positive"
+      : entry?.status === "complete" ? "badge-clean"
+      : "badge-neutral";
+
+    const summaryLine = isRunning ? "Analyzing image locally…"
+      : entry?.findings?.[0] || (entry ? `${entry.evidence_files?.length || 0} outputs` : "Waiting for analysis run");
+
+    btn.innerHTML = `
+      <div class="module-matrix-top">
+        <span class="module-matrix-name">${escapeHtml(moduleLabels[key] || key)}</span>
+        <span class="nav-tab-badge ${badgeClass}">${escapeHtml(badgeText)}</span>
+      </div>
+      <div class="module-matrix-meta">${escapeHtml(summaryLine)}</div>
+    `;
+    btn.addEventListener("click", () => {
+      if (key === "keypoint") {
+        const modeSelect = document.getElementById("keypoint-mode");
+        if (modeSelect) modeSelect.value = "copy-move";
+        refreshAdvancedInputControls();
+      }
+      switchTab(MODULE_TAB_MAP[key] || "tab-case");
+    });
+    return btn;
+  }));
+}
+
 function renderCaseWorkspace() {
   const activeTargetPanel = document.getElementById("case-active-target-panel");
   const emptyIntakePanel = document.getElementById("case-empty-intake-panel");
   const inventoryCount = document.getElementById("case-inventory-count");
   const inventoryEmpty = document.getElementById("case-inventory-empty");
   const inventoryGrid = document.getElementById("case-inventory-grid");
+  const triageBanner = document.getElementById("case-triage-summary-banner");
+  const triageBannerText = document.getElementById("case-triage-summary-text");
 
   const activeImage = state.currentImage;
   const sessionImages = state.sessionImages || [];
@@ -384,11 +572,28 @@ function renderCaseWorkspace() {
     if (mimeEl) mimeEl.textContent = mime;
   }
 
-  // Inventory list
-  if (inventoryCount) {
-    inventoryCount.textContent = `${sessionImages.length} image${sessionImages.length === 1 ? "" : "s"}`;
+  const triage = state.analysisResults?.triage;
+  if (triageBanner && triageBannerText) {
+    const flags = triage?.observations?.length || 0;
+    triageBanner.classList.toggle("has-flags", flags > 0);
+    if (!triage) {
+      triageBannerText.textContent = state.analysisJob
+        ? "Running automatic forensic checks locally…"
+        : "Run analysis to inspect metadata, compression, frequency, and spatial artifacts.";
+    } else if (flags > 0) {
+      triageBannerText.textContent = `${flags} review flag${flags === 1 ? "" : "s"} detected across ${triage.completed} completed module${triage.completed === 1 ? "" : "s"}. Open Triage or select a flagged module below.`;
+    } else {
+      triageBannerText.textContent = `${triage.completed} completed · ${triage.unavailable} unavailable · 0 review flags. Measurements support manual review.`;
+    }
   }
-  if (sessionImages.length === 0) {
+
+  renderCaseModuleMatrix();
+
+  const refItems = sessionImages.filter((item) => item.role !== "suspect");
+  if (inventoryCount) {
+    inventoryCount.textContent = `${sessionImages.length} file${sessionImages.length === 1 ? "" : "s"} in session`;
+  }
+  if (refItems.length === 0) {
     inventoryEmpty?.classList.remove("hidden");
     inventoryGrid?.classList.add("hidden");
     if (inventoryGrid) inventoryGrid.innerHTML = "";
@@ -397,41 +602,21 @@ function renderCaseWorkspace() {
     inventoryGrid?.classList.remove("hidden");
     if (inventoryGrid) {
       inventoryGrid.innerHTML = "";
-      sessionImages.forEach((item) => {
-        const isTarget = item.role === "suspect";
-        const itemBtn = document.createElement(isTarget ? "button" : "div");
-        if (isTarget) {
-          itemBtn.type = "button";
-          itemBtn.dataset.caseImage = item.id;
-        }
-        const isActive = activeImage && activeImage.id === item.id;
-        itemBtn.className = `case-inventory-item ${isActive ? "is-active" : ""}`;
-        if (isTarget) itemBtn.setAttribute("aria-pressed", String(Boolean(isActive)));
-
-        const roleBadge = item.role === "suspect"
-          ? `<span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 uppercase">Target</span>`
-          : item.role === "compare"
-          ? `<span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 uppercase">Compare</span>`
-          : `<span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 uppercase">Noise Ref</span>`;
-
+      refItems.forEach((item) => {
+        const chip = document.createElement("div");
+        chip.className = "reference-chip";
+        const roleBadge = item.role === "compare"
+          ? `<span class="ribbon-badge ribbon-badge-compare">Compare</span>`
+          : `<span class="ribbon-badge ribbon-badge-prnu">Noise ref</span>`;
         const dims = item.inspection?.metadata?.dimensions;
         const dimsText = dims ? `${dims.width}×${dims.height}` : "";
-
-        itemBtn.innerHTML = `
-          <img src="${item.image_url}" alt="" class="case-inventory-thumb" />
-          <div class="min-w-0 flex-1 text-left">
-            <div class="text-xs font-semibold text-zinc-200 truncate">${escapeHtml(item.filename)}</div>
-            <div class="flex items-center gap-1.5 mt-1">
-              ${roleBadge}
-              <span class="text-[10px] font-mono text-zinc-500">${dimsText}</span>
-            </div>
-          </div>
+        chip.innerHTML = `
+          <img src="${item.image_url}" alt="" />
+          <span class="truncate max-w-[160px] text-zinc-200">${escapeHtml(item.filename)}</span>
+          ${roleBadge}
+          <span class="text-[10px] font-mono text-zinc-400">${dimsText}</span>
         `;
-        if (isTarget) itemBtn.addEventListener("click", () => {
-          selectSessionImage(item);
-          inventoryGrid.querySelector(`[data-case-image="${item.id}"]`)?.focus();
-        });
-        inventoryGrid.appendChild(itemBtn);
+        inventoryGrid.appendChild(chip);
       });
     }
   }
@@ -470,7 +655,6 @@ function switchTab(targetId) {
     c.classList.toggle("hidden", c.id !== targetId);
   });
 
-  // Tab-specific redraw triggers
   if (targetId === "tab-case") {
     renderCaseWorkspace();
   } else if (targetId === "tab-magnifier" && state.currentImage && state.magnifierLockPos) {
@@ -483,12 +667,10 @@ function switchTab(targetId) {
     renderNoiseAnalysis();
   } else if (targetId === "tab-ela") {
     renderFastELA();
-
   }
 
   if (targetId === "tab-keypoint") renderDeepDiveModules(state.analysisResults?.analyses);
   renderExecutiveTriage(state.analysisResults?.triage);
-  renderSelectedTechniqueFindings(targetId);
 }
 
 // ---------------------------------------------------------------------------
@@ -510,6 +692,10 @@ function initRibbonUploads() {
       if (files.length) void importImages(files, role);
     });
   }
+  document.getElementById("clone-settings").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void runAnalysisSuite("keypoint");
+  });
   document.getElementById("btn-run-pairwise")?.addEventListener("click", () => runAnalysisSuite("keypoint-pairwise"));
   document.getElementById("btn-run-prnu")?.addEventListener("click", () => runAnalysisSuite("prnu"));
   document.getElementById("keypoint-reference-select")?.addEventListener("change", (event) => {
@@ -517,7 +703,6 @@ function initRibbonUploads() {
     state.keypointReferenceId = event.currentTarget.value || null;
     refreshAdvancedInputControls();
     renderDeepDiveModules(state.analysisResults?.analyses);
-    renderSelectedTechniqueFindings(state.activeTab);
   });
   window.addEventListener("dragover", (event) => {
     if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
@@ -584,7 +769,7 @@ async function importImages(files, role) {
     updateCaseControls();
     if (role === "suspect" && accepted.length) document.getElementById("btn-upload-suspect")?.focus();
     renderDeepDiveModules(state.analysisResults?.analyses);
-    renderSelectedTechniqueFindings(state.activeTab);
+    renderExecutiveTriage(state.analysisResults?.triage);
   }
 }
 
@@ -596,7 +781,7 @@ function refreshAdvancedInputControls() {
   const keypointInputPanel = document.getElementById("keypoint-input-panel");
   const keypointInputTitle = document.getElementById("keypoint-input-title");
   const keypointInputDescription = document.getElementById("keypoint-input-description");
-  if (keypointTitle) keypointTitle.textContent = pairwiseMode ? "Pairwise ORB image matching" : "ORB keypoint matching & copy-move candidates";
+  if (keypointTitle) keypointTitle.firstChild.textContent = pairwiseMode ? "Pairwise ORB image matching" : "ORB keypoint matching & copy-move candidates";
   if (keypointDescription) keypointDescription.textContent = pairwiseMode
     ? "Compare this target with an image added here. ORB matches are exploratory and do not verify shared geometry or authenticity."
     : "Find similarly textured blocks with a shared displacement. Repeated scene patterns can also match.";
@@ -616,6 +801,7 @@ function refreshAdvancedInputControls() {
   );
 
   pairwiseControls?.classList.toggle("hidden", mode !== "pairwise");
+  document.getElementById("clone-settings")?.classList.toggle("hidden", pairwiseMode);
   document.querySelectorAll('.nav-tab[data-target="tab-keypoint"]').forEach((tab) => {
     const active = state.activeTab === "tab-keypoint" && tab.dataset.analysisMode === mode;
     tab.classList.toggle("active", active);
@@ -719,15 +905,22 @@ function updateCaseControls() {
     const element = document.getElementById(id);
     if (element) element.disabled = disabled;
   };
-  for (const id of ["btn-upload-suspect", "case-dropzone-open-btn", "workspace-empty-open"]) disable(id, state.intakeBusy);
+  for (const id of ["btn-upload-suspect", "case-dropzone-open-btn", "workspace-empty-open", "remote-image-submit", "remote-image-submit-loaded"]) {
+    disable(id, state.intakeBusy);
+  }
   disable("btn-clear-local", state.intakeBusy || !state.sessionImages.length);
   disable("btn-run-all", state.intakeBusy || !state.currentImage || Boolean(state.analysisJob));
+  for (const btn of document.querySelectorAll("[data-run-module]")) {
+    btn.disabled = state.intakeBusy || !state.currentImage || Boolean(state.analysisJob);
+  }
   refreshAdvancedInputControls();
 }
 
 function initClearLocalCase() {
   document.getElementById("btn-clear-local")?.addEventListener("click", async () => {
     if (state.intakeBusy || !window.confirm("Remove all images from this browser’s local case?")) return;
+    clearPcaPreview();
+    clearContentCredentials();
     state.intakeBusy = true;
     updateCaseControls();
     try {
@@ -774,6 +967,7 @@ function selectSessionImage(item) {
   closeLightbox();
   for (const tool of state.comparingTools) setToolComparison(tool, null);
   state.currentImage = item;
+  clearPcaPreview();
   state.analysisResults = null;
   void saveActiveTarget(item.id).catch(() => {});
   updateWorkspaceEmptyState();
@@ -784,6 +978,59 @@ function selectSessionImage(item) {
   renderAnalysisViews();
   if (missing.length) void executeAnalysis(missing);
   else setSystemStatus("Local inspection complete");
+}
+
+function clearPcaPreview() {
+  pcaWorker?.terminate();
+  pcaWorker = null;
+  if (pcaPreviewUrl) URL.revokeObjectURL(pcaPreviewUrl);
+  pcaPreviewUrl = null;
+  document.getElementById("pca-preview-image")?.classList.add("hidden");
+  const pcaStatus = document.getElementById("pca-preview-status");
+  if (pcaStatus) pcaStatus.textContent = "";
+}
+
+function initPcaPreview() {
+  const toggleBtn = document.getElementById("btn-toggle-pca-lab");
+  const panel = document.getElementById("pca-preview-panel");
+  toggleBtn?.addEventListener("click", () => {
+    const open = panel?.classList.toggle("hidden") === false;
+    toggleBtn.setAttribute("aria-pressed", String(open));
+  });
+
+  const img = document.getElementById("pca-preview-image");
+  img?.addEventListener("click", () => {
+    if (pcaPreviewUrl) openLightbox(pcaPreviewUrl, "Interactive PCA preview", "Color decomposition", "pca_preview.png");
+  });
+
+  const form = document.getElementById("pca-preview-form");
+  form?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!state.currentImage) return;
+    pcaWorker?.terminate();
+    const worker = new Worker(new URL("./local-analysis.worker.js", import.meta.url), { type: "module" });
+    pcaWorker = worker;
+    const status = document.getElementById("pca-preview-status");
+    status.textContent = "Rendering PCA…";
+    const options = Object.fromEntries(new FormData(form));
+    options.component = Number(options.component);
+    options.linearize = Boolean(options.linearize);
+    options.invert = Boolean(options.invert);
+    worker.onmessage = ({ data }) => {
+      if (pcaWorker !== worker) return;
+      worker.terminate();
+      pcaWorker = null;
+      if (data.type !== "result") { status.textContent = data.message || "PCA could not be rendered."; return; }
+      if (pcaPreviewUrl) URL.revokeObjectURL(pcaPreviewUrl);
+      pcaPreviewUrl = URL.createObjectURL(data.evidence);
+      img.src = pcaPreviewUrl;
+      img.classList.remove("hidden");
+      img.style.cursor = "zoom-in";
+      status.textContent = "PCA preview ready. Click image to enlarge.";
+    };
+    worker.onerror = () => { worker.terminate(); if (pcaWorker === worker) { pcaWorker = null; status.textContent = "PCA could not be rendered."; } };
+    worker.postMessage({ key: "pca-preview", file: state.currentImage.file, options });
+  });
 }
 
 function announceStatus(message) {
@@ -859,6 +1106,7 @@ function renderRibbon() {
 }
 
 function applyLoadedImage(item) {
+  showContentCredentials(item);
   if (state.activeTab === "tab-case") renderCaseWorkspace();
   // Reveal metadata container, hide empty notice
   const container = document.getElementById("metadata-content-container");
@@ -868,6 +1116,7 @@ function applyLoadedImage(item) {
 
   // Render quick metadata table in Tab 1
   renderQuickMetadata(meta);
+  renderJpegDetails(meta.jpeg_structure);
 
   // Render GPS Geolocation Map
   if (meta.has_gps) {
@@ -889,9 +1138,68 @@ function applyLoadedImage(item) {
   renderFileDigests(meta.hashes || {});
   renderStringsTab(item.inspection?.strings || {});
 
+  pixelInspectionGeneration++;
+  thumbnailOverlayImage = null;
+  const thumbnailOverlay = document.getElementById("thumbnail-overlay");
+  thumbnailOverlay.getContext("2d").clearRect(0, 0, thumbnailOverlay.width, thumbnailOverlay.height);
+  document.getElementById("pixel-inspection-status").textContent = "";
+  document.getElementById("pixel-inspection-canvas").hidden = true;
+
   // Load into client canvas tools
   setupClientCanvasTools(item.image_url);
 }
+
+// Run on demand so full-resolution PNG decoding does not block ordinary inspection.
+async function inspectPixelDetails(mode) {
+  const item = state.currentImage;
+  if (!item?.file) return;
+  const generation = ++pixelInspectionGeneration;
+  const isCurrent = () => state.currentImage === item && generation === pixelInspectionGeneration;
+  const status = document.getElementById("pixel-inspection-status");
+  const canvas = document.getElementById("pixel-inspection-canvas");
+  status.textContent = "Inspecting image…";
+  canvas.hidden = true;
+  try {
+    if (mode === "hidden") {
+      const result = await new Promise((resolve, reject) => {
+        const worker = new Worker(new URL("./hidden-pixels.worker.js", import.meta.url), { type: "module" });
+        const timeout = setTimeout(() => { worker.terminate(); reject(new Error("Hidden pixel inspection timed out.")); }, 90000);
+        worker.onmessage = ({ data }) => {
+          clearTimeout(timeout);
+          worker.terminate();
+          if (data.error) reject(new Error(data.error)); else resolve(data.result);
+        };
+        worker.onerror = (event) => { clearTimeout(timeout); worker.terminate(); reject(new Error(event.message || "Hidden pixel inspection failed.")); };
+        worker.postMessage({ file: item.file });
+      });
+      if (!isCurrent()) return;
+      canvas.width = result.width; canvas.height = result.height;
+      canvas.getContext("2d").putImageData(new ImageData(result.data, result.width, result.height), 0, 0);
+      status.textContent = result.kind === "jpeg"
+        ? `${result.count.toLocaleString()} encoded pixels lie outside the visible JPEG frame. The visible frame is black; edge colors depend on browser decoding.`
+        : `${result.count.toLocaleString()} pixels have transparency. Their stored RGB is shown; opaque pixels are black. Values above 8 bits are scaled for display.`;
+      canvas.setAttribute("aria-label", result.kind === "jpeg" ? "JPEG pixels beyond the visible frame; visible pixels are black" : "Stored RGB under transparent PNG pixels; opaque pixels are black");
+    } else {
+      const result = await new Promise((resolve, reject) => {
+        const worker = new Worker(new URL("./icc-profile.worker.js", import.meta.url), { type: "module" });
+        const timeout = setTimeout(() => { worker.terminate(); reject(new Error("ICC comparison timed out.")); }, 90000);
+        worker.onmessage = ({ data }) => { clearTimeout(timeout); worker.terminate(); data.error ? reject(new Error(data.error)) : resolve(data); };
+        worker.onerror = (event) => { clearTimeout(timeout); worker.terminate(); reject(new Error(event.message || "ICC comparison failed.")); };
+        worker.postMessage(item.file);
+      });
+      if (!isCurrent()) return;
+      canvas.width = result.width; canvas.height = result.height;
+      canvas.getContext("2d").putImageData(new ImageData(result.data, result.width, result.height), 0, 0);
+      canvas.setAttribute("aria-label", "Left: unconverted RGB. Center: embedded profile converted to sRGB. Right: eight times the color difference.");
+      status.textContent = `Left: unconverted RGB. Center: embedded ICC profile converted to sRGB. Right: difference amplified 8×. ${result.changed.toLocaleString()} visible preview pixels differ. Browser decoding and transparency can change sampled RGB; this does not reproduce any particular application's color settings.`;
+    }
+    canvas.hidden = false;
+  } catch (error) {
+    if (isCurrent()) status.textContent = error.message || "Pixel inspection failed.";
+  }
+}
+document.getElementById("hidden-pixels-button").addEventListener("click", () => void inspectPixelDetails("hidden"));
+document.getElementById("color-profile-button").addEventListener("click", () => void inspectPixelDetails("color"));
 
 // ---------------------------------------------------------------------------
 // 4. Universal Toggleable Comparison Slider
@@ -940,7 +1248,7 @@ function comparisonLayer(key) {
     return null;
   }
   const moduleKey = key === "keypoint" ? activeKeypointKey() : key;
-  return getDisplayedAnalysis(moduleKey)?.evidence_files.find((item) => item.comparable);
+  return getDisplayedAnalysis(moduleKey)?.evidence_files.find((item) => item.comparable && item.url);
 }
 
 function updateComparisonControls() {
@@ -1024,12 +1332,21 @@ function clearClientCanvasTools() {
   status.textContent = "";
 }
 
+function syncSliderTrack(input) {
+  if (!input) return;
+  input.style.setProperty("--attr-min", input.min || "0");
+  input.style.setProperty("--attr-max", input.max || "100");
+  input.style.setProperty("--control-value", input.value);
+}
+
 function setupClientCanvasTools(imageUrl) {
   clearClientCanvasTools();
   const metadata = state.currentImage?.inspection?.metadata;
   const estimatedQuality = metadata?.jpeg_structure?.estimated_quality;
   state.elaQuality = Number.isFinite(estimatedQuality) ? Math.max(1, Math.min(100, Math.round(estimatedQuality))) : 90;
-  document.getElementById("ela-quality-slider").value = state.elaQuality;
+  const elaQSlider = document.getElementById("ela-quality-slider");
+  elaQSlider.value = state.elaQuality;
+  syncSliderTrack(elaQSlider);
   document.getElementById("ela-quality-val").textContent = state.elaQuality;
 
   const image = new Image();
@@ -1180,6 +1497,7 @@ function paintCanvasTool(tool, transform) {
   const context = canvas.getContext("2d");
   const output = context.createImageData(pixels.width, pixels.height);
   transform(pixels, output);
+  blendPixels(output, pixels, Number(document.querySelector(`[data-layer-opacity="${tool}"]`).value) / 100);
   context.putImageData(output, 0, 0);
   canvas.hidden = false;
   setCanvasComparable(tool, canvas, true);
@@ -1245,7 +1563,11 @@ async function renderFastELA() {
     if (!differences || preview !== elaPreview || source !== canvasSource) return;
     canvas.width = width;
     canvas.height = height;
-    forensicCanvas.drawELAPreview(canvas.getContext("2d"), differences, width, height, state.elaScale);
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    forensicCanvas.drawELAPreview(context, differences, width, height, state.elaScale);
+    const output = context.getImageData(0, 0, width, height);
+    blendPixels(output, source.pixels, Number(document.querySelector('[data-layer-opacity="ela"]').value) / 100);
+    context.putImageData(output, 0, 0);
     canvas.hidden = false;
     status.textContent = [
       source.jpeg ? "JPEG recompression preview." : "JPEG conversion preview for a non-JPEG source.",
@@ -1263,6 +1585,38 @@ async function renderFastELA() {
   }
 }
 
+function captureElaPreview() {
+  const canvas = document.getElementById("ela-canvas");
+  const image = state.currentImage;
+  const entry = image ? state.caseResults.get(image.id)?.ela : null;
+  if (!canvas || canvas.hidden || !entry) {
+    showToast("Finish rendering the live preview before keeping it as evidence.", "warning");
+    return;
+  }
+  const quality = state.elaQuality, gain = state.elaScale;
+  canvas.toBlob((blob) => {
+    if (!blob) {
+      showToast("The browser could not capture the current preview.");
+      return;
+    }
+    if (state.currentImage?.id !== image.id) return;
+    const label = `ELA live preview (Q${quality}, gain ${gain}×)`;
+    entry.evidence_files.push({
+      id: `ela_preview_${Date.now()}`,
+      name: `ela_preview_q${quality}_gain${gain}.png`,
+      url: URL.createObjectURL(blob),
+      label,
+      category: "Recompression",
+      kind: "difference",
+      description: "Snapshot of the live preview at the current quality and gain settings.",
+      comparable: true,
+    });
+    state.outputFilters.ela = "all";
+    renderAnalysisViews();
+    showToast(`Saved “${label}” to evidence.`, "success");
+  }, "image/png");
+}
+
 const canvasRenderers = {
   "tab-level-sweep": renderLevelSweep,
   "tab-luminance": renderLuminanceGradient,
@@ -1270,22 +1624,7 @@ const canvasRenderers = {
   "tab-ela": renderFastELA,
 };
 
-function syncInteractiveTelemetry() {
-  const values = {
-    "sweep-pos": state.levelSweepPos.toFixed(2),
-    "sweep-width": `${state.levelSweepWidth} / 255`,
-    "lum-gain": `${state.luminanceIntensity.toFixed(1)}×`,
-    "noise-gain": `${state.noiseAmplitude.toFixed(1)}×`,
-    "noise-eq": state.noiseEqualize ? "Enabled" : "Disabled",
-    "mag-zoom": `${state.magnifierZoom}×`,
-    "mag-filter": document.getElementById("magnifier-enhancement-select").selectedOptions[0].text,
-    "mag-lock": state.magnifierLocked ? "Locked" : "Follows pointer",
-  };
-  for (const [metric, value] of Object.entries(values)) {
-    const output = document.getElementById(`findings-telemetry-${metric}`);
-    if (output) output.textContent = value;
-  }
-}
+function syncInteractiveTelemetry() {}
 
 function initClientToolControls() {
   let renderFrame = 0;
@@ -1293,6 +1632,15 @@ function initClientToolControls() {
     cancelAnimationFrame(renderFrame);
     renderFrame = requestAnimationFrame(() => { void render(); });
   };
+
+  for (const rangeInput of document.querySelectorAll('input[type="range"]:not(.slider-range)')) {
+    syncSliderTrack(rangeInput);
+    rangeInput.addEventListener("input", () => syncSliderTrack(rangeInput));
+  }
+
+  for (const btn of document.querySelectorAll("[data-run-module]")) {
+    btn.addEventListener("click", () => void runAnalysisSuite(btn.dataset.runModule));
+  }
 
   const magnifier = document.getElementById("magnifier-canvas");
   magnifier.addEventListener("pointermove", (event) => {
@@ -1355,6 +1703,10 @@ function initClientToolControls() {
     return input;
   }
 
+  for (const input of document.querySelectorAll("[data-layer-opacity]")) {
+    input.addEventListener("input", () => schedule(canvasRenderers[`tab-${input.dataset.layerOpacity}`]));
+  }
+
   const sweepPosition = bindRange("sweep-pos", "levelSweepPos", (value) => value.toFixed(2), renderLevelSweep);
   bindRange("sweep-width", "levelSweepWidth", String, renderLevelSweep);
   document.getElementById("level-sweep-canvas").addEventListener("wheel", (event) => {
@@ -1383,6 +1735,7 @@ function initClientToolControls() {
   });
   bindRange("ela-quality", "elaQuality", String, renderFastELA);
   bindRange("ela-scale", "elaScale", (value) => `${value}×`, renderFastELA);
+  document.getElementById("btn-capture-ela")?.addEventListener("click", () => void captureElaPreview());
   document.getElementById("btn-run-all").addEventListener("click", () => runAnalysisSuite("all"));
 }
 
@@ -1405,14 +1758,14 @@ function initSearchFilters() {
 
   const stringsSearch = document.getElementById("strings-search-input");
   if (stringsSearch) {
-    stringsSearch.addEventListener("input", (e) => {
-      const q = e.target.value.toLowerCase().trim();
-      const rows = document.querySelectorAll("#strings-tbody tr");
-      rows.forEach((row) => {
-        const text = row.textContent.toLowerCase();
-        row.style.display = text.includes(q) ? "" : "none";
-      });
+    stringsSearch.addEventListener("input", () => {
+      stringsPage = 0;
+      clearTimeout(stringsTimer);
+      stringsWorker?.terminate();
+      stringsTimer = setTimeout(searchAllStrings, 200);
     });
+    document.getElementById("strings-prev").addEventListener("click", () => { stringsPage--; searchAllStrings(); });
+    document.getElementById("strings-next").addEventListener("click", () => { stringsPage++; searchAllStrings(); });
   }
 }
 
@@ -1463,11 +1816,12 @@ async function executeAnalysis(keys) {
       job.key = key;
       updateProgress(index, keys.length);
       setSystemStatus(`Running ${moduleLabels[key]} (${index + 1}/${keys.length})`);
-      renderSelectedTechniqueFindings(state.activeTab);
+      if (state.activeTab === "tab-case") renderCaseWorkspace();
       const references = key === "prnu" ? residualReferences
         : key === "keypoint-pairwise" && pairwiseReference ? [pairwiseReference]
         : [];
-      const result = await analyzeModule(key, image, references, controller.signal);
+      const settings = key === "keypoint" ? cloneSettings(Object.fromEntries(new FormData(document.getElementById("clone-settings")))) : undefined;
+      const result = await analyzeModule(key, image, references, controller.signal, settings);
       if (state.analysisJob !== job) {
         releaseEvidence(result);
         return;
@@ -1490,7 +1844,7 @@ async function executeAnalysis(keys) {
       state.analysisJob = null;
       updateProgress(0, 0);
       updateCaseControls();
-      renderSelectedTechniqueFindings(state.activeTab);
+      if (state.activeTab === "tab-case") renderCaseWorkspace();
     }
   }
 }
@@ -1501,9 +1855,10 @@ function renderAnalysisViews() {
   const analyses = state.analysisResults?.analyses;
   updateLeftSidebarAlerts(analyses);
   renderDeepDiveModules(analyses);
+  renderMetadataFindings(analyses?.metadata);
   renderExecutiveTriage(state.analysisResults?.triage);
   renderExportTab(state.analysisResults);
-  renderSelectedTechniqueFindings(state.activeTab);
+  if (state.activeTab === "tab-case") renderCaseWorkspace();
   updateCaseControls();
 }
 
@@ -1521,373 +1876,387 @@ function updateLeftSidebarAlerts(analyses = {}) {
     }
   }
   const summary = document.getElementById("sidebar-alert-pill");
-  if (summary) summary.textContent = `${total} review flag${total === 1 ? "" : "s"}`;
+  if (summary) summary.textContent = `${total} flag${total === 1 ? "" : "s"}`;
+  const triagePill = document.getElementById("triage-count-pill");
+  if (triagePill) {
+    triagePill.textContent = String(total);
+    triagePill.classList.toggle("has-flags", total > 0);
+  }
 }
 
+const evidenceDisplays = {
+  metadata: { id: "metadata-proof-gallery", tool: "metadata", wrapper: "metadata-proof-container" },
+  ela: { id: "ela-proof-gallery", tool: "ela", wrapper: "ela-evidence-proof" },
+  keypoint: { id: "keypoint-evidence-gallery", tool: "keypoint" },
+  prnu: { id: "prnu-evidence-gallery", tool: "prnu" },
+  shadow: { id: "shadow-evidence-gallery", tool: "shadow" },
+  statistical: { id: "statistical-evidence-gallery", tool: "statistical" },
+};
+
+const evidenceKindLabels = {
+  map: "Map",
+  overlay: "Overlay",
+  spectrum: "Spectrum",
+  comparison: "Comparison",
+  difference: "Difference",
+  bitplane: "Bit plane",
+  live: "Live",
+};
+
+const metricLabels = {
+  mean_difference: "Mean RGB difference",
+  p95_difference: "95th percentile",
+  jpeg_quality: "Recompression quality",
+  analyzed_width: "Analyzed width",
+  analyzed_height: "Analyzed height",
+  entropy_bits: "Entropy (bits)",
+  mean_neighbor_difference: "Neighbor difference",
+  spike_count: "peaks",
+  variance_pct: "variance %",
+  grid_detected: "8×8 grid",
+  mismatched_blocks_pct: "Mismatched blocks %",
+  foreign_quality: "Foreign quality",
+  largest_cluster: "Largest cluster",
+  chi_per_dof: "χ²/dof",
+  candidate_blocks: "Candidate blocks",
+  matched_pairs: "Matched pairs",
+  clusters_count: "Displacement clusters",
+  target_keypoints: "Target keypoints",
+  reference_keypoints: "Reference keypoints",
+  matched_descriptors: "Matched descriptors",
+  geometric_inliers: "Inliers",
+  global_correlation: "Global correlation",
+  tile_correlation_median: "Median tile correlation",
+  references_used: "References used",
+  candidate_vectors: "Shadow vectors",
+  keypoints: "Keypoints",
+  candidate_pairs: "Candidate pairs",
+  source_format: "Source format",
+  resampled: "Resampled",
+};
+
+const metricIgnoreKeys = new Set([
+  "findings", "limitations", "reason", "clusters", "regions", "references", "available", "sun", "solar_position",
+]);
+
 function renderDeepDiveModules(analyses) {
-  const displays = {
-    metadata: ["metadata-proof-gallery", "Metadata comparison", "metadata-proof-container"],
-    ela: ["ela-proof-gallery", "JPEG recompression", "ela-evidence-proof"],
-    keypoint: ["keypoint-evidence-gallery", "Repeated-region candidates"],
-    prnu: ["prnu-evidence-gallery", "Reference residuals"],
-    shadow: ["shadow-evidence-gallery", "Shadow candidates"],
-    statistical: ["statistical-evidence-gallery", "Image statistics"],
-  };
-  for (const [tool, [id, category, wrapper]] of Object.entries(displays)) {
-    const gallery = document.getElementById(id);
+  for (const [tool, display] of Object.entries(evidenceDisplays)) {
+    const gallery = document.getElementById(display.id);
     if (!gallery) continue;
     const key = tool === "keypoint" ? activeKeypointKey() : tool;
     const entry = getDisplayedAnalysis(key, analyses);
     const files = entry?.evidence_files || [];
-    document.getElementById(wrapper)?.classList.toggle("hidden", !files.length);
-    if (files.length) {
-      gallery.replaceChildren(...files.map((file) => createEvidenceCard(file, file.category || category, tool)));
-    } else if (!wrapper) {
-      const message = document.createElement("p");
-      message.className = "col-span-full p-6 text-sm text-zinc-400";
-      message.textContent = entry?.findings[0] || (["keypoint-pairwise", "prnu"].includes(key)
-        ? "Select references and run this comparison." : "Results appear here after analysis.");
-      gallery.replaceChildren(message);
-    } else {
-      gallery.replaceChildren();
+    const wrapper = display.wrapper ? document.getElementById(display.wrapper) : null;
+    wrapper?.classList.toggle("hidden", !files.length);
+    if (!files.length) {
+      if (tool === "metadata") renderThumbnailOverlay(null);
+      if (tool === "statistical") renderOutputSwitcher(document.getElementById("statistical-output-switcher"), []);
+      if (display.wrapper) gallery.replaceChildren();
+      else gallery.replaceChildren(galleryEmptyMessage(entry, key));
+      continue;
     }
+    const groups = groupEvidenceFiles(files);
+    let filter = state.outputFilters[tool] || "all";
+    if (filter !== "all" && !groups.some((group) => group.category === filter)) {
+      filter = "all";
+      state.outputFilters[tool] = "all";
+    }
+    renderEvidenceGroups(gallery, { entry, groups, filter, tool, compact: false });
+    if (tool === "metadata") renderThumbnailOverlay(files.find((file) => file.name === "thumbnail_vs_primary.png")?.url);
+    if (tool === "statistical") renderOutputSwitcher(document.getElementById("statistical-output-switcher"), groups, filter);
   }
   updateComparisonControls();
 }
 
+let thumbnailOverlayImage;
+function renderThumbnailOverlay(url) {
+  if (!url) {
+    thumbnailOverlayImage = null;
+    const canvas = document.getElementById("thumbnail-overlay");
+    canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+    return;
+  }
+  const image = new Image();
+  thumbnailOverlayImage = image;
+  image.onload = () => {
+    if (image !== thumbnailOverlayImage) return;
+    const canvas = document.getElementById("thumbnail-overlay");
+    const width = (image.width - 8) / 2, height = image.height;
+    canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, width + 8, 0, width, height, 0, 0, width, height);
+    ctx.globalAlpha = Number(document.getElementById("thumbnail-opacity").value) / 100;
+    ctx.drawImage(image, 0, 0, width, height, 0, 0, width, height);
+    ctx.globalAlpha = 1;
+  };
+  image.src = url;
+}
+document.getElementById("thumbnail-opacity").addEventListener("input", () => {
+  const image = thumbnailOverlayImage;
+  if (image?.complete) image.onload();
+});
+
+function renderOutputSwitcher(mount, groups, active = "all") {
+  if (!mount) return;
+  mount.replaceChildren();
+  if (!groups || groups.length <= 1) {
+    mount.classList.add("hidden");
+    return;
+  }
+  mount.classList.remove("hidden");
+  const total = groups.reduce((count, group) => count + group.files.length, 0);
+  const options = [
+    { value: "all", label: `All outputs (${total})` },
+    ...groups.map(({ category, files }) => ({ value: category, label: `${category} (${files.length})` })),
+  ];
+  for (const option of options) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "output-switcher-btn";
+    button.textContent = option.label;
+    const selected = active === option.value;
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+    button.addEventListener("click", () => {
+      state.outputFilters.statistical = option.value;
+      renderDeepDiveModules(state.analysisResults?.analyses);
+    });
+    mount.append(button);
+  }
+}
+
+function renderEvidenceGroups(container, options) {
+  const { entry, groups = [], filter = "all", tool, compact = false, allowCompare = !compact } = options;
+  container.replaceChildren();
+  container.classList.add("evidence-groups");
+  container.classList.toggle("is-compact", compact);
+  if (!compact) {
+    const summary = renderResultSummary(entry, { containerId: container.id, groups, tool });
+    if (summary) container.append(summary);
+  }
+  const visible = groups.filter(({ category }) => filter === "all" || category === filter);
+  if (!visible.length) {
+    container.append(galleryEmptyMessage(entry));
+    return;
+  }
+  for (const { category, files } of visible) {
+    const section = document.createElement("section");
+    section.className = "evidence-group";
+    if (container.id) section.id = `${container.id}-group-${slugify(category)}`;
+    const heading = document.createElement("div");
+    heading.className = "evidence-group-heading";
+    const title = document.createElement("h4");
+    title.className = "evidence-group-title";
+    title.textContent = category;
+    const count = document.createElement("span");
+    count.className = "evidence-group-count";
+    const available = files.filter((file) => file.url).length;
+    const unavailable = files.length - available;
+    count.textContent = unavailable
+      ? `${available} available · ${unavailable} unavailable`
+      : `${available} output${available === 1 ? "" : "s"}`;
+    heading.append(title, count);
+    const grid = document.createElement("div");
+    grid.className = "evidence-gallery";
+    grid.replaceChildren(...files.map((file) => createEvidenceCard(file, category, tool, compact, allowCompare)));
+    section.append(heading, grid);
+    container.append(section);
+  }
+}
+
+function renderMetadataFindings(entry) {
+  const mount = document.getElementById("metadata-findings-mount");
+  if (!mount) return;
+  mount.replaceChildren();
+  if (!entry) return;
+  const summary = renderResultSummary(entry, { containerId: "metadata-findings-mount", groups: [], tool: "metadata" });
+  if (summary) mount.append(summary);
+}
+
+function renderResultSummary(entry, options = {}) {
+  if (!entry) return null;
+  const files = entry.evidence_files || [];
+  const available = files.filter((file) => file.url).length;
+  const unavailable = files.length - available;
+  const flags = entry.observations?.length || 0;
+  const rows = collectMetricRows(entry.metrics || {});
+  const status = statusLabels[entry.status] || entry.status || "Complete";
+  const statusClass = entry.status === "complete" ? "badge-clean"
+    : entry.status === "unavailable" ? "badge-neutral" : "badge-warning";
+  const categories = (options.groups || []).map(({ category }) => category);
+  const findings = entry.findings || [];
+  const limitations = entry.limitations || [];
+  const summary = document.createElement("div");
+  summary.className = "result-summary";
+  summary.innerHTML = `
+    <div class="result-summary-head">
+      <span class="result-status ${statusClass}">${escapeHtml(status)}</span>
+      ${entry.seconds != null ? `<span class="result-summary-meta">${entry.seconds.toFixed(2)} s</span>` : ""}
+      <span class="result-summary-meta">${flags} review flag${flags === 1 ? "" : "s"}</span>
+      ${files.length ? `<span class="result-summary-meta">${unavailable
+        ? `${available} available · ${unavailable} unavailable`
+        : `${available} output${available === 1 ? "" : "s"}`}</span>` : ""}
+    </div>
+    ${rows.length ? `<dl class="result-metrics">${rows.map(({ label, value }) => `
+      <div class="result-metric"><dt class="result-metric-label">${escapeHtml(label)}</dt><dd class="result-metric-value">${escapeHtml(value)}</dd></div>`).join("")}</dl>` : ""}
+    ${(findings.length || limitations.length) ? `
+      <div class="result-details-grid">
+        ${findings.length ? `<div class="result-detail-block"><h4>Observations</h4><ul>${findings.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}</ul></div>` : ""}
+        ${limitations.length ? `<div class="result-detail-block"><h4>Method limits</h4><ul>${limitations.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul></div>` : ""}
+      </div>
+    ` : ""}
+    ${categories.length > 1 ? `<div class="result-output-links">${categories.map((category) => `
+      <button type="button" class="result-output-link" data-output-category="${escapeHtml(category)}">${escapeHtml(category)}</button>`).join("")}</div>` : ""}
+  `;
+  const revealGroup = (category) => {
+    const target = document.getElementById(`${options.containerId}-group-${slugify(category)}`);
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+    target.classList.add("is-flash");
+    window.setTimeout(() => target.classList.remove("is-flash"), 1200);
+  };
+  summary.querySelectorAll("[data-output-category]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const category = button.dataset.outputCategory;
+      if (options.tool === "statistical" && (state.outputFilters.statistical || "all") !== "all") {
+        state.outputFilters.statistical = "all";
+        renderDeepDiveModules(state.analysisResults?.analyses);
+        requestAnimationFrame(() => revealGroup(category));
+        return;
+      }
+      revealGroup(category);
+    });
+  });
+  return summary;
+}
+
+function collectMetricRows(metrics, path = "", depth = 0, rows = []) {
+  if (!metrics || typeof metrics !== "object" || depth > 2 || rows.length >= 12) return rows;
+  for (const [key, value] of Object.entries(metrics)) {
+    if (metricIgnoreKeys.has(key) || value == null) continue;
+    const nextPath = path ? `${path}.${key}` : key;
+    if (typeof value === "number" || typeof value === "boolean" || typeof value === "string") {
+      if (typeof value === "string" && value.length > 80) continue;
+      const formatted = key === "jpeg_quality" && typeof value === "number"
+        ? `Q${Math.round(value * 100)}`
+        : formatMetricValue(value);
+      rows.push({ label: metricLabel(nextPath), value: formatted });
+    } else if (Array.isArray(value)) {
+      if (!value.length || !value.every((item) => typeof item === "number" || typeof item === "string")) continue;
+      rows.push({
+        label: metricLabel(nextPath),
+        value: `${value.slice(0, 4).map(formatMetricValue).join(", ")}${value.length > 4 ? ", …" : ""}`,
+      });
+    } else if (depth < 2) {
+      collectMetricRows(value, nextPath, depth + 1, rows);
+    }
+    if (rows.length >= 12) break;
+  }
+  return rows;
+}
+
+function metricLabel(path) {
+  return path.split(".").map((part) => {
+    const label = metricLabels[part];
+    if (label) return label;
+    const word = part.replace(/_/g, " ")
+      .replace(/\b(fft|pca|bag|lsb|rgb|jpeg|dof)\b/gi, (token) => token.toUpperCase());
+    return word.charAt(0).toUpperCase() + word.slice(1);
+  }).join(" · ");
+}
+
+function formatMetricValue(value) {
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return "—";
+    if (Number.isInteger(value)) return value.toLocaleString();
+    if (Math.abs(value) < 0.001) return value.toExponential(2);
+    return String(Number(value.toFixed(3)));
+  }
+  return String(value);
+}
+
+function slugify(value) {
+  return String(value).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+function galleryEmptyMessage(entry, key) {
+  const message = document.createElement("p");
+  message.className = "evidence-empty";
+  message.textContent = entry?.findings?.[0] || (["keypoint-pairwise", "prnu"].includes(key)
+    ? "Select references and run this comparison." : "Results appear here after analysis.");
+  return message;
+}
+
 function initFindingsControls() {
-  document.getElementById("findings-detail-body")?.addEventListener("click", (event) => {
-    const run = event.target.closest("[data-run-technique]");
-    if (run) {
-      void runAnalysisSuite(run.dataset.runTechnique);
-      return;
+  document.getElementById("executive-triage-mount")?.addEventListener("click", (event) => {
+    const jump = event.target.closest("[data-triage-goto]");
+    if (!jump) return;
+    const tab = jump.dataset.triageGoto;
+    if (jump.dataset.triageMode) {
+      const modeSelect = document.getElementById("keypoint-mode");
+      if (modeSelect) modeSelect.value = jump.dataset.triageMode;
+      refreshAdvancedInputControls();
     }
-    const proof = event.target.closest("[data-evidence-index]");
-    if (proof) {
-      const entry = getDisplayedAnalysis(proof.dataset.evidenceTool);
-      const file = entry?.evidence_files[Number(proof.dataset.evidenceIndex)];
-      if (file) openLightbox(file.url, file.label || file.name, entry.label, file.name);
-    }
+    switchTab(tab);
+    window.closeSidebarDrawers?.(false);
   });
 }
 
-function renderSelectedTechniqueFindings(tabId) {
-  const titleEl = document.getElementById("findings-selected-title");
-  const badgeEl = document.getElementById("findings-selected-badge");
-  const bodyEl = document.getElementById("findings-detail-body");
-  if (!bodyEl) return;
-
-  const currentTab = tabId || state.activeTab;
-
-  const TECHNIQUE_INFO = {
-    "tab-case": {
-      key: "case",
-      title: "Case Workspace",
-      type: "case",
-      desc: "Central investigation workspace. Ingest target evidence, inspect case images, and monitor triage signals across all forensic analysis engines.",
-    },
-    "tab-metadata": {
-      key: "metadata",
-      title: "Exif & Metadata Integrity",
-      type: "engine",
-      desc: "Reviews embedded Exif, XMP, and IPTC tags, original-file digests, printable strings, and thumbnail discrepancies for editing artifacts and metadata anomalies.",
-    },
-    "tab-magnifier": {
-      key: "magnifier",
-      title: "Forensic Magnifier",
-      type: "interactive",
-      desc: "Pixel-level loupe with multi-scale magnification (2x–16x) and enhancement filters (Laplacian edge, auto-contrast) to scrutinize resampling grids, boundary blur, and compression seams.",
-    },
-    "tab-level-sweep": {
-      key: "level-sweep",
-      title: "Level Sweep",
-      type: "interactive",
-      desc: "Sweeps narrow luminance slices across the tonal spectrum to isolate high-frequency noise discrepancies, clone borders, and hidden gradients in highlights or shadows.",
-    },
-    "tab-luminance": {
-      key: "luminance",
-      title: "Luminance Gradient",
-      type: "interactive",
-      desc: "Shows the magnitude and direction of local brightness changes.",
-    },
-    "tab-noise": {
-      key: "noise",
-      title: "Noise Residual",
-      type: "interactive",
-      desc: "Subtracts a median-filtered image to highlight fine texture, edges and noise.",
-    },
-    "tab-ela": {
-      key: "ela",
-      title: "Error Level Analysis",
-      type: "engine",
-      desc: "Shows pixel differences after JPEG recompression. Image detail, scaling and the browser encoder affect this preview.",
-    },
-    "tab-keypoint": {
-      key: "keypoint",
-      title: "Clone / Copy-Move Duplication",
-      type: "engine",
-      desc: "Pure-JavaScript 16×16 spatial block-matching and displacement clustering for within-image clone detection, with optional pairwise ORB matching for reference comparison images.",
-    },
-    "tab-prnu": {
-      key: "prnu",
-      title: "Experimental Reference Residuals",
-      type: "engine",
-      desc: "Compares simple high-pass residuals against dimension-matched reference images. This estimate is exploratory and does not establish camera provenance or identify spliced regions.",
-    },
-    "tab-shadow": {
-      key: "shadow",
-      title: "Shadow & Solar Geometry",
-      type: "engine",
-      desc: "Estimates solar position from embedded GPS and capture time, then visualizes heuristic shadow-vector candidates. It does not establish physical lighting consistency.",
-    },
-    "tab-statistical": {
-      key: "statistical",
-      title: "Statistical & 2D FFT",
-      type: "engine",
-      desc: "Computes 2D Fast Fourier Transform (FFT) frequency spectrum, RGB principal component (PC3), JPEG 8×8 Block Artifact Grid (BAG), JPEG recompression minima, and a least-significant-bit pairs-of-values statistic.",
-    },
-    "tab-export": {
-      key: "export",
-      title: "Export Report",
-      type: "dossier",
-      desc: "Exports the measurements and limitations produced by this browser build as Markdown or JSON. It is an investigative aid, not a legal conclusion.",
-    },
-  };
-
-  let tech = TECHNIQUE_INFO[currentTab] || {
-    key: "unknown",
-    title: "Technique Findings",
-    type: "unknown",
-    desc: "Inspect the selected forensic technique.",
-  };
-  if (currentTab === "tab-keypoint" && document.getElementById("keypoint-mode")?.value === "pairwise") {
-    tech = {
-      ...tech,
-      key: "keypoint-pairwise",
-      title: "Pairwise ORB image matching",
-      desc: "Compares ORB descriptors between the selected target and reference image. Candidate matches are exploratory and do not verify shared geometry or authenticity.",
-    };
-  }
-
-  if (titleEl) titleEl.textContent = tech.title;
-
-  // Case 0: Case Workspace Overview
-  if (tech.type === "case") {
-    if (badgeEl) {
-      badgeEl.textContent = state.currentImage ? "Active Case" : "Empty Case";
-      badgeEl.className = `text-[10px] px-2 py-0.5 rounded font-mono ${state.currentImage ? "badge-clean" : "badge-neutral"}`;
-    }
-    const targetsCount = state.sessionImages.filter((img) => img.role === "suspect").length;
-    const refCount = state.sessionImages.length - targetsCount;
-    bodyEl.innerHTML = `
-      <div class="findings-detail-card">
-        <div class="findings-card-title">Investigation Status</div>
-        <div class="text-xs text-zinc-400 leading-relaxed mb-3">${escapeHtml(tech.desc)}</div>
-        <div class="space-y-1.5 text-xs font-mono">
-          <div class="flex justify-between border-b border-white/5 py-1">
-            <span class="text-zinc-500">Active Target:</span>
-            <span class="text-zinc-200 truncate max-w-[150px]">${state.currentImage ? escapeHtml(state.currentImage.filename) : "None"}</span>
-          </div>
-          <div class="flex justify-between border-b border-white/5 py-1">
-            <span class="text-zinc-500">Case Images:</span>
-            <span class="text-zinc-200">${state.sessionImages.length} (${targetsCount} target, ${refCount} ref)</span>
-          </div>
-          <div class="flex justify-between py-1">
-            <span class="text-zinc-500">Engine Sandbox:</span>
-            <span class="text-emerald-400">100% In-Browser</span>
-          </div>
-        </div>
-      </div>
-    `;
-    return;
-  }
-
-  if (tech.type === "engine") {
-    const analysis = getDisplayedAnalysis(tech.key);
-    const pending = state.analysisJob?.key === tech.key;
-    const referencesRequired = tech.key === "keypoint-pairwise" || tech.key === "prnu";
-    const hasReferences = tech.key === "keypoint-pairwise" ? Boolean(state.keypointReferenceId)
-      : matchingResidualReferences(state.currentImage, state.sessionImages).length > 0;
-    const cannotRun = !state.currentImage || Boolean(state.analysisJob) || state.intakeBusy || (referencesRequired && !hasReferences);
-    const status = pending ? "Running" : analysis ? statusLabels[analysis.status]
-      : !state.currentImage ? "No target" : referencesRequired && !hasReferences ? "Needs input" : "Ready";
-    if (badgeEl) {
-      badgeEl.textContent = status;
-      badgeEl.className = `text-xs px-2 py-0.5 rounded ${analysis?.status === "error" ? "badge-warning" : "badge-neutral"}`;
-    }
-    const list = (items) => items.map((item) => `<li>${escapeHtml(item)}</li>`).join("");
-    bodyEl.innerHTML = `
-      <div class="findings-detail-card">
-        <p class="text-xs text-zinc-300 leading-relaxed">${escapeHtml(tech.desc)}</p>
-        ${analysis ? `<p class="text-xs text-zinc-400 mt-2">${statusLabels[analysis.status]} in ${analysis.seconds.toFixed(2)} s</p>` : ""}
-        <div class="pt-2">
-          <button type="button" class="findings-btn-run" data-run-technique="${tech.key}" ${cannotRun ? "disabled" : ""}>
-            ${analysis ? "Run again" : "Run analysis"}
-          </button>
-        </div>
-      </div>
-      ${analysis?.findings.length ? `
-        <div class="findings-detail-card">
-          <h3 class="findings-card-title">Results</h3>
-          <ul class="text-xs text-zinc-300 space-y-2 list-disc pl-4">${list(analysis.findings)}</ul>
-        </div>` : ""}
-      ${analysis?.limitations.length ? `
-        <div class="findings-detail-card">
-          <h3 class="findings-card-title">Method limits</h3>
-          <ul class="text-xs text-zinc-300 space-y-2 list-disc pl-4">${list(analysis.limitations)}</ul>
-        </div>` : ""}
-      ${analysis?.evidence_files.length ? `
-        <div class="findings-detail-card">
-          <h3 class="findings-card-title">Evidence images</h3>
-          <div class="findings-proof-grid">
-            ${analysis.evidence_files.map(({ url, name, label }, index) => `
-              <button type="button" class="findings-proof-thumb-card" data-evidence-tool="${tech.key}" data-evidence-index="${index}">
-                <img src="${escapeHtml(url)}" alt="" class="findings-proof-thumb-img" loading="lazy">
-                <span class="findings-proof-thumb-title" title="${escapeHtml(label || name)}">${escapeHtml(label || name)}</span>
-              </button>`).join("")}
-          </div>
-        </div>` : ""}
-    `;
-    return;
-  }
-
-  // Case 2: Interactive Canvas Tool (Magnifier, Level Sweep, Luminance, Noise)
-  if (tech.type === "interactive") {
-    if (badgeEl) {
-      badgeEl.textContent = state.currentImage ? "Live inspection" : "No target";
-      badgeEl.className = "text-[10px] px-2 py-0.5 rounded font-mono bg-[#202024] text-zinc-300";
-    }
-
-    let toolTelemetryHtml = "";
-    if (tech.key === "magnifier") {
-      toolTelemetryHtml = `
-        <div class="findings-metric-grid">
-          <div class="findings-metric-box">
-            <span class="findings-metric-label">Magnification</span>
-            <span id="findings-telemetry-mag-zoom" class="findings-metric-value text-white">${state.magnifierZoom}×</span>
-          </div>
-          <div class="findings-metric-box">
-            <span class="findings-metric-label">Filter Mode</span>
-            <span id="findings-telemetry-mag-filter" class="findings-metric-value text-zinc-300">${escapeHtml(document.getElementById("magnifier-enhancement-select").selectedOptions[0].text)}</span>
-          </div>
-          <div class="findings-metric-box">
-            <span class="findings-metric-label">Loupe Lock</span>
-            <span id="findings-telemetry-mag-lock" class="findings-metric-value text-zinc-300">${state.magnifierLocked ? "Locked" : "Follows pointer"}</span>
-          </div>
-        </div>
-      `;
-    } else if (tech.key === "level-sweep") {
-      toolTelemetryHtml = `
-        <div class="findings-metric-grid">
-          <div class="findings-metric-box">
-            <span class="findings-metric-label">Slice Position</span>
-            <span id="findings-telemetry-sweep-pos" class="findings-metric-value text-white">${state.levelSweepPos.toFixed(2)}</span>
-          </div>
-          <div class="findings-metric-box">
-            <span class="findings-metric-label">Window Width</span>
-            <span id="findings-telemetry-sweep-width" class="findings-metric-value text-zinc-300">${state.levelSweepWidth} / 255</span>
-          </div>
-        </div>
-      `;
-    } else if (tech.key === "luminance") {
-      toolTelemetryHtml = `
-        <div class="findings-metric-grid">
-          <div class="findings-metric-box">
-            <span class="findings-metric-label">Gradient Gain</span>
-            <span id="findings-telemetry-lum-gain" class="findings-metric-value text-white">${state.luminanceIntensity.toFixed(1)}×</span>
-          </div>
-          <div class="findings-metric-box">
-            <span class="findings-metric-label">Gradient method</span>
-            <span class="findings-metric-value text-zinc-300">Central differences</span>
-          </div>
-        </div>
-      `;
-    } else if (tech.key === "noise") {
-      toolTelemetryHtml = `
-        <div class="findings-metric-grid">
-          <div class="findings-metric-box">
-            <span class="findings-metric-label">Residual Gain</span>
-            <span id="findings-telemetry-noise-gain" class="findings-metric-value text-white">${state.noiseAmplitude.toFixed(1)}×</span>
-          </div>
-          <div class="findings-metric-box">
-            <span class="findings-metric-label">Equalization</span>
-            <span id="findings-telemetry-noise-eq" class="findings-metric-value text-zinc-300">${state.noiseEqualize ? "Enabled" : "Disabled"}</span>
-          </div>
-        </div>
-      `;
-    }
-
-    bodyEl.innerHTML = `
-      <div class="findings-detail-card">
-        <div class="findings-card-title">Live Parameters</div>
-        ${toolTelemetryHtml}
-      </div>
-
-      <div class="findings-detail-card">
-        <div class="findings-card-title">Diagnostic Objective</div>
-        <p class="text-xs text-zinc-300 leading-relaxed">${escapeHtml(tech.desc)}</p>
-      </div>
-
-      <div class="findings-detail-card">
-        <div class="findings-card-title">Interactive Controls</div>
-        <div class="text-[11px] text-zinc-400 space-y-1.5">
-          <div>• Use the sub-toolbar at the top of the canvas to adjust sensitivity.</div>
-          ${tech.key !== "magnifier" ? `<div>• Use <strong class="text-white">Compare</strong> to inspect the preview alongside the original.</div>` : ""}
-          ${tech.key === "magnifier" ? `<div>• Use <strong class="text-white">Lock position</strong> to keep the loupe over a selected pixel.</div>` : ""}
-        </div>
-      </div>
-    `;
-    return;
-  }
-
-  // Case 3: Export Report Dossier
-  if (tech.key === "export") {
-    if (badgeEl) {
-      badgeEl.textContent = state.analysisResults ? "Dossier Ready" : state.currentImage ? "Awaiting Suite" : "No target";
-      badgeEl.className = "text-[10px] px-2 py-0.5 rounded font-mono bg-[#202024] text-zinc-400";
-    }
-
-    bodyEl.innerHTML = `
-      <div class="findings-detail-card">
-        <div class="findings-card-title">Export Options</div>
-        <p class="text-xs text-zinc-300 leading-relaxed">${escapeHtml(tech.desc)}</p>
-        <p class="text-[10px] text-zinc-500">${state.analysisResults ? "A report is ready to download." : "Open an image and wait for local analysis to finish."}</p>
-      </div>
-
-      <div class="findings-detail-card">
-        <div class="findings-card-title">Included Artifacts</div>
-        <div class="text-xs text-zinc-400 space-y-1 font-mono">
-          <div>Tool results and limits</div>
-          <div>Original-file digests</div>
-          <div>Evidence image names and reference digests</div>
-        </div>
-      </div>
-    `;
-  }
-}
-
-function createEvidenceCard(file, category, tool) {
+function createEvidenceCard(file, category, tool, compact = false, allowCompare = true) {
   const card = document.createElement("article");
-  card.className = "rounded-lg border border-white/10 bg-[#101014] p-3 flex flex-col gap-2 min-w-0";
+  card.className = "evidence-card";
+  if (compact) card.classList.add("is-compact");
+  if (file.unavailableReason) card.classList.add("is-unavailable");
+  const titleText = file.label || file.name;
+
+  if (file.url) {
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "evidence-card-preview";
+    open.setAttribute("aria-label", `Enlarge ${titleText}`);
+    const img = document.createElement("img");
+    img.src = file.url;
+    img.alt = "";
+    img.loading = "lazy";
+    img.className = "evidence-card-img";
+    open.append(img);
+    open.addEventListener("click", () => openLightbox(file.url, titleText, category, file.name));
+    card.append(open);
+  } else {
+    const placeholder = document.createElement("div");
+    placeholder.className = "evidence-card-placeholder";
+    const badge = document.createElement("span");
+    badge.className = "evidence-unavailable-badge";
+    badge.textContent = "Unavailable";
+    const reason = document.createElement("p");
+    reason.className = "evidence-unavailable-reason";
+    reason.textContent = file.unavailableReason || "No output was produced for this source.";
+    placeholder.append(badge, reason);
+    card.append(placeholder);
+  }
+
+  const body = document.createElement("div");
+  body.className = "evidence-card-body";
   const title = document.createElement("h3");
-  title.className = "text-sm font-medium text-zinc-200";
-  title.textContent = file.label || file.name;
-  const open = document.createElement("button");
-  open.type = "button";
-  open.className = "block w-full rounded bg-black/40 border border-white/10";
-  open.setAttribute("aria-label", `Enlarge ${title.textContent}`);
-  const img = document.createElement("img");
-  img.src = file.url;
-  img.alt = "";
-  img.loading = "lazy";
-  img.className = "w-full h-44 object-contain";
-  open.append(img);
-  open.addEventListener("click", () => openLightbox(file.url, title.textContent, category, file.name));
+  title.className = "evidence-card-title";
+  title.textContent = titleText;
+  title.append(' ', outputInfo(titleText, file.description || file.unavailableReason || 'This output is a measurement for manual review and does not establish authenticity.'));
+  body.append(title);
+
+  const tags = document.createElement("div");
+  tags.className = "evidence-card-tags";
+  const kind = evidenceKindLabels[file.kind];
+  if (kind) tags.append(evidenceTag(kind, file.kind === "overlay" ? "is-overlay" : ""));
+  if (file.comparable && file.url) tags.append(evidenceTag("Comparable", "is-comparable"));
+  if (tags.childElementCount) body.append(tags);
+
   const actions = document.createElement("div");
-  actions.className = "flex flex-wrap items-center gap-3 text-xs text-zinc-300";
-  if (file.comparable && document.getElementById(`compare-mount-${tool}`)) {
+  actions.className = "evidence-card-actions";
+  if (allowCompare && file.comparable && file.url && tool && document.getElementById(`compare-mount-${tool}`)) {
     const compare = document.createElement("button");
     compare.type = "button";
+    compare.className = "evidence-action";
     compare.textContent = "Compare";
     compare.addEventListener("click", () => {
       setToolComparison(tool, file);
@@ -1895,14 +2264,26 @@ function createEvidenceCard(file, category, tool) {
     });
     actions.append(compare);
   }
-  const download = document.createElement("a");
-  download.href = file.url;
-  download.download = file.name;
-  download.textContent = "Download";
-  download.setAttribute("aria-label", `Download ${title.textContent}`);
-  actions.append(download);
-  card.append(title, open, actions);
+  if (file.url) {
+    const download = document.createElement("a");
+    download.href = file.url;
+    download.download = file.name;
+    download.textContent = "Download";
+    download.className = "evidence-action";
+    download.setAttribute("aria-label", `Download ${titleText}`);
+    actions.append(download);
+  }
+  if (actions.childElementCount) body.append(actions);
+
+  card.append(body);
   return card;
+}
+
+function evidenceTag(text, modifier = "") {
+  const tag = document.createElement("span");
+  tag.className = `evidence-tag ${modifier}`.trim();
+  tag.textContent = text;
+  return tag;
 }
 
 // ---------------------------------------------------------------------------
@@ -1929,8 +2310,8 @@ function renderQuickMetadata(meta) {
     const q = meta.jpeg_structure.estimated_quality;
     const qc = meta.jpeg_structure.estimated_quality_chroma;
     const numTables = meta.jpeg_structure.quantization_tables?.length || 0;
-    const qStr = q != null ? `~${q}${qc ? ` (Chroma ~${qc})` : ""} [from ${numTables} DQT tables]` : "Non-standard DQT";
-    rows.push(["JPEG Quality (DQT)", `<span class="text-sky-300 font-mono">${escapeHtml(qStr)}</span>`]);
+    const qStr = q != null ? `~${q}${qc ? ` (Chroma ~${qc})` : ""} [from ${numTables} DQT tables]` : "No unambiguous standard quality estimate";
+    rows.push(["JPEG Quality (DQT)", `<span class="text-zinc-200 font-mono">${escapeHtml(qStr)}</span>`]);
   }
 
   if (meta.trailing_bytes > 0) {
@@ -1967,17 +2348,74 @@ function renderQuickMetadata(meta) {
   });
 }
 
+function renderJpegDetails(jpeg) {
+  const section = document.getElementById("jpeg-details");
+  const content = document.getElementById("jpeg-details-content");
+  if (!section || !content) return;
+  section.classList.toggle("hidden", !jpeg);
+  content.replaceChildren();
+  if (!jpeg) return;
+
+  const markersCard = document.createElement("div");
+  markersCard.className = "jpeg-dqt-card";
+  markersCard.textContent = `Markers (${jpeg.marker_count || 0}): ${(jpeg.markers || []).map(m => `FF${m.marker} @ ${m.offset}`).join(" → ") || "None recorded"}${jpeg.marker_count > jpeg.markers?.length ? " (first 4096 shown)" : ""}`;
+  content.append(markersCard);
+
+  if (jpeg.photoshop_compatible_presets?.length) {
+    const presetCard = document.createElement("div");
+    presetCard.className = "jpeg-dqt-card";
+    presetCard.textContent = `Photoshop-compatible table pair: ${jpeg.photoshop_compatible_presets.join(", ")}. Other software can use these tables; this does not establish the encoder.`;
+    content.append(presetCard);
+  }
+
+  for (const table of jpeg.quantization_tables || []) {
+    const card = document.createElement("div");
+    card.className = "jpeg-dqt-card";
+    const head = document.createElement("div");
+    head.className = "text-zinc-200 font-semibold";
+    head.textContent = `Table ${table.id}: ${table.classification || "unclassified"}${table.quality != null ? ` (quality ~${table.quality})` : ""}`;
+    const grid = document.createElement("div");
+    grid.className = "jpeg-dqt-matrix";
+    for (const val of table.table) {
+      const cell = document.createElement("span");
+      cell.textContent = String(val);
+      grid.append(cell);
+    }
+    card.append(head, grid);
+    content.append(card);
+  }
+  if (!jpeg.quantization_tables?.length) {
+    const empty = document.createElement("p");
+    empty.textContent = "No quantization tables found.";
+    content.append(empty);
+  }
+  for (const comment of jpeg.comments || []) {
+    const p = document.createElement("p");
+    p.textContent = `Comment: ${comment}`;
+    content.append(p);
+  }
+  if (jpeg.comments_truncated) {
+    const p = document.createElement("p");
+    p.textContent = "Comments truncated to 100 entries and 4096 bytes each.";
+    content.append(p);
+  }
+}
+
 function renderRawMetadataTable(rawTags) {
   const rawContainer = document.getElementById("raw-metadata-tbody");
   if (!rawContainer) return;
 
+  const entries = Object.entries(rawTags);
+  const countEl = document.getElementById("exif-tag-count");
+  if (countEl) countEl.textContent = `${entries.length} tag${entries.length === 1 ? "" : "s"}`;
+
   rawContainer.innerHTML = "";
-  Object.entries(rawTags).forEach(([k, v]) => {
+  entries.forEach(([k, v]) => {
     const tr = document.createElement("tr");
-    tr.className = "border-b border-zinc-800/40 text-xs font-mono";
+    tr.className = "text-xs font-mono";
     tr.innerHTML = `
-      <td class="py-1.5 px-3 text-zinc-400 font-medium">${escapeHtml(k)}</td>
-      <td class="py-1.5 px-3 text-zinc-200 break-all">${escapeHtml(typeof v === "object" ? JSON.stringify(v) : String(v))}</td>
+      <td class="text-zinc-400 font-medium w-1/3">${escapeHtml(k)}</td>
+      <td class="text-zinc-200 break-all">${escapeHtml(typeof v === "object" ? JSON.stringify(v) : String(v))}</td>
     `;
     rawContainer.appendChild(tr);
   });
@@ -1993,12 +2431,12 @@ function renderGPSMap(gpsData) {
   const { latitude, longitude } = meta;
 
   mapContainer.innerHTML = `
-    <div class="p-6 text-center text-xs font-mono space-y-2">
-      <div class="text-white font-bold text-sm">GPS coordinates found in image metadata</div>
-      <div class="text-zinc-300">Latitude: <span class="text-white font-bold">${latitude.toFixed(6)}</span></div>
-      <div class="text-zinc-300">Longitude: <span class="text-white font-bold">${longitude.toFixed(6)}</span></div>
-      <a class="text-zinc-300 underline underline-offset-2 hover:text-white" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=${encodeURIComponent(latitude)}&mlon=${encodeURIComponent(longitude)}#map=14/${encodeURIComponent(latitude)}/${encodeURIComponent(longitude)}">Open location in OpenStreetMap</a>
-      <div class="text-zinc-500 pt-2 text-[11px]">Only opens an external map if you choose this link.</div>
+    <div class="p-4 text-center text-xs font-mono space-y-2">
+      <div class="text-emerald-300 font-semibold text-sm">GPS coordinates embedded</div>
+      <div class="text-zinc-300">Latitude: <span class="text-white font-semibold">${latitude.toFixed(6)}</span></div>
+      <div class="text-zinc-300">Longitude: <span class="text-white font-semibold">${longitude.toFixed(6)}</span></div>
+      <a class="inline-block mt-1 text-zinc-200 underline underline-offset-2 hover:text-white" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=${encodeURIComponent(latitude)}&mlon=${encodeURIComponent(longitude)}#map=14/${encodeURIComponent(latitude)}/${encodeURIComponent(longitude)}">Open location in OpenStreetMap</a>
+      <div class="text-zinc-500 pt-1 text-[11px]">Opens an external map only if selected.</div>
     </div>
   `;
 }
@@ -2012,12 +2450,33 @@ function renderFileDigests(hashes = {}) {
     const item = document.createElement("div");
     item.className = "metadata-digest-item";
 
+    const head = document.createElement("div");
+    head.className = "flex items-center justify-between gap-2";
     const term = document.createElement("dt");
     term.textContent = label;
+    head.append(term);
+
+    if (value) {
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "inline-copy-btn";
+      copyBtn.textContent = "Copy";
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          showToast(`${label} copied.`, "success", 2000);
+        } catch {
+          showToast(`Could not copy ${label}.`, "warning");
+        }
+      });
+      head.append(copyBtn);
+    }
+
     const description = document.createElement("dd");
+    description.className = "select-all";
     description.textContent = value || "Unavailable";
 
-    item.append(term, description);
+    item.append(head, description);
     list.appendChild(item);
   });
 }
@@ -2031,8 +2490,36 @@ function renderStringsTab(stringsData) {
     countEl.textContent = `${stringsData.total_extracted || 0} strings (${stringsData.flagged_count || 0} flagged)`;
   }
 
-  tbody.innerHTML = "";
-  (stringsData.sample_strings || []).forEach((item) => {
+  stringsPage = 0;
+  searchAllStrings();
+}
+
+function searchAllStrings() {
+  clearTimeout(stringsTimer);
+  stringsWorker?.terminate();
+  const tbody = document.getElementById("strings-tbody");
+  const status = document.getElementById("strings-page");
+  const previous = document.getElementById("strings-prev");
+  const next = document.getElementById("strings-next");
+  if (!tbody || !status || !previous || !next) return;
+  tbody.replaceChildren();
+  previous.disabled = true;
+  next.disabled = true;
+  const file = state.currentImage?.file;
+  if (!file) { status.textContent = "No strings"; return; }
+  status.textContent = "Searching strings…";
+  const worker = new Worker(new URL("./local-inspector.worker.js", import.meta.url), { type: "module" });
+  stringsWorker = worker;
+  worker.onmessage = ({ data }) => {
+    if (data.type !== "strings-result") {
+      status.textContent = data.message || "Could not search strings.";
+      worker.terminate();
+      return;
+    }
+    status.textContent = data.total ? `${stringsPage * 100 + 1}–${Math.min((stringsPage + 1) * 100, data.total)} of ${data.total}` : "No matching strings";
+    previous.disabled = stringsPage === 0;
+    next.disabled = (stringsPage + 1) * 100 >= data.total;
+    data.items.forEach((item) => {
     const tr = document.createElement("tr");
     tr.className = "border-b border-white/5 text-xs font-mono";
     const isFlagged = item.marker !== null;
@@ -2040,15 +2527,35 @@ function renderStringsTab(stringsData) {
 
     tr.innerHTML = `
       <td class="py-1.5 px-3">${badge}</td>
-      <td class="py-1.5 px-3 ${isFlagged ? "text-white font-semibold" : "text-zinc-400"} break-all">${escapeHtml(item.text)}</td>
+      <td class="py-1.5 px-3 ${isFlagged ? "text-white font-semibold" : "text-zinc-400"} break-all">${escapeHtml(item.text.slice(0, 4096))}${item.text.length > 4096 ? "… " : ""}</td>
     `;
+    if (item.text.length > 4096) {
+      const download = document.createElement("button");
+      download.type = "button";
+      download.textContent = "Download full string";
+      download.className = "underline text-zinc-200";
+      download.addEventListener("click", () => downloadFile("extracted-string.txt", item.text));
+      tr.lastElementChild.appendChild(download);
+    }
     tbody.appendChild(tr);
-  });
+    });
+    worker.terminate();
+  };
+  worker.onerror = () => { status.textContent = "Could not search strings."; worker.terminate(); };
+  worker.postMessage({ type: "search-strings", file, query: document.getElementById("strings-search-input").value, page: stringsPage });
 }
 
 function renderExportTab(results) {
   const pre = document.getElementById("markdown-report-view");
   const hasReport = Boolean(results?.summary_md);
+  const shareButton = document.getElementById("btn-share-report");
+  const shareLink = document.getElementById("share-report-link");
+  const copyButton = document.getElementById("btn-copy-report-link");
+  const shareStatus = document.getElementById("share-report-status");
+  if (shareButton) shareButton.disabled = !hasReport;
+  if (shareLink) shareLink.value = "";
+  if (copyButton) copyButton.disabled = true;
+  if (shareStatus) shareStatus.textContent = "";
   if (pre) pre.textContent = hasReport
     ? results.summary_md
     : "Open an image and run local analysis to create a report.";
@@ -2059,11 +2566,82 @@ function renderExportTab(results) {
     downloadMdBtn.onclick = hasReport ? () => downloadFile(`${results.image_name}_forensics_report.md`, results.summary_md) : null;
   }
 
+  const copyMdBtn = document.getElementById("btn-copy-md-report");
+  if (copyMdBtn) {
+    copyMdBtn.disabled = !hasReport;
+    copyMdBtn.onclick = hasReport ? async () => {
+      try {
+        await navigator.clipboard.writeText(results.summary_md);
+        showToast("Markdown report copied.", "success", 2500);
+      } catch {
+        showToast("Could not copy report.", "warning");
+      }
+    } : null;
+  }
+
   const downloadJsonBtn = document.getElementById("btn-download-json");
   if (downloadJsonBtn) {
     downloadJsonBtn.disabled = !hasReport;
     downloadJsonBtn.onclick = hasReport ? () => downloadFile(`${results.image_name}_forensics_report.json`, JSON.stringify(results.report, null, 2)) : null;
   }
+  const portable = document.getElementById("btn-download-portable");
+  const portableStatus = document.getElementById("portable-report-status");
+  portable.disabled = !hasReport;
+  portableStatus.textContent = "";
+  portable.onclick = hasReport ? async () => {
+    const image = state.currentImage;
+    if (!image) return;
+    portable.disabled = true;
+    portableStatus.textContent = "Preparing portable report…";
+    try {
+      const source = image.file.slice(0, image.file.size, image.inspection.metadata.mime_type);
+      const [original, evidence] = await Promise.all([
+        imageDataUrl(source), collectPortableEvidence(state.caseResults.get(image.id)),
+      ]);
+      if (state.currentImage !== image || state.analysisResults !== results) return;
+      const html = portableReport(original, image.filename, results.summary_md, results.report, evidence);
+      downloadFile(`${image.filename}_forensics_report.html`, html);
+      portableStatus.textContent = "Portable report downloaded.";
+    } catch (error) {
+      if (state.currentImage === image && state.analysisResults === results) portableStatus.textContent = `Could not prepare portable report: ${error.message}`;
+    } finally {
+      if (state.currentImage === image && state.analysisResults === results) portable.disabled = false;
+    }
+  } : null;
+}
+
+function initSharedReport() {
+  const input = document.getElementById("share-report-link");
+  const status = document.getElementById("share-report-status");
+  const copy = document.getElementById("btn-copy-report-link");
+  document.getElementById("btn-share-report").addEventListener("click", () => {
+    try {
+      input.value = makeReportLink(location.href, state.analysisResults?.summary_md);
+      copy.disabled = false;
+      status.textContent = "Link ready. Copy it or select the link text.";
+    } catch (error) {
+      input.value = "";
+      copy.disabled = true;
+      status.textContent = error.message;
+    }
+  });
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(input.value);
+      status.textContent = "Report link copied.";
+    } catch {
+      input.focus();
+      input.select();
+      status.textContent = "Copy failed. The link is selected for manual copying.";
+    }
+  });
+  try {
+    const report = readSharedReport(location.href);
+    if (report !== null) {
+      document.getElementById("shared-report-content").textContent = report;
+      document.getElementById("shared-report-dialog").showModal();
+    }
+  } catch (error) { showToast(error.message); }
 }
 
 // ---------------------------------------------------------------------------
@@ -2087,7 +2665,7 @@ function escapeHtml(str) {
 }
 
 function downloadFile(filename, content) {
-  const blob = new Blob([content], { type: filename.endsWith(".json") ? "application/json" : "text/markdown;charset=utf-8" });
+  const blob = new Blob([content], { type: filename.endsWith(".json") ? "application/json" : filename.endsWith(".html") ? "text/html;charset=utf-8" : filename.endsWith(".txt") ? "text/plain;charset=utf-8" : "text/markdown;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -2098,9 +2676,26 @@ function downloadFile(filename, content) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function enableDialogLightDismiss(dialog) {
+  if (!dialog || "closedBy" in HTMLDialogElement.prototype) return;
+  dialog.addEventListener("click", (event) => {
+    if (event.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    const inside = rect.top <= event.clientY && event.clientY <= rect.top + rect.height
+      && rect.left <= event.clientX && event.clientX <= rect.left + rect.width;
+    if (!inside) dialog.close();
+  });
+}
+
 function openLightbox(imgUrl, title, subtitle, filename) {
   const dialog = document.getElementById("evidence-lightbox");
   if (!dialog) return;
+  dialog.classList.remove("is-zoomed");
+  const zoomBtn = document.getElementById("lightbox-zoom-btn");
+  if (zoomBtn) {
+    zoomBtn.setAttribute("aria-pressed", "false");
+    zoomBtn.textContent = "1:1 Zoom";
+  }
   const image = document.getElementById("lightbox-img");
   image.src = imgUrl;
   image.alt = title;
@@ -2120,7 +2715,18 @@ function closeLightbox(files) {
 
 function initLightbox() {
   const dialog = document.getElementById("evidence-lightbox");
+  enableDialogLightDismiss(dialog);
+  enableDialogLightDismiss(document.getElementById("shared-report-dialog"));
+
+  const zoomBtn = document.getElementById("lightbox-zoom-btn");
+  zoomBtn?.addEventListener("click", () => {
+    const zoomed = dialog?.classList.toggle("is-zoomed") || false;
+    zoomBtn.setAttribute("aria-pressed", String(zoomed));
+    zoomBtn.textContent = zoomed ? "Fit to screen" : "1:1 Zoom";
+  });
+
   dialog?.addEventListener("close", () => {
+    dialog.classList.remove("is-zoomed");
     document.getElementById("lightbox-img").removeAttribute("src");
     document.getElementById("lightbox-download-btn").removeAttribute("href");
   });
@@ -2128,26 +2734,53 @@ function initLightbox() {
 
 function renderExecutiveTriage(triage) {
   const mount = document.getElementById("executive-triage-mount");
+  const badge = document.getElementById("findings-selected-badge");
   if (!mount) return;
-  mount.classList.toggle("hidden", !triage || state.activeTab !== "tab-case");
   if (!triage) {
-    mount.replaceChildren();
+    if (badge) {
+      badge.textContent = state.currentImage ? "Pending" : "No target";
+      badge.className = "ml-2 text-[10px] px-2 py-0.5 rounded font-mono badge-neutral";
+    }
+    mount.innerHTML = `
+      <div class="panel-card text-xs text-zinc-400 leading-relaxed">
+        ${state.currentImage ? "Run analysis to collect cross-module review observations." : "Open an image to populate cross-module triage observations."}
+      </div>
+    `;
     return;
   }
   const count = triage.observations.length;
+  if (badge) {
+    badge.textContent = `${count} flag${count === 1 ? "" : "s"}`;
+    badge.className = `ml-2 text-[10px] px-2 py-0.5 rounded font-mono ${count ? "badge-warning" : "badge-clean"}`;
+  }
+  const toolToTab = {
+    [moduleLabels.metadata]: { tab: "tab-metadata" },
+    [moduleLabels.ela]: { tab: "tab-ela" },
+    [moduleLabels.statistical]: { tab: "tab-statistical" },
+    [moduleLabels.keypoint]: { tab: "tab-keypoint", mode: "copy-move" },
+    [moduleLabels["keypoint-pairwise"]]: { tab: "tab-keypoint", mode: "pairwise" },
+    [moduleLabels.prnu]: { tab: "tab-prnu" },
+    [moduleLabels.shadow]: { tab: "tab-shadow" },
+  };
   mount.innerHTML = `
-    <section class="findings-detail-card">
-      <h3 class="findings-card-title">Review observations</h3>
-      <p class="text-sm font-medium text-zinc-200">${count} review flag${count === 1 ? "" : "s"}</p>
-      <p class="text-xs text-zinc-400">${triage.completed} completed · ${triage.unavailable} unavailable · ${triage.failed} failed</p>
-      ${count ? `<ul class="mt-2 space-y-2">
-        ${triage.observations.map(({ label, description }) => `
-          <li class="rounded border border-amber-500/30 px-2 py-1.5">
-            <p class="text-xs font-medium text-amber-200">${escapeHtml(label)}</p>
-            <p class="text-xs text-zinc-300">${escapeHtml(description)}</p>
-          </li>`).join("")}
-      </ul>` : ""}
-      <p class="mt-2 text-xs text-zinc-400">The measurements support manual review and do not establish authenticity.</p>
-    </section>
+    <div class="panel-card space-y-2">
+      <div class="text-sm font-semibold text-zinc-100">${count} review flag${count === 1 ? "" : "s"}</div>
+      <div class="text-xs font-mono text-zinc-400">${triage.completed} completed · ${triage.unavailable} unavailable · ${triage.failed} failed</div>
+      <p class="text-xs text-zinc-400 leading-relaxed">Measurements support manual review and do not establish authenticity.</p>
+    </div>
+    ${count ? `<ul class="space-y-2.5">
+      ${triage.observations.map(({ label, description, tool }) => {
+        const dest = toolToTab[tool];
+        return `
+          <li class="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-amber-200">${escapeHtml(label)}</span>
+              ${tool ? `<span class="text-[10px] font-mono text-zinc-400">${escapeHtml(tool)}</span>` : ""}
+            </div>
+            <p class="text-xs text-zinc-300 leading-relaxed">${escapeHtml(description)}</p>
+            ${dest ? `<button type="button" class="inline-copy-btn" data-triage-goto="${dest.tab}" ${dest.mode ? `data-triage-mode="${dest.mode}"` : ""}>Inspect in module</button>` : ""}
+          </li>`;
+      }).join("")}
+    </ul>` : `<div class="panel-card text-xs text-zinc-400">Completed modules reported no review flags.</div>`}
   `;
 }

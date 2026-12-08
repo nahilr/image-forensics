@@ -3,9 +3,17 @@ export class ComparisonSlider {
     this.container = document.getElementById(containerId);
     this.container.classList.add("comparison-slider-container");
     this.container.innerHTML = `
-      <div class="slider-captions">
-        <span>Original</span>
-        <span class="slider-caption-analysis">Analysis</span>
+      <div class="slider-toolbar">
+        <div class="slider-captions">
+          <span>Original</span>
+          <span aria-hidden="true">/</span>
+          <span class="slider-caption-analysis text-zinc-200">Analysis</span>
+        </div>
+        <div class="slider-presets" role="group" aria-label="Split presets">
+          <button type="button" class="slider-preset-btn" data-split="25">25%</button>
+          <button type="button" class="slider-preset-btn" data-split="50">50%</button>
+          <button type="button" class="slider-preset-btn" data-split="75">75%</button>
+        </div>
       </div>
       <div class="slider-wrapper">
         <img class="slider-img slider-img-original" alt="Original image">
@@ -26,6 +34,9 @@ export class ComparisonSlider {
     this.range = this.container.querySelector(".slider-range");
     this.original.addEventListener("load", () => this.updateSize());
     this.range.addEventListener("input", () => this.setPosition(this.range.valueAsNumber));
+    for (const btn of this.container.querySelectorAll("[data-split]")) {
+      btn.addEventListener("click", () => this.setPosition(Number(btn.dataset.split)));
+    }
     this.setPosition(50);
   }
 
