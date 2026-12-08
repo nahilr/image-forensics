@@ -41,9 +41,8 @@ Configuration lives in [`wrangler.jsonc`](wrangler.jsonc); the deploy publishes 
 
 - Image bytes, derived pixels, and results stay in the browser tab and in the local IndexedDB case store.
 - Analysis workers are loaded from the same origin and receive only the files you select.
-- Optional URL import contacts the image host directly; the host must permit cross-origin access. The optional OpenStreetMap link navigates to an external service.
+- Optional URL import contacts the image host directly; the host must permit cross-origin access. When embedded GPS coordinates are present, the metadata view renders an OpenStreetMap preview (`openstreetmap.org`) and an external map link.
 - C2PA reading disables remote manifest and certificate-status fetching. Optional local PEM trust anchors enable signer trust checks against the investigator's chosen policy.
-- Report links contain the report text in the URL fragment, including filenames and findings; anyone with the link can read or alter it. Links do not contain image or evidence files and may appear in browser history or sync.
 - Portable HTML reports include the original image (including metadata), available derived evidence images and report. Unavailable outputs are labeled. Anyone with a copy can read or alter it; large images produce large reports.
 - There are no analytics, accounts, cookies, or server calls in the application code.
 

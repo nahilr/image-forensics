@@ -19,3 +19,23 @@ test('C2PA reading disables remote resources and releases the reader and worker'
   assert.equal(settings.verify.verifyTrust, true);
   assert.equal(settings.trust.userAnchors, 'trusted PEM');
 });
+
+test('C2PA reading returns null and disposes c2pa when no manifest store is present', async () => {
+  let disposed = false;
+  let passedFormat = 'unset';
+  const sdk = {
+    wasmSrc: 'local.wasm',
+    createC2pa: async () => ({ dispose() { disposed = true; } }),
+    Context: class {},
+    Reader: {
+      fromBlob: async (_c2pa, format) => {
+        passedFormat = format;
+        return null;
+      },
+    },
+  };
+  const result = await readContentCredentials(new Blob(['plain image']), sdk);
+  assert.equal(result, null);
+  assert.equal(passedFormat, undefined);
+  assert.equal(disposed, true);
+});

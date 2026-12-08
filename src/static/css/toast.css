@@ -37,23 +37,27 @@
 }
 
 .toast-error {
-  background: rgba(220, 38, 38, 0.15);
-  border-color: rgba(220, 38, 38, 0.3);
+  background: rgba(24, 24, 27, 0.94);
+  border-color: rgba(255, 255, 255, 0.28);
+  border-left: 3px solid #ffffff;
 }
 
 .toast-warning {
-  background: rgba(234, 179, 8, 0.12);
-  border-color: rgba(234, 179, 8, 0.25);
+  background: rgba(24, 24, 27, 0.94);
+  border-color: rgba(255, 255, 255, 0.2);
+  border-left: 3px solid #d4d4d8;
 }
 
 .toast-success {
-  background: rgba(34, 197, 94, 0.12);
-  border-color: rgba(34, 197, 94, 0.25);
+  background: rgba(24, 24, 27, 0.94);
+  border-color: rgba(255, 255, 255, 0.16);
+  border-left: 3px solid #a1a1aa;
 }
 
 .toast-info {
-  background: rgba(59, 130, 246, 0.12);
-  border-color: rgba(59, 130, 246, 0.25);
+  background: rgba(24, 24, 27, 0.94);
+  border-color: rgba(255, 255, 255, 0.12);
+  border-left: 3px solid #71717a;
 }
 
 .toast-message {

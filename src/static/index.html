@@ -117,7 +117,7 @@
         </div>
 
         <div class="nav-group">
-          <h2 class="nav-section-title">File & pixels</h2>
+          <h2 class="nav-section-title">File &amp; structure</h2>
 
           <button class="nav-tab" data-target="tab-metadata">
             <span class="nav-tab-icon">
@@ -126,11 +126,15 @@
               </svg>
             </span>
             <span class="nav-tab-text">
-              <span class="nav-tab-label">Metadata & structure</span>
+              <span class="nav-tab-label">Metadata &amp; structure</span>
               <span class="nav-tab-sub">EXIF, GPS, JPEG, C2PA</span>
             </span>
             <span id="badge-nav-metadata" class="nav-tab-badge hidden"></span>
           </button>
+        </div>
+
+        <div class="nav-group">
+          <h2 class="nav-section-title">Pixel &amp; compression</h2>
 
           <button class="nav-tab" data-target="tab-magnifier">
             <span class="nav-tab-icon">
@@ -140,7 +144,7 @@
             </span>
             <span class="nav-tab-text">
               <span class="nav-tab-label">Pixel magnifier</span>
-              <span class="nav-tab-sub">Loupe & color readout</span>
+              <span class="nav-tab-sub">Loupe &amp; color readout</span>
             </span>
           </button>
 
@@ -152,7 +156,7 @@
             </span>
             <span class="nav-tab-text">
               <span class="nav-tab-label">Level sweep</span>
-              <span class="nav-tab-sub">Tonal slice & histogram</span>
+              <span class="nav-tab-sub">Tonal slice &amp; histogram</span>
             </span>
           </button>
 
@@ -195,7 +199,7 @@
         </div>
 
         <div class="nav-group">
-          <h2 id="nav-advanced-heading" class="nav-section-title">Forensic modules</h2>
+          <h2 id="nav-advanced-heading" class="nav-section-title">Single-image engines</h2>
 
           <button class="nav-tab" data-target="tab-statistical">
             <span class="nav-tab-icon">
@@ -204,7 +208,7 @@
               </svg>
             </span>
             <span class="nav-tab-text">
-              <span class="nav-tab-label">Statistics & 2D FFT</span>
+              <span class="nav-tab-label">Statistics &amp; 2D FFT</span>
               <span class="nav-tab-sub">Spectrum, PCA, BAG, LSB</span>
             </span>
             <span id="badge-nav-statistical" class="nav-tab-badge hidden"></span>
@@ -223,6 +227,23 @@
             <span id="badge-nav-keypoint" class="nav-tab-badge hidden"></span>
           </button>
 
+          <button class="nav-tab" data-target="tab-shadow">
+            <span class="nav-tab-icon">
+              <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
+              </svg>
+            </span>
+            <span class="nav-tab-text">
+              <span class="nav-tab-label">Shadow &amp; solar</span>
+              <span class="nav-tab-sub">Sun azimuth &amp; vectors</span>
+            </span>
+            <span id="badge-nav-shadow" class="nav-tab-badge hidden"></span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <h2 class="nav-section-title">Reference comparison</h2>
+
           <button class="nav-tab" data-target="tab-keypoint" data-analysis-mode="pairwise">
             <span class="nav-tab-icon">
               <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
@@ -233,19 +254,6 @@
               <span class="nav-tab-label">Pairwise matching</span>
               <span class="nav-tab-sub">ORB comparison</span>
             </span>
-          </button>
-
-          <button class="nav-tab" data-target="tab-shadow">
-            <span class="nav-tab-icon">
-              <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
-              </svg>
-            </span>
-            <span class="nav-tab-text">
-              <span class="nav-tab-label">Shadow & solar</span>
-              <span class="nav-tab-sub">Sun azimuth & vectors</span>
-            </span>
-            <span id="badge-nav-shadow" class="nav-tab-badge hidden"></span>
           </button>
 
           <button class="nav-tab" data-target="tab-prnu">
@@ -424,31 +432,30 @@
         </div>
       </section>
 
-      <!-- 2. METADATA & STRUCTURE (SUB-TABBED INSPECTOR) -->
-      <section id="tab-metadata" class="tab-content hidden workspace-scroll">
-        <div class="module-page-shell">
-          <div class="module-header">
-            <div>
-              <h2 class="workspace-heading">Metadata & structure</h2>
-              <p class="module-subtitle">Embedded tags, container markers, thumbnail comparison, hidden pixels, strings, and C2PA claims.</p>
-            </div>
+      <!-- 2. METADATA & STRUCTURE (CENTER DATA/MEDIA + RIGHT DESCRIPTION & OUTPUTS) -->
+      <section id="tab-metadata" class="tab-content hidden studio-view">
+        <div class="studio-header">
+          <div class="studio-title-group">
+            <h2 class="workspace-heading">Metadata & structure</h2>
           </div>
+          <button type="button" class="case-tool-btn" data-run-module="metadata">Re-run</button>
+        </div>
 
-          <div id="metadata-content-container" class="hidden space-y-5">
-            <!-- SUB-TABLIST -->
+        <div id="metadata-content-container" class="hidden studio-body">
+          <div class="studio-stage-scrollable space-y-4">
             <div class="subtabs-bar" id="metadata-tablist" focusgroup="tablist nomemory" aria-label="Metadata sections">
-              <button type="button" class="subtab-btn" id="meta-tab-summary" aria-selected="true" focusgroupstart data-meta-panel="meta-panel-summary">Summary & GPS</button>
+              <button type="button" class="subtab-btn" id="meta-tab-summary" aria-selected="true" focusgroupstart data-meta-panel="meta-panel-summary">Summary &amp; GPS</button>
+              <button type="button" class="subtab-btn" id="meta-tab-structure" aria-selected="false" data-meta-panel="meta-panel-structure">Thumbnail &amp; JPEG</button>
+              <button type="button" class="subtab-btn" id="meta-tab-pixels" aria-selected="false" data-meta-panel="meta-panel-pixels">Hidden pixels &amp; ICC</button>
               <button type="button" class="subtab-btn" id="meta-tab-tags" aria-selected="false" data-meta-panel="meta-panel-tags">EXIF / XMP / IPTC</button>
-              <button type="button" class="subtab-btn" id="meta-tab-structure" aria-selected="false" data-meta-panel="meta-panel-structure">Thumbnail & JPEG</button>
-              <button type="button" class="subtab-btn" id="meta-tab-pixels" aria-selected="false" data-meta-panel="meta-panel-pixels">Hidden pixels & ICC</button>
-              <button type="button" class="subtab-btn" id="meta-tab-strings" aria-selected="false" data-meta-panel="meta-panel-strings">Strings & digests</button>
               <button type="button" class="subtab-btn" id="meta-tab-c2pa" aria-selected="false" data-meta-panel="meta-panel-c2pa">C2PA credentials</button>
+              <button type="button" class="subtab-btn" id="meta-tab-strings" aria-selected="false" data-meta-panel="meta-panel-strings">Strings &amp; digests</button>
             </div>
 
             <!-- Panel 1: Summary & GPS -->
             <div role="tabpanel" id="meta-panel-summary" aria-labelledby="meta-tab-summary" tabindex="0">
-              <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                <div class="lg:col-span-7 panel-card">
+              <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
+                <div class="xl:col-span-7 panel-card">
                   <h3 class="panel-heading mb-3">File and metadata summary</h3>
                   <div class="overflow-x-auto">
                     <table class="data-table">
@@ -457,14 +464,13 @@
                   </div>
                 </div>
 
-                <div class="lg:col-span-5 panel-card flex flex-col">
+                <div class="xl:col-span-5 panel-card flex flex-col">
                   <h3 class="panel-heading mb-3">Embedded GPS coordinates</h3>
                   <div id="leaflet-map" class="gps-box flex-1">
                     No embedded GPS coordinates.
                   </div>
                 </div>
               </div>
-              <div id="metadata-findings-mount" class="mt-5"></div>
             </div>
 
             <!-- Panel 2: Raw Tags -->
@@ -487,33 +493,28 @@
 
             <!-- Panel 3: Thumbnail & JPEG Structure -->
             <div role="tabpanel" id="meta-panel-structure" aria-labelledby="meta-tab-structure" hidden="until-found">
-              <div class="space-y-5">
+              <div class="space-y-4">
                 <div id="metadata-proof-container" class="panel-card hidden">
                   <div class="panel-toolbar mb-4">
-                    <div>
-                      <h3 class="panel-heading">Embedded thumbnail vs decoded image</h3>
-                      <p class="panel-subtext">Blends the embedded EXIF preview over the decoded frame. Differences can arise from cropping, camera preview processing, or editing.</p>
-                    </div>
+                    <h3 class="panel-heading">Embedded thumbnail vs decoded image</h3>
                     <label class="inline-range-control">
                       <span>Thumbnail opacity</span>
                       <input id="thumbnail-opacity" type="range" min="0" max="100" value="50">
                     </label>
                   </div>
-                  <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                  <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
                     <div class="xl:col-span-5 canvas-frame">
                       <canvas id="thumbnail-overlay" class="analysis-canvas" role="img" aria-label="Embedded thumbnail blended over the decoded image"></canvas>
                     </div>
                     <div class="xl:col-span-7" id="tool-content-metadata">
+                      <div id="metadata-output-switcher" class="output-switcher hidden mb-3" role="tablist" focusgroup="tablist nomemory" aria-label="Thumbnail evidence filters"></div>
                       <div id="metadata-proof-gallery" class="evidence-groups"></div>
                     </div>
                   </div>
                 </div>
 
                 <section id="jpeg-details" class="panel-card hidden" aria-labelledby="jpeg-details-heading">
-                  <div class="mb-3">
-                    <h3 id="jpeg-details-heading" class="panel-heading">JPEG structure and quantization tables</h3>
-                    <p class="panel-subtext">Values are in JPEG zig-zag order. Matching tables indicate compatible compression settings, not the specific software used.</p>
-                  </div>
+                  <h3 id="jpeg-details-heading" class="panel-heading mb-3">JPEG structure and quantization tables</h3>
                   <div id="jpeg-details-content" class="jpeg-details-grid"></div>
                 </section>
               </div>
@@ -523,10 +524,7 @@
             <div role="tabpanel" id="meta-panel-pixels" aria-labelledby="meta-tab-pixels" hidden="until-found">
               <section class="panel-card space-y-4" aria-labelledby="hidden-pixels-heading">
                 <div class="panel-toolbar">
-                  <div>
-                    <h3 id="hidden-pixels-heading" class="panel-heading">Hidden pixels and color profile</h3>
-                    <p class="panel-subtext">Inspect stored RGB beneath PNG transparency, encoded pixels beyond baseline JPEG edges, or embedded ICC color transforms.</p>
-                  </div>
+                  <h3 id="hidden-pixels-heading" class="panel-heading">Hidden pixels and color profile</h3>
                   <div class="flex flex-wrap gap-2">
                     <button id="hidden-pixels-button" type="button" class="case-action-btn">Inspect hidden pixels</button>
                     <button id="color-profile-button" type="button" class="case-action-btn">Compare ICC color</button>
@@ -543,10 +541,7 @@
             <div role="tabpanel" id="meta-panel-strings" aria-labelledby="meta-tab-strings" hidden="until-found">
               <section class="panel-card space-y-4" aria-labelledby="metadata-strings-heading">
                 <div class="panel-toolbar">
-                  <div>
-                    <h3 id="metadata-strings-heading" class="panel-heading">Strings & file digests</h3>
-                    <p class="panel-subtext">Cryptographic hashes of the original file bytes and printable ASCII sequences.</p>
-                  </div>
+                  <h3 id="metadata-strings-heading" class="panel-heading">Strings & file digests</h3>
                   <div class="flex flex-wrap items-center gap-2">
                     <label class="sr-only" for="strings-search-input">Filter extracted strings</label>
                     <input type="search" id="strings-search-input" placeholder="Filter extracted strings…" class="field-input w-56">
@@ -583,15 +578,21 @@
               <div id="meta-panel-c2pa-mount"></div>
             </div>
           </div>
+
+          <aside class="studio-dock" aria-label="Metadata description">
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p id="metadata-about-text" class="dock-description-text">Shows file format, timestamps, camera/software declarations, structural warnings, and an interactive OpenStreetMap location preview when GPS tags exist.</p>
+            </div>
+          </aside>
         </div>
       </section>
 
-      <!-- 3. FORENSIC MAGNIFIER (STUDIO LAYOUT) -->
+      <!-- 3. FORENSIC MAGNIFIER (CENTER MEDIA + RIGHT CONTROLS, DESCRIPTION & OUTPUTS) -->
       <section id="tab-magnifier" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 class="workspace-heading">Pixel magnifier</h2>
-            <p id="magnifier-help" class="studio-subtitle">Point or tap to inspect a pixel. Arrow keys step 1 px (Shift for 10 px).</p>
           </div>
         </div>
 
@@ -610,22 +611,6 @@
           </div>
 
           <aside class="studio-dock" aria-label="Magnifier controls and telemetry">
-            <div id="magnifier-hud" class="dock-card hidden">
-              <div class="dock-card-header">
-                <span>Decoded pixel</span>
-                <span id="hud-zoom-tag" class="count-pill">4×</span>
-              </div>
-              <div class="hud-color-row">
-                <span id="hud-color-swatch" class="hud-swatch"></span>
-                <span id="hud-hex" class="hud-hex">#000000</span>
-              </div>
-              <dl class="hud-metrics">
-                <div><dt>Position</dt><dd id="hud-coords">X: -, Y: -</dd></div>
-                <div><dt>Channels</dt><dd id="hud-rgb">RGB: -, -, -</dd></div>
-                <div><dt>Luminance</dt><dd id="hud-luma">Luma: —</dd></div>
-              </dl>
-            </div>
-
             <div class="dock-card space-y-4">
               <div class="dock-control">
                 <span class="dock-label">Magnification</span>
@@ -660,16 +645,36 @@
                 </button>
               </div>
             </div>
+
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p id="magnifier-help" class="dock-description-text">Enlarges source pixels with optional contrast or edge filters to inspect seams, resampling, and compression blocks. Point or tap to inspect; arrow keys step 1 px (Shift for 10 px).</p>
+            </div>
+
+            <div id="magnifier-hud" class="dock-card hidden">
+              <div class="dock-card-header">
+                <span>Pixel readout</span>
+                <span id="hud-zoom-tag" class="count-pill">4×</span>
+              </div>
+              <div class="hud-color-row">
+                <span id="hud-color-swatch" class="hud-swatch"></span>
+                <span id="hud-hex" class="hud-hex">#000000</span>
+              </div>
+              <dl class="hud-metrics">
+                <div><dt>Position</dt><dd id="hud-coords">X: -, Y: -</dd></div>
+                <div><dt>Channels</dt><dd id="hud-rgb">RGB: -, -, -</dd></div>
+                <div><dt>Luminance</dt><dd id="hud-luma">Luma: —</dd></div>
+              </dl>
+            </div>
           </aside>
         </div>
       </section>
 
-      <!-- 4. LEVEL SWEEP (STUDIO LAYOUT) -->
+      <!-- 4. LEVEL SWEEP (CENTER MEDIA + RIGHT CONTROLS, DESCRIPTION & OUTPUTS) -->
       <section id="tab-level-sweep" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 class="workspace-heading">Level sweep</h2>
-            <p class="studio-subtitle">Stretch a narrow luminance slice to inspect faint details. Shift + scroll over the image to sweep.</p>
           </div>
           <button class="btn-toggle-compare" data-tool="level-sweep" type="button" aria-pressed="false" disabled>
             <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -687,14 +692,7 @@
             <div id="compare-mount-level-sweep" class="w-full hidden"></div>
           </div>
 
-          <aside class="studio-dock" aria-label="Level sweep controls">
-            <div class="dock-card">
-              <div class="dock-card-header">
-                <span>Luma histogram</span>
-              </div>
-              <canvas id="histogram-preview-canvas" width="256" height="56" class="histogram-preview-canvas w-full" role="img" aria-label="Luma histogram and active sweep interval"></canvas>
-            </div>
-
+          <aside class="studio-dock" aria-label="Level sweep controls and description">
             <div class="dock-card space-y-4">
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
@@ -719,16 +717,27 @@
                 <input id="opacity-level-sweep" type="range" data-layer-opacity="level-sweep" min="0" max="100" value="100" aria-label="Level sweep layer opacity">
               </div>
             </div>
+
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p class="dock-description-text">Stretches a narrow slice of luminance values to reveal faint tonal transitions, hidden compression seams, or shadow/highlight detail. Hold Shift + scroll over the image to sweep.</p>
+            </div>
+
+            <div class="dock-card">
+              <div class="dock-card-header">
+                <span>Luma histogram</span>
+              </div>
+              <canvas id="histogram-preview-canvas" width="256" height="56" class="histogram-preview-canvas w-full" role="img" aria-label="Luma histogram and active sweep interval"></canvas>
+            </div>
           </aside>
         </div>
       </section>
 
-      <!-- 5. LUMINANCE GRADIENT (STUDIO LAYOUT) -->
+      <!-- 5. LUMINANCE GRADIENT (CENTER MEDIA + RIGHT CONTROLS & DESCRIPTION) -->
       <section id="tab-luminance" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 class="workspace-heading">Luminance gradient</h2>
-            <p class="studio-subtitle">Visualizes direction and strength of local brightness changes via central differences.</p>
           </div>
           <button class="btn-toggle-compare" data-tool="luminance" type="button" aria-pressed="false" disabled>
             <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -746,7 +755,7 @@
             <div id="compare-mount-luminance" class="w-full hidden"></div>
           </div>
 
-          <aside class="studio-dock" aria-label="Luminance gradient controls">
+          <aside class="studio-dock" aria-label="Luminance gradient controls and description">
             <div class="dock-card space-y-4">
               <div class="dock-control">
                 <span class="dock-label">Gain presets</span>
@@ -773,16 +782,20 @@
                 <input id="opacity-luminance" type="range" data-layer-opacity="luminance" min="0" max="100" value="100" aria-label="Luminance layer opacity">
               </div>
             </div>
+
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p class="dock-description-text">Maps the direction and magnitude of local brightness changes via central differences. Helps compare lighting edges across flat surfaces.</p>
+            </div>
           </aside>
         </div>
       </section>
 
-      <!-- 6. NOISE RESIDUAL (STUDIO LAYOUT) -->
+      <!-- 6. NOISE RESIDUAL (CENTER MEDIA + RIGHT CONTROLS & DESCRIPTION) -->
       <section id="tab-noise" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 class="workspace-heading">Noise residual</h2>
-            <p class="studio-subtitle">Subtracts a median-filtered pass to isolate fine texture, edges, and sensor/compression noise.</p>
           </div>
           <button class="btn-toggle-compare" data-tool="noise" type="button" aria-pressed="false" disabled>
             <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -800,7 +813,7 @@
             <div id="compare-mount-noise" class="w-full hidden"></div>
           </div>
 
-          <aside class="studio-dock" aria-label="Noise residual controls">
+          <aside class="studio-dock" aria-label="Noise residual controls and description">
             <div class="dock-card space-y-4">
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
@@ -822,16 +835,20 @@
                 <input id="opacity-noise" type="range" data-layer-opacity="noise" min="0" max="100" value="100" aria-label="Noise layer opacity">
               </div>
             </div>
+
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p class="dock-description-text">Subtracts a median-filtered pass to highlight high-frequency texture, edges, and sensor or compression noise across the frame.</p>
+            </div>
           </aside>
         </div>
       </section>
 
-      <!-- 7. ERROR LEVEL ANALYSIS (STUDIO + BASELINE) -->
+      <!-- 7. ERROR LEVEL ANALYSIS (CENTER MEDIA + RIGHT CONTROLS, DESCRIPTION & OUTPUTS) -->
       <section id="tab-ela" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 class="workspace-heading">Error level analysis</h2>
-            <p class="studio-subtitle">Live JPEG recompression difference preview with adjustable quality and gain.</p>
           </div>
           <button class="btn-toggle-compare" data-tool="ela" type="button" aria-pressed="false" disabled>
             <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -842,31 +859,29 @@
         </div>
 
         <div class="studio-body">
-          <div class="studio-stage-scrollable">
-            <div class="studio-stage-card">
-              <div id="tool-content-ela" class="canvas-stage-inner flex-col gap-3">
-                <div class="ela-live-bar">
-                  <div class="flex items-center gap-2">
-                    <span class="ela-live-badge is-live">Live preview</span>
+          <div class="studio-stage-scrollable space-y-4">
+            <div id="ela-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="ELA outputs"></div>
+
+            <div id="tool-content-ela" class="w-full">
+              <div id="ela-live-panel" class="studio-stage-card">
+                <div class="canvas-stage-inner flex-col gap-3">
+                  <div class="ela-live-bar">
                     <span id="ela-preview-status" class="text-xs text-zinc-400 font-mono" role="status" hidden></span>
                   </div>
+                  <canvas id="ela-canvas" class="analysis-canvas" role="img" aria-label="JPEG recompression difference preview" hidden></canvas>
                 </div>
-                <canvas id="ela-canvas" class="analysis-canvas" role="img" aria-label="JPEG recompression difference preview" hidden></canvas>
               </div>
-              <div id="compare-mount-ela" class="w-full hidden"></div>
+
+              <div id="ela-evidence-proof" class="hidden">
+                <div id="ela-proof-gallery" class="evidence-groups"></div>
+              </div>
             </div>
 
-            <div id="ela-evidence-proof" class="hidden mt-5">
-              <div class="section-divider-header">
-                <span class="ela-live-badge is-stored">Automatic baseline</span>
-                <span class="text-xs text-zinc-400">Stored baseline output & captured snapshots</span>
-              </div>
-              <div id="ela-proof-gallery" class="evidence-groups mt-3"></div>
-            </div>
+            <div id="compare-mount-ela" class="w-full hidden"></div>
           </div>
 
-          <aside class="studio-dock" aria-label="ELA controls">
-            <div class="dock-card space-y-4">
+          <aside class="studio-dock" aria-label="ELA controls, description, and outputs">
+            <div id="ela-live-controls" class="dock-card space-y-4">
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
                   <label for="ela-quality-slider" class="dock-label">JPEG quality</label>
@@ -889,130 +904,152 @@
                 </div>
                 <input id="opacity-ela" type="range" data-layer-opacity="ela" min="0" max="100" value="100" aria-label="ELA layer opacity">
               </div>
-
-              <button id="btn-capture-ela" class="case-action-btn primary w-full justify-center text-xs" type="button">Keep snapshot as evidence</button>
             </div>
+
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p id="ela-about-text" class="dock-description-text">Shows pixel differences after JPEG recompression at a chosen quality. Bright areas are more affected at that setting, though texture, high-contrast edges, and prior saves also influence intensity.</p>
+            </div>
+
+            <div id="outputs-ela" class="dock-outputs-mount"></div>
           </aside>
         </div>
       </section>
 
-      <!-- 8. STATISTICAL & 2D FFT (WITH INTEGRATED PCA LAB) -->
-      <section id="tab-statistical" class="tab-content hidden workspace-scroll">
-        <div class="module-page-shell">
-          <div class="module-header">
-            <div>
-              <h2 class="workspace-heading">Statistics & 2D FFT</h2>
-              <p class="module-subtitle">2D Fourier spectrum, RGB principal components, JPEG 8×8 block grid, recompression sweep, and LSB checks.</p>
-            </div>
-            <button type="button" class="case-tool-btn" data-run-module="statistical">Re-run statistics</button>
+      <!-- 8. STATISTICAL & 2D FFT (CENTER MEDIA + RIGHT CONTROLS, DESCRIPTION & OUTPUTS) -->
+      <section id="tab-statistical" class="tab-content hidden studio-view">
+        <div class="studio-header">
+          <div class="studio-title-group">
+            <h2 class="workspace-heading">Statistics & 2D FFT</h2>
           </div>
-
-          <div class="statistical-toolbar">
-            <div id="statistical-output-switcher" class="output-switcher" role="group" aria-label="Statistical views"></div>
-            <button id="btn-toggle-pca-lab" type="button" class="output-switcher-btn" aria-pressed="false">Interactive PCA Lab</button>
-          </div>
-
-          <section id="pca-preview-panel" class="panel-card hidden" aria-labelledby="pca-preview-heading">
-            <div class="panel-toolbar mb-4">
-              <div>
-                <h3 id="pca-preview-heading" class="panel-heading">Explore principal color components</h3>
-                <p class="panel-subtext">Project RGB pixels onto a principal component or inspect their residual difference.</p>
-              </div>
-            </div>
-            <form id="pca-preview-form" class="pca-form-grid">
-              <div class="pca-field">
-                <label for="pca-component" class="field-label">Component</label>
-                <select id="pca-component" name="component" class="select-input w-full">
-                  <option value="1">PC1</option>
-                  <option value="2">PC2</option>
-                  <option value="3" selected>PC3</option>
-                </select>
-              </div>
-              <div class="pca-field">
-                <label for="pca-mode" class="field-label">Mode</label>
-                <select id="pca-mode" name="mode" class="select-input w-full">
-                  <option value="projection">Projection</option>
-                  <option value="difference">Difference</option>
-                  <option value="distance">Distance</option>
-                  <option value="component">Component</option>
-                </select>
-              </div>
-              <div class="pca-field">
-                <label for="pca-enhancement" class="field-label">Enhancement</label>
-                <select id="pca-enhancement" name="enhancement" class="select-input w-full">
-                  <option value="auto">Auto contrast</option>
-                  <option value="none">None</option>
-                </select>
-              </div>
-              <div class="pca-checkboxes">
-                <label class="dock-checkbox-row"><input type="checkbox" name="linearize"><span>Linearize sRGB</span></label>
-                <label class="dock-checkbox-row"><input type="checkbox" name="invert"><span>Invert</span></label>
-              </div>
-              <div class="pca-submit">
-                <button type="submit" class="case-action-btn primary">Render PCA</button>
-              </div>
-            </form>
-            <p id="pca-preview-status" role="status" class="text-xs font-mono text-zinc-400 mt-3"></p>
-            <div class="canvas-frame mt-3">
-              <img id="pca-preview-image" alt="PCA visualization" class="analysis-canvas hidden">
-            </div>
-          </section>
-
-          <div id="tool-content-statistical" class="w-full">
-            <div id="statistical-evidence-gallery" class="evidence-groups">
-              <div class="evidence-empty">Statistical visualizations appear after the supported checks finish.</div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 9. COPY-MOVE & PAIRWISE KEYPOINT MATCHING -->
-      <section id="tab-keypoint" class="tab-content hidden workspace-scroll">
-        <div class="module-page-shell">
-          <div class="module-header">
-            <div>
-              <h2 id="keypoint-main-title" class="workspace-heading">Copy-move search</h2>
-              <p id="keypoint-main-description" class="module-subtitle">Find similarly textured blocks with a shared displacement. Repeated scene patterns can also match.</p>
-            </div>
-            <button class="btn-toggle-compare" data-tool="keypoint" type="button" aria-pressed="false" disabled>
+          <div class="flex items-center gap-2">
+            <button class="btn-toggle-compare" data-tool="statistical" type="button" aria-pressed="false" disabled>
               <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
               </svg>
               <span>Compare</span>
             </button>
+            <button type="button" class="case-tool-btn" data-run-module="statistical">Re-run</button>
+          </div>
+        </div>
+
+        <div class="studio-body">
+          <div class="studio-stage-scrollable space-y-4">
+            <div id="statistical-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Statistical media filters"></div>
+
+            <div id="tool-content-statistical" class="w-full">
+              <div id="statistical-evidence-gallery" class="evidence-groups">
+                <div class="evidence-empty">Statistical visualizations appear after the supported checks finish.</div>
+              </div>
+
+              <article id="pca-preview-card" class="evidence-card hidden">
+                <div class="evidence-card-body">
+                  <div class="evidence-card-main">
+                    <span id="pca-preview-status" role="status" class="text-xs font-mono text-zinc-400"></span>
+                  </div>
+                  <div class="evidence-card-actions">
+                    <button id="pca-preview-compare" type="button" class="evidence-action hidden">Compare</button>
+                    <a id="pca-preview-download" class="evidence-action hidden" download="pca_preview.png">Download</a>
+                  </div>
+                </div>
+                <button id="pca-preview-zoom" type="button" class="evidence-card-preview hidden" aria-label="Enlarge Interactive PCA preview">
+                  <img id="pca-preview-image" alt="" class="evidence-card-img">
+                </button>
+              </article>
+            </div>
+            <div id="compare-mount-statistical" class="w-full hidden"></div>
           </div>
 
-          <div id="keypoint-input-panel" class="panel-card hidden" role="group" aria-labelledby="keypoint-input-title">
-            <div class="panel-toolbar mb-3">
-              <div>
-                <h3 id="keypoint-input-title" class="panel-heading">Pairwise comparison image</h3>
-                <p id="keypoint-input-description" class="panel-subtext">Add a comparison image, select it, and run exploratory ORB matching.</p>
-              </div>
-              <button id="btn-upload-compare" type="button" class="case-action-btn">Add comparison image</button>
+          <aside class="studio-dock" aria-label="Statistical controls, description, and outputs">
+            <div id="pca-controls-card" class="dock-card space-y-3 hidden">
+              <div class="dock-card-header"><span>Interactive PCA Lab</span></div>
+              <form id="pca-preview-form" class="space-y-3">
+                <div>
+                  <label for="pca-component" class="dock-label">Component</label>
+                  <select id="pca-component" name="component" class="select-input mt-1">
+                    <option value="1" selected>PC1 (Dominant axis)</option>
+                    <option value="2">PC2 (Secondary axis)</option>
+                    <option value="3">PC3 (Residual axis)</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="pca-mode" class="dock-label">Mode</label>
+                  <select id="pca-mode" name="mode" class="select-input mt-1">
+                    <option value="distance" selected>Distance (Color residual)</option>
+                    <option value="projection">Projection</option>
+                    <option value="difference">Difference</option>
+                    <option value="component">Component</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="pca-enhancement" class="dock-label">Enhancement</label>
+                  <select id="pca-enhancement" name="enhancement" class="select-input mt-1">
+                    <option value="auto">Auto contrast</option>
+                    <option value="none">None</option>
+                  </select>
+                </div>
+                <div class="flex flex-wrap gap-3 pt-1">
+                  <label class="dock-checkbox-row"><input type="checkbox" name="linearize"><span>Linearize sRGB</span></label>
+                  <label class="dock-checkbox-row"><input type="checkbox" name="invert"><span>Invert</span></label>
+                </div>
+              </form>
             </div>
-            <div id="keypoint-reference-controls" class="hidden flex flex-wrap items-end gap-3">
-              <div class="flex-1 min-w-[14rem]">
-                <label for="keypoint-reference-select" class="field-label">Reference image</label>
-                <select id="keypoint-reference-select" class="analysis-select mt-1" disabled>
-                  <option value="">No comparison image added</option>
-                </select>
-              </div>
-              <button id="btn-run-pairwise" type="button" class="case-action-btn primary" disabled>Run pairwise matching</button>
+
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p id="pca-preview-heading" class="dock-description-text">Computes 2D Fourier frequency spectrum, RGB principal components (PCA), JPEG 8×8 block-artifact grid, recompression minima, and LSB pair statistics.</p>
             </div>
-            <p id="keypoint-reference-status" class="text-xs text-zinc-400 mt-2" aria-live="polite">Pairwise comparison needs one reference image.</p>
-            <input type="hidden" id="keypoint-mode" value="copy-move">
-            <input type="file" id="compare-file-input" class="hidden" accept="image/*">
+
+            <div id="outputs-statistical" class="dock-outputs-mount"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- 9. COPY-MOVE & PAIRWISE KEYPOINT MATCHING (CENTER MEDIA + RIGHT CONTROLS, DESCRIPTION & OUTPUTS) -->
+      <section id="tab-keypoint" class="tab-content hidden studio-view">
+        <div class="studio-header">
+          <div class="studio-title-group">
+            <h2 id="keypoint-main-title" class="workspace-heading">Copy-move search</h2>
+          </div>
+          <button class="btn-toggle-compare" data-tool="keypoint" type="button" aria-pressed="false" disabled>
+            <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+            </svg>
+            <span>Compare</span>
+          </button>
+        </div>
+
+        <div class="studio-body">
+          <div class="studio-stage-scrollable space-y-4">
+            <div id="keypoint-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Keypoint media filters"></div>
+            <div id="tool-content-keypoint" class="w-full">
+              <div id="keypoint-evidence-gallery" class="evidence-groups">
+                <div class="evidence-empty">Copy-move results appear after the automatic image analysis completes.</div>
+              </div>
+            </div>
+            <div id="compare-mount-keypoint" class="w-full hidden"></div>
           </div>
 
-          <form id="clone-settings" class="panel-card" aria-label="Spatial copy-move settings">
-            <div class="panel-toolbar mb-3">
-              <div>
-                <h3 class="panel-heading">Spatial search parameters</h3>
-                <p class="panel-subtext">Tune block-matching sensitivity. Lower maximum difference requires tighter pixel matches.</p>
+          <aside class="studio-dock" aria-label="Keypoint controls, description, and outputs">
+            <div id="keypoint-input-panel" class="dock-card space-y-3 hidden" role="group" aria-labelledby="keypoint-input-title">
+              <div class="dock-card-header"><span id="keypoint-input-title">Comparison image</span></div>
+              <p id="keypoint-input-description" class="text-xs text-zinc-400">Add a comparison image to automatically run exploratory ORB matching.</p>
+              <button id="btn-upload-compare" type="button" class="case-action-btn w-full justify-center">Add comparison image</button>
+              <div id="keypoint-reference-controls" class="hidden space-y-3">
+                <div>
+                  <label for="keypoint-reference-select" class="dock-label">Reference image</label>
+                  <select id="keypoint-reference-select" class="analysis-select mt-1" disabled>
+                    <option value="">No comparison image added</option>
+                  </select>
+                </div>
               </div>
-              <button type="submit" class="case-action-btn primary">Run spatial search</button>
+              <p id="keypoint-reference-status" class="text-xs text-zinc-400" aria-live="polite">Pairwise comparison needs one reference image.</p>
+              <input type="hidden" id="keypoint-mode" value="copy-move">
+              <input type="file" id="compare-file-input" class="hidden" accept="image/*">
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+
+            <form id="clone-settings" class="dock-card space-y-3" aria-label="Spatial copy-move settings">
+              <div class="dock-card-header"><span>Spatial search settings</span></div>
               <label class="param-field">
                 <span>Min detail variance</span>
                 <input class="field-input" type="number" name="detail" min="0" max="200" value="45">
@@ -1025,84 +1062,98 @@
                 <span>Min cluster blocks</span>
                 <input class="field-input" type="number" name="cluster" min="4" max="100" value="16">
               </label>
-            </div>
-          </form>
+            </form>
 
-          <div id="tool-content-keypoint" class="w-full">
-            <div id="keypoint-evidence-gallery" class="evidence-groups">
-              <div class="evidence-empty">Copy-move results appear after the automatic image analysis completes.</div>
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p id="keypoint-main-description" class="dock-description-text">Find similarly textured blocks with a shared displacement. Repeated scene patterns can also match.</p>
             </div>
-          </div>
-          <div id="compare-mount-keypoint" class="w-full hidden"></div>
+
+            <div id="outputs-keypoint" class="dock-outputs-mount"></div>
+          </aside>
         </div>
       </section>
 
-      <!-- 10. SHADOW & SOLAR GEOMETRY -->
-      <section id="tab-shadow" class="tab-content hidden workspace-scroll">
-        <div class="module-page-shell">
-          <div class="module-header">
-            <div>
-              <h2 class="workspace-heading">Shadow & solar geometry</h2>
-              <p class="module-subtitle">Estimates sun azimuth from capture time and GPS metadata and measures candidate shadow vectors.</p>
-            </div>
-            <div class="flex items-center gap-2">
-              <button type="button" class="case-tool-btn" data-run-module="shadow">Re-run</button>
-              <button class="btn-toggle-compare" data-tool="shadow" type="button" aria-pressed="false" disabled>
-                <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
-                </svg>
-                <span>Compare</span>
-              </button>
-            </div>
+      <!-- 10. SHADOW & SOLAR GEOMETRY (CENTER MEDIA + RIGHT CONTROLS, DESCRIPTION & OUTPUTS) -->
+      <section id="tab-shadow" class="tab-content hidden studio-view">
+        <div class="studio-header">
+          <div class="studio-title-group">
+            <h2 class="workspace-heading">Shadow & solar geometry</h2>
           </div>
-
-          <div id="tool-content-shadow" class="w-full">
-            <div id="shadow-evidence-gallery" class="evidence-groups">
-              <div class="evidence-empty">Run analysis to estimate solar position and inspect candidate shadow vectors.</div>
-            </div>
-          </div>
-          <div id="compare-mount-shadow" class="w-full hidden"></div>
-        </div>
-      </section>
-
-      <!-- 11. EXPERIMENTAL HIGH-PASS REFERENCE RESIDUALS -->
-      <section id="tab-prnu" class="tab-content hidden workspace-scroll">
-        <div class="module-page-shell">
-          <div class="module-header">
-            <div>
-              <h2 class="workspace-heading">Reference residuals</h2>
-              <p class="module-subtitle">Experimental correlation against dimension-matched reference images from the same source.</p>
-            </div>
-            <button class="btn-toggle-compare" data-tool="prnu" type="button" aria-pressed="false" disabled>
+          <div class="flex items-center gap-2">
+            <button class="btn-toggle-compare" data-tool="shadow" type="button" aria-pressed="false" disabled>
               <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
               </svg>
               <span>Compare</span>
             </button>
+            <button type="button" class="case-tool-btn" data-run-module="shadow">Re-run</button>
           </div>
+        </div>
 
-          <div class="panel-card" role="group" aria-labelledby="residual-input-title">
-            <div class="panel-toolbar mb-3">
-              <div>
-                <h3 id="residual-input-title" class="panel-heading">Reference image set</h3>
-                <p class="panel-subtext">Needs at least one distinct image with matching pixel dimensions.</p>
-              </div>
-              <div class="flex flex-wrap gap-2">
-                <button id="btn-upload-prnu" type="button" class="case-action-btn">Add reference images</button>
-                <input type="file" id="ref-files-input" class="hidden" multiple accept="image/*">
-                <button id="btn-run-prnu" type="button" class="case-action-btn primary" disabled>Run comparison</button>
+        <div class="studio-body">
+          <div class="studio-stage-scrollable space-y-4">
+            <div id="shadow-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Shadow media filters"></div>
+            <div id="tool-content-shadow" class="w-full">
+              <div id="shadow-evidence-gallery" class="evidence-groups">
+                <div class="evidence-empty">Run analysis to estimate solar position and inspect candidate shadow vectors.</div>
               </div>
             </div>
-            <p id="prnu-reference-status" class="text-xs text-zinc-400" aria-live="polite">No reference images added.</p>
-            <ul id="prnu-reference-list" class="analysis-reference-list mt-2"></ul>
+            <div id="compare-mount-shadow" class="w-full hidden"></div>
           </div>
 
-          <div id="tool-content-prnu" class="w-full">
-            <div id="prnu-evidence-gallery" class="evidence-groups">
-              <div class="evidence-empty">Add a target image and at least one matching reference image to run the comparison.</div>
+          <aside class="studio-dock" aria-label="Shadow description and outputs">
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p class="dock-description-text">Estimates sun azimuth from embedded capture time and GPS metadata, then proposes candidate shadow vectors within the image frame.</p>
             </div>
+
+            <div id="outputs-shadow" class="dock-outputs-mount"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- 11. REFERENCE RESIDUALS (CENTER MEDIA + RIGHT CONTROLS, DESCRIPTION & OUTPUTS) -->
+      <section id="tab-prnu" class="tab-content hidden studio-view">
+        <div class="studio-header">
+          <div class="studio-title-group">
+            <h2 class="workspace-heading">Reference residuals</h2>
           </div>
-          <div id="compare-mount-prnu" class="w-full hidden"></div>
+          <button class="btn-toggle-compare" data-tool="prnu" type="button" aria-pressed="false" disabled>
+            <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+            </svg>
+            <span>Compare</span>
+          </button>
+        </div>
+
+        <div class="studio-body">
+          <div class="studio-stage-scrollable space-y-4">
+            <div id="prnu-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Residual media filters"></div>
+            <div id="tool-content-prnu" class="w-full">
+              <div id="prnu-evidence-gallery" class="evidence-groups">
+                <div class="evidence-empty">Add a target image and at least one matching reference image to run the comparison.</div>
+              </div>
+            </div>
+            <div id="compare-mount-prnu" class="w-full hidden"></div>
+          </div>
+
+          <aside class="studio-dock" aria-label="Reference residual controls, description, and outputs">
+            <div class="dock-card space-y-3" role="group" aria-labelledby="residual-input-title">
+              <div class="dock-card-header"><span id="residual-input-title">Reference images</span></div>
+              <button id="btn-upload-prnu" type="button" class="case-action-btn w-full justify-center">Add reference images</button>
+              <input type="file" id="ref-files-input" class="hidden" multiple accept="image/*">
+              <p id="prnu-reference-status" class="text-xs text-zinc-400" aria-live="polite">No reference images added.</p>
+              <ul id="prnu-reference-list" class="analysis-reference-list"></ul>
+            </div>
+
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p class="dock-description-text">Experimental high-pass residual correlation against distinct dimension-matched references. Colored tiles show correlation, not verified camera provenance.</p>
+            </div>
+
+            <div id="outputs-prnu" class="dock-outputs-mount"></div>
+          </aside>
         </div>
       </section>
 
@@ -1133,18 +1184,6 @@
                   <button id="btn-download-portable" type="button" class="case-action-btn" disabled>Download HTML report</button>
                   <span id="portable-report-status" role="status" class="text-xs text-zinc-300"></span>
                 </div>
-              </div>
-
-              <div class="panel-card space-y-3">
-                <h3 class="panel-heading">Shareable text link</h3>
-                <p class="panel-subtext">Encodes report text into the URL fragment without image files. Long reports may exceed link limits.</p>
-                <div class="flex flex-wrap gap-2">
-                  <button id="btn-share-report" type="button" class="case-action-btn" disabled>Create link</button>
-                  <button id="btn-copy-report-link" type="button" class="case-action-btn" disabled>Copy link</button>
-                </div>
-                <label for="share-report-link" class="sr-only">Report link</label>
-                <input id="share-report-link" type="text" readonly placeholder="Generated link appears here…" class="field-input font-mono text-xs">
-                <span id="share-report-status" role="status" class="block text-xs text-zinc-300"></span>
               </div>
             </div>
 
@@ -1202,15 +1241,6 @@
         <img id="lightbox-img" alt="Enlarged evidence visualization" class="evidence-lightbox-img">
       </div>
     </div>
-  </dialog>
-
-  <dialog id="shared-report-dialog" closedby="any" aria-labelledby="shared-report-title" class="shared-report-dialog">
-    <div class="flex items-center justify-between gap-4 pb-3 border-b border-white/10">
-      <h2 id="shared-report-title" class="text-sm font-semibold text-white">Shared report</h2>
-      <form method="dialog"><button type="submit" class="case-tool-btn">Close</button></form>
-    </div>
-    <p class="text-xs text-zinc-400 mt-3">This text came from the link and can be changed by its sender. No image or evidence files are included.</p>
-    <pre id="shared-report-content" tabindex="0" class="report-preview-pre mt-3 max-h-[60vh]"></pre>
   </dialog>
 
   <!-- GLOBAL LOADING OVERLAY -->
