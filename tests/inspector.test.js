@@ -5,6 +5,7 @@ import {
   captureTimeUTC,
   detectAIAndProvenance,
   extractStrings,
+  searchStrings,
   identifyImageFormat,
   inspectFile,
   parseJPEGStructure,
@@ -63,9 +64,23 @@ test("JPEG stops at the primary EOI and skips embedded JPEG markers", async () =
   assert.equal(result.trailing_payload_type, "Additional JPEG signature");
   assert.equal(result.estimated_quality, 75);
   assert.equal(result.estimated_quality_chroma, 75);
+  assert.equal(result.quantization_tables[0].classification, "standard IJG match");
+  assert.equal(result.markers[0].marker, "D8");
+  assert.equal(result.markers.at(-1).marker, "D9");
 
   const jpegWithThumbnail = Buffer.concat([soi, jpegSegment(0xe1, Buffer.concat([soi, eoi])), eoi]);
   assert.equal(parseJPEGStructure(jpegWithThumbnail).eoi_offset, jpegWithThumbnail.length - 2);
+});
+
+test("JPEG identifies only exact Photoshop-compatible table pairs", async () => {
+  const jpeg = await fixture("photoshop-preset-web-high.jpg");
+  assert.deepEqual(parseJPEGStructure(jpeg).photoshop_compatible_presets, ["web_high"]);
+  const changed = Buffer.from(jpeg);
+  const dqt = changed.indexOf(Buffer.from([0xff, 0xdb]));
+  assert.ok(dqt > 0);
+  changed[dqt + 5]++;
+  assert.deepEqual(parseJPEGStructure(changed).photoshop_compatible_presets, []);
+  assert.deepEqual(parseJPEGStructure(await fixture("forensic-target.jpg")).photoshop_compatible_presets, []);
 });
 
 test("JPEG handles progressive scan markers and does not parse missing or malformed quantization bytes", () => {
@@ -82,7 +97,15 @@ test("JPEG handles progressive scan markers and does not parse missing or malfor
   assert.equal(invalid.estimated_quality, null);
 
   const customQuantization = Buffer.concat([soi, jpegSegment(0xdb, Buffer.from([0, ...Array(64).fill(7)])), eoi]);
-  assert.equal(parseJPEGStructure(customQuantization).estimated_quality, null);
+  const custom = parseJPEGStructure(customQuantization);
+  assert.equal(custom.estimated_quality, null);
+  assert.equal(custom.quantization_tables[0].classification, "no exact standard match");
+  const withComment = parseJPEGStructure(Buffer.concat([soi, jpegSegment(0xfe, Buffer.from("editor note")), eoi]));
+  assert.deepEqual(withComment.comments, ["editor note"]);
+  assert.deepEqual(withComment.markers.map(item => item.marker), ["D8", "FE", "D9"]);
+  const redefined = parseJPEGStructure(Buffer.concat([soi, jpegSegment(0xdb, Buffer.from([0, ...Array(64).fill(7)])), jpegSegment(0xdb, Buffer.from([0, ...Array(64).fill(8)])), eoi]));
+  assert.equal(redefined.quantization_tables[0].classification, "redefined");
+  assert.equal(redefined.estimated_quality, null);
 });
 
 test("JPEG reports a complete single C2PA store with an ordered continuation", () => {
@@ -154,6 +177,15 @@ test("printable string counts and samples stay bounded", () => {
   assert.equal(result.sample_strings.length, 300);
   assert.equal(result.sample_strings.filter(({ marker }) => marker).length, 100);
   assert.equal(extractStrings(Buffer.from("abc\0" + "a".repeat(1200))).sample_strings[0].text.length, 513);
+});
+
+test("string search reaches beyond stored samples and searches full strings", () => {
+  const raw = Buffer.from(`${"plain\0".repeat(350)}${"a".repeat(600)}needle\0last`);
+  assert.equal(searchStrings(raw, "plain", 3).items.length, 50);
+  const result = searchStrings(raw, "needle");
+  assert.equal(result.total, 1);
+  assert.ok(result.items[0].text.endsWith("needle"));
+  assert.equal(searchStrings(raw, "last").items[0].text, "last");
 });
 
 test("file inspection hashes the original bytes and uses content type rather than the extension", async (t) => {

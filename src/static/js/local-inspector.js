@@ -1,4 +1,4 @@
-export const INSPECTION_VERSION = 2;
+export const INSPECTION_VERSION = 4;
 
 export function inspectLocalFile(file, onProgress = () => {}) {
   return new Promise((resolve, reject) => {

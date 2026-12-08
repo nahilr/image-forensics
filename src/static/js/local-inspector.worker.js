@@ -1,5 +1,6 @@
 import exifr from "exifr";
 import { createMD5, createSHA1, createSHA256 } from "hash-wasm";
+import { photoshopPresets } from "./photoshop-presets.js";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_IMAGE_PIXELS = 40_000_000;
@@ -150,6 +151,10 @@ export function parseJPEGStructure(bytes) {
   const result = {
     is_jpeg: matches(bytes, 0, [0xff, 0xd8]),
     quantization_tables: [],
+    markers: [],
+    marker_count: 0,
+    comments: [],
+    comments_truncated: false,
     estimated_quality: null,
     estimated_quality_chroma: null,
     frame_dimensions: null,
@@ -163,6 +168,13 @@ export function parseJPEGStructure(bytes) {
     structure_warning: null,
   };
   if (!result.is_jpeg) return result;
+
+  const recordMarker = (marker, offset) => {
+    result.marker_count++;
+    // shortcut: only the first 4096 markers are retained, use paging if complete marker export is needed.
+    if (result.markers.length < 4096) result.markers.push({ marker: marker.toString(16).toUpperCase().padStart(2, "0"), offset });
+  };
+  recordMarker(0xd8, 0);
 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let offset = 2;
@@ -185,9 +197,11 @@ export function parseJPEGStructure(bytes) {
     const marker = bytes[offset + 1];
     if (marker === undefined) break;
     if (inScan && (marker === 0 || (marker >= 0xd0 && marker <= 0xd7))) {
+      if (marker !== 0) recordMarker(marker, offset);
       offset += 2;
       continue;
     }
+    recordMarker(marker, offset);
     if (marker === 0xd9) {
       result.eoi_offset = offset;
       const tail = bytes.subarray(offset + 2);
@@ -213,7 +227,12 @@ export function parseJPEGStructure(bytes) {
       break;
     }
 
-    if (marker === 0xdb) {
+    if (marker === 0xfe) {
+      // shortcut: comments are capped at 100 entries and 4096 bytes, add paging for full comment export.
+      if (result.comments.length < 100) result.comments.push(new TextDecoder("windows-1252").decode(bytes.subarray(start, Math.min(end, start + 4096))));
+      else result.comments_truncated = true;
+      if (end - start > 4096) result.comments_truncated = true;
+    } else if (marker === 0xdb) {
       const tables = readQuantizationTables(view, start, end);
       if (tables) {
         for (const table of tables) {
@@ -265,8 +284,19 @@ export function parseJPEGStructure(bytes) {
     result.structure_warning = [result.structure_warning, "The primary JPEG end marker could not be located."].filter(Boolean).join(" ");
   }
   result.quantization_tables = [...quantizationTables.values()];
+  result.photoshop_compatible_presets = redefinedTables.size || quantizationTables.size !== 2 ? [] : Object.entries(photoshopPresets)
+    .filter(([, pair]) => pair.every((reference, id) => {
+      const table = quantizationTables.get(id);
+      return table?.precision === 8 && reference.every((value, index) => table.table[index] === value);
+    }))
+    .map(([name]) => name);
   if (!redefinedTables.has(0)) result.estimated_quality = qualityFromTable(quantizationTables.get(0), STD_LUMA);
   if (!redefinedTables.has(1)) result.estimated_quality_chroma = qualityFromTable(quantizationTables.get(1), STD_CHROMA);
+  for (const table of result.quantization_tables) {
+    const reference = table.id === 0 ? STD_LUMA : table.id === 1 ? STD_CHROMA : null;
+    table.quality = reference && !redefinedTables.has(table.id) ? qualityFromTable(table, reference) : null;
+    table.classification = redefinedTables.has(table.id) ? "redefined" : !reference ? "unknown table role" : table.quality == null ? "no exact standard match" : "standard IJG match";
+  }
   return result;
 }
 
@@ -365,6 +395,22 @@ export function extractStrings(bytes) {
     flagged_count: flaggedCount,
     sample_strings: flagged.concat(normal.slice(0, 300 - flagged.length)),
   };
+}
+
+export function searchStrings(bytes, query = "", page = 0) {
+  const text = new TextDecoder("windows-1252").decode(bytes);
+  const needle = query.toLowerCase().trim();
+  const items = [];
+  let total = 0;
+  for (const [value] of text.matchAll(/[\x20-\x7e]{4,}/g)) {
+    const clean = value.trim();
+    if (!clean || (needle && !clean.toLowerCase().includes(needle))) continue;
+    if (total >= page * 100 && items.length < 100) {
+      items.push({ text: clean, marker: INTERESTING_PATTERN.exec(clean)?.[0].toLowerCase() || null });
+    }
+    total++;
+  }
+  return { items, total };
 }
 
 const DIGITAL_SOURCE_TYPES = {
@@ -670,6 +716,11 @@ export async function inspectFile(file, onProgress = () => {}) {
 if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
   self.addEventListener("message", async ({ data }) => {
     try {
+      if (data?.type === "search-strings") {
+        const bytes = new Uint8Array(await data.file.arrayBuffer());
+        self.postMessage({ type: "strings-result", ...searchStrings(bytes, data.query, data.page) });
+        return;
+      }
       const result = await inspectFile(data?.file, (percent) => self.postMessage({ type: "progress", percent }));
       self.postMessage({ type: "result", ...result });
     } catch (error) {
