@@ -2208,10 +2208,11 @@ const compactTabLabels = {
   "browser_pca_pc3.png": "PC3 color",
   "browser_block_grid_map.png": "JPEG 8×8 grid",
   "browser_dct_energy_map.png": "8×8 DCT energy",
-  "browser_jpeg_ghost_minima.png": "Ghost minima",
-  "browser_lsb_planes.png": "LSB planes",
-  "browser_fft_spectrum.png": "2D FFT spectrum",
+  "browser_jpeg_ghost_map.png": "Ghost minima",
+  "browser_lsb_bitplane0.png": "LSB planes",
+  "browser_2d_fft_spectrum.png": "2D FFT spectrum",
   "browser_recompression_delta.png": "ELA diff",
+  "jpeg_recompression_difference.png": "ELA diff",
 };
 
 function outputTabLabel(file, fallback = "") {

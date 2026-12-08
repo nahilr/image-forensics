@@ -31,7 +31,8 @@ For ISO-BMFF files the box length is validated (`≥16`, within the buffer, mult
 - **Quantization tables** (`FF DB`) are read in zig-zag order. A table that is redefined with different values disables the quality estimate for that table id.
 - Marker offsets, JPEG comments, and table values are visible in the metadata view. To bound storage, marker display retains at most 4096 entries; comments retain at most 100 entries and 4096 bytes each. Tables 0 and 1 are classified by exact match to the standard IJG luminance and chrominance tables. Exact pairs matching [Pillow's Photoshop-equivalent JPEG presets](https://pillow.readthedocs.io/en/stable/reference/JpegPresets.html) are separately identified; other software can use these tables, so a match does not identify the encoder. The limited reference set does not cover every Photoshop version or quality. Redefined tables remain indeterminate. Reference data and its license are credited in [pillow-license.txt](pillow-license.txt).
 - **Quality** (`qualityFromTable`) compares the table against the IJG standard table scaled for every quality 1–100, using `floor(5000/Q)` below 50 and `200 − 2Q` at or above 50, clamped to 1…255 (8-bit) or 1…32767 (16-bit). A value is reported only when exactly one quality matches; custom tables return `null`.
-- **Frame dimensions** come from the first SOF marker.
+- **Frame dimensions & stream info** come from the first SOF marker, capturing `coding_mode`, chroma `subsampling`, `component_count`, `scan_count` (`SOS`), `dht_count`, `restart_interval` (`DRI`), and `app_segments`.
+- **Service & encoder compatibility heuristics** (`inferServiceIndicators`) inspect stripped EXIF/XMP/thumbnail flags, quantization tables, progressive multi-scan 4:2:0 streams, and software/APP markers to surface common platform/pipeline patterns (e.g., Meta/Instagram/Facebook, Apple iOS, Photoshop presets, X/Twitter, WebP/PNG encoders, progressive CDNs). These are structural patterns, not attribution.
 - **MPF** is noted when an `FF E2` segment starts with `MPF\0`, because multi-picture JPEG legitimately carries auxiliary images after the first EOI.
 - **C2PA** is detected from `FF EB` APP11 JUMBF segments: a `jumb`/`jumd` description with the C2PA UUID and `c2pa` label, followed by strictly ordered continuations of the same instance and declared length. `c2pa_present` is true only when exactly one complete store is assembled. Signatures and claims are **not** verified.
 
@@ -90,7 +91,7 @@ When IFD1 contains a thumbnail, it is compared with the decoded primary image:
 3. Both images are drawn to the same canvas no larger than 256 px on the long side.
 4. Luminance correlation and mean absolute difference are computed over all pixels. Correlation is `null` when either variance is below 4 (low-contrast content).
 
-The viewer blends the aligned thumbnail over the primary image with adjustable opacity and also presents an absolute RGB difference image. Alignment tests only rotations and mirroring; it does not compensate for cropping. A correlation below **0.75** raises the `thumbnail_difference` observation. Cropping, camera preview pipelines, and edited metadata can all lower it.
+The viewer blends the aligned thumbnail over the primary image with adjustable opacity (`Blend overlay`), horizontal `Split wipe`, and 6× amplified `Diff ×6 overlay` modes, and also presents a separate `thumbnail_difference.png` RGB difference output. Alignment tests only rotations and mirroring; it does not compensate for cropping. A correlation below **0.75** raises the `thumbnail_difference` observation. Cropping, camera preview pipelines, and edited metadata can all lower it.
 
 ## 3. Interactive pixel tools
 
@@ -101,14 +102,14 @@ These run on the main thread against the displayed canvas.
 | Magnifier | Nearest-pixel sampling with per-channel readout. Optional equalisation, per-channel or global auto-contrast, Laplacian edges, and inversion. Transparent pixels are skipped by filters. |
 | Level sweep | Converts to luma (`0.2126R + 0.7152G + 0.0722B`), maps `[lower, lower+width]` to `[0,255]`, and preserves alpha. The histogram uses the same luma formula as the output. |
 | Luminance gradient | Central differences of luma, encoded as a surface normal (`128 − 127·dx/n`, `128 − 127·dy/n`, `128 + 127/n`). Edge pixels reuse the nearest neighbour so borders are not invented. |
-| Noise residual | Separable 3×3 median filter, then `abs(original − filtered) × amplitude`, with optional equalisation and alpha preservation. |
-| ELA preview | Canvas JPEG re-encode at the chosen quality, decode, per-channel absolute difference, gain applied for display. Fails explicitly if the browser does not return a JPEG. |
+| Noise residual | Separable 3×3 median residual, 3×3 Laplacian high-pass, 3×3 local variance, or Y/Cb/Cr/R/G/B channel isolation, with optional equalisation and alpha preservation. |
+| ELA preview | Canvas JPEG re-encode at the chosen quality, decode, per-channel absolute difference, rendered either in standard ELA (`Difference`), a `Ghost heatmap` highlighting low-error regions, or synced with an interactive `Q15–100` quality curve sweep (`ghost-curve`). Fails explicitly if the browser does not return a JPEG. |
 
 Level sweep, luminance gradient, noise, and ELA previews provide an opacity control that blends the displayed analysis with the decoded source. Captured ELA evidence includes the visible blend.
 
-The on-demand hidden-pixel view decodes PNG scanlines in a worker, including Adam7 interlacing, palette and grayscale transparency, and 16-bit color; stored RGB beneath partly or fully transparent pixels is shown at 8-bit display precision. For baseline JPEGs with an interleaved scan, the worker expands the frame to whole MCU boundaries before browser decoding and shows pixels beyond the original frame; progressive and non-interleaved JPEG scans are not supported. JPEG edge values are decoder-dependent and may simply reflect encoder padding.
+The on-demand hidden-pixel view decodes PNG scanlines in a worker, including Adam7 interlacing, palette and grayscale transparency, and 16-bit color; stored RGB beneath partly or fully transparent pixels is shown at 8-bit display precision. For WebP images, `readHiddenWebp` preserves hidden RGB stored under alpha-transparent areas (`alpha === 0` set opaque, opaque pixels black). For JPEGs (baseline `SOF0`, extended `SOF1`, and progressive `SOF2`, interleaved and non-interleaved scans), the worker expands the frame to whole MCU boundaries before browser decoding and shows pixels beyond the original frame. JPEG edge values are decoder-dependent and may simply reflect encoder padding.
 
-The ICC comparison extracts JPEG APP2, PNG iCCP or WebP ICCP profiles up to 4 MiB, then uses LittleCMS to convert RGB samples from the embedded profile to sRGB using relative colorimetric intent. It displays browser-decoded unconverted RGB, converted RGB, and an eightfold amplified difference, on a preview no larger than 1000 px per side. Non-RGB profiles are rejected because browser-decoded RGB cannot represent their original channel values. Browser decoding, downscaling and alpha premultiplication can alter the samples; this is not an exact simulation of any particular application, monitor or color-management settings.
+The ICC comparison extracts JPEG APP2, PNG iCCP or WebP ICCP profiles up to 4 MiB, parses header metadata (`parseIccHeader`: version, color space, PCS, rendering intent, platform, creator, `desc`/`mluc` description), and uses LittleCMS to convert RGB samples from the embedded profile to sRGB using relative colorimetric intent. It displays browser-decoded unconverted RGB, converted RGB, and an eightfold amplified difference, on a preview no larger than 1000 px per side. Non-RGB profiles are rejected because browser-decoded RGB cannot represent their original channel values. Browser decoding, downscaling and alpha premultiplication can alter the samples; this is not an exact simulation of any particular application, monitor or color-management settings.
 
 ## 4. Statistical engine
 
@@ -140,7 +141,7 @@ The engine samples the decoded image (longest side ≤1600 px). For JPEG and 8-b
 - The interactive PCA preview can choose PC1–PC3, projection, component, residual difference, or distance to the selected component; optionally it linearizes sRGB and inverts the display. Projection and distance can use percentile auto-contrast or no enhancement. Linearized values are displayed in linear space.
 - Metrics report eigenvalues, variance percentages, eigenvectors, and mean RGB.
 
-### 4.4 JPEG 8×8 block-artifact grid (BAG)
+### 4.4 JPEG 8×8 block-artifact grid (BAG) & 8×8 DCT periodicity
 
 - Converts to luma.
 - For each axis, sums absolute neighbour differences per phase `position mod 8`.
@@ -148,6 +149,7 @@ The engine samples the decoded image (longest side ≤1600 px). For JPEG and 8-b
 - A global phase is accepted at strength **≥1.25**. The image is then tiled in 32 px squares (15 px margin), each local phase is tested at **≥1.55**, and a tile is "mismatched" when a measured axis uses a different phase from the global one.
 - More than **15%** mismatched tiles raises `grid_variation`; the overlay draws red for mismatched, green for matching, and white grid lines where a global phase was found.
 - Requires at least 32×32 px and a JPEG source.
+- **8×8 DCT analysis** (`generateDctAnalysis`) computes a forward 2D-DCT over up to `200×200` 8×8 blocks, visualizes normalized AC coefficient energy (`browser_dct_energy_map.png`), and scans integer comb periods `p ∈ [2, 16]` on non-zero AC coefficients to report `detected_period`, `periodicity_ratio`, and `double_jpeg_periodicity`.
 
 ### 4.5 JPEG ghost sweep
 
@@ -250,10 +252,12 @@ This is reported as `repeated_features`; the code does not claim which copy, if 
 | File | Tool | Content |
 | --- | --- | --- |
 | `thumbnail_vs_primary.png` | Metadata | Embedded thumbnail beside the decoded primary image. |
+| `thumbnail_difference.png` | Metadata | Absolute RGB difference between thumbnail and primary image. |
 | `jpeg_recompression_difference.png` | ELA | Scaled absolute difference after re-encoding. |
 | `browser_2d_fft_spectrum.png` | Statistics | Shifted log-magnitude spectrum. |
 | `browser_pca_pc3.png` | Statistics | PC3 greyscale rendering. |
 | `browser_block_grid_map.png` | Statistics | Per-tile phase agreement overlay. |
+| `browser_dct_energy_map.png` | Statistics | 8×8 DCT AC coefficient energy heatmap. |
 | `browser_jpeg_ghost_map.png` | Statistics | Largest lower-quality ghost cluster. |
 | `browser_lsb_bitplane0.png` | Statistics | RGB LSB planes. |
 | `spatial_copy_move_candidates.png` | Copy-move | Cluster overlay. |
