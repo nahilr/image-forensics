@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ForensicCanvasEngine, hasTransparency } from "../src/static/js/forensic_canvas.js";
+import { ForensicCanvasEngine, hasTransparency, blendPixels } from "../src/static/js/forensic_canvas.js";
 
 const engine = new ForensicCanvasEngine();
 const image = (width, height, data = []) => ({
@@ -55,4 +55,11 @@ test("median residual finds an impulse on a single-row image", () => {
 test("ELA fails explicitly if the browser does not honor the JPEG encode request", async () => {
   const source = { width: 1, height: 1, toBlob: (done) => done(new Blob([], { type: "image/png" })) };
   await assert.rejects(engine.processFastELA(source, image(1, 1), 90), /could not encode a JPEG/);
+});
+
+test("layer opacity blends original and analysis while retaining transparency", () => {
+  const original = image(1, 1, [20, 40, 60, 128]);
+  const output = image(1, 1, [100, 120, 140, 128]);
+  blendPixels(output, original, 0.25);
+  assert.deepEqual([...output.data], [40, 60, 80, 128]);
 });

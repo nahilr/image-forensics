@@ -3,12 +3,13 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import cvModule from "@techstark/opencv-js";
+import { cloneSettings } from "../src/static/js/clone-settings.js";
 
 class TestCanvas {
   getContext() {
     return {
       createImageData: (width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }),
-      drawImage() {}, fillRect() {}, putImageData() {}, beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, stroke() {},
+      drawImage() {}, fillRect() {}, putImageData(image) { TestCanvas.lastPixels = image.data; }, beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, stroke() {},
     };
   }
 
@@ -19,7 +20,7 @@ function loadWorker(name, helpers) {
   const url = new URL(`../src/static/js/${name}.worker.js`, import.meta.url);
   const source = readFileSync(url, "utf8").replace(/^import .*\n/gm, "");
   return runInNewContext(`${source}\n({ ${helpers.join(", ")} })`, {
-    self: { addEventListener() {} }, OffscreenCanvas: TestCanvas,
+    self: { addEventListener() {} }, OffscreenCanvas: TestCanvas, cloneSettings,
   }, { filename: url.pathname });
 }
 
@@ -60,6 +61,19 @@ test("PCA explains common grayscale variation in the first color component", asy
   const { metrics } = await generatePcaNoise(image(8, 8, (x, y) => x * 7 + y * 9));
   assert.deepEqual(Array.from(metrics.variance_pct), [100, 0, 0]);
   assert.ok(metrics.eigenvalues[0] > 0);
+});
+
+test("PCA preview changes component and can invert its projection", async () => {
+  const input = image(8, 8, (x, y) => [x * 25, y * 20, (x + y) * 8, 255]);
+  await generatePcaNoise(input, { component: 1, mode: "projection", enhancement: "none" });
+  const first = Array.from(TestCanvas.lastPixels);
+  await generatePcaNoise(input, { component: 1, mode: "projection", enhancement: "none", invert: true });
+  assert.ok(first.every((value, i) => i % 4 === 3 || Math.abs(value + TestCanvas.lastPixels[i] - 255) <= 1));
+  await generatePcaNoise(input, { component: 2, mode: "projection", enhancement: "none" });
+  assert.notDeepEqual(Array.from(TestCanvas.lastPixels), first);
+  const normal = await generatePcaNoise(input);
+  const linear = await generatePcaNoise(input, { linearize: true });
+  assert.notDeepEqual(Array.from(linear.metrics.mean_rgb), Array.from(normal.metrics.mean_rgb));
 });
 
 test("JPEG grid phases identify both axes and avoid fabricating results for a flat field", async () => {

@@ -1,3 +1,4 @@
+import { cloneSettings } from "./clone-settings.js";
 async function loadPixels(file, maxSide = 1800, native = false) {
   const bitmap = await createImageBitmap(file, native ? {
     imageOrientation: "none", colorSpaceConversion: "none", premultiplyAlpha: "none",
@@ -531,8 +532,13 @@ function jacobi3(A) {
   return out;
 }
 
-function generatePcaNoise(image) {
-  const { data, width, height } = image;
+function generatePcaNoise(image, options = {}) {
+  const { width, height } = image;
+  const data = options.linearize ? Float32Array.from(image.data, (value, i) => {
+    if (i % 4 === 3) return value;
+    const v = value / 255;
+    return 255 * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  }) : image.data;
   const n = width * height;
   let sr = 0, sg = 0, sb = 0;
   for (let o = 0; o < data.length; o += 4) {
@@ -556,8 +562,7 @@ function generatePcaNoise(image) {
   const tot = eig.reduce((s, e) => s + Math.max(0, e.value), 0) || 1;
   const varPct = eig.map(e => +(100 * Math.max(0, e.value) / tot).toFixed(2));
 
-  // PC3 is the global color component with the smallest variance.
-  const [vr, vg, vb] = eig[2].vector;
+  const [vr, vg, vb] = eig[Math.max(0, Math.min(2, (options.component || 3) - 1))].vector;
   const pc3Vals = new Float32Array(n);
   const R = 255 * Math.sqrt(3);
   const NB = 4096;
@@ -566,9 +571,10 @@ function generatePcaNoise(image) {
 
   for (let o = 0, p = 0; o < data.length; o += 4, p++) {
     const pv = (data[o] - mr) * vr + (data[o + 1] - mg) * vg + (data[o + 2] - mb) * vb;
-    pc3Vals[p] = pv;
-    const b = Math.floor((pv + R) / BW);
-    hst[b < 0 ? 0 : b < NB ? b : NB - 1]++;
+    const r = data[o] - mr, g = data[o + 1] - mg, b = data[o + 2] - mb;
+    pc3Vals[p] = options.mode === "distance" ? Math.hypot(r - pv * vr, g - pv * vg, b - pv * vb) : pv;
+    const bin = Math.floor((pc3Vals[p] + R) / BW);
+    hst[bin < 0 ? 0 : bin < NB ? bin : NB - 1]++;
   }
 
   let accLo = 0, lo = -R;
@@ -591,11 +597,15 @@ function generatePcaNoise(image) {
   const px = imgData.data;
 
   for (let p = 0, o = 0; p < n; p++, o += 4) {
-    const v = sc ? Math.max(0, Math.min(255, Math.round((pc3Vals[p] - lo) * sc))) : 128;
-    px[o] = v;
-    px[o + 1] = v;
-    px[o + 2] = v;
-    px[o + 3] = 255;
+    const projection = pc3Vals[p];
+    const v = options.enhancement === "none" ? Math.max(0, Math.min(255, projection + (options.mode === "distance" ? 0 : 128))) : sc ? Math.max(0, Math.min(255, Math.round((projection - lo) * sc))) : 128;
+    const reconstructed = [mr + projection * vr, mg + projection * vg, mb + projection * vb];
+    for (let c = 0; c < 3; c++) {
+      let value = options.mode === "component" ? reconstructed[c] : options.mode === "difference" ? Math.abs(data[o + c] - reconstructed[c]) : v;
+      if (options.invert) value = 255 - value;
+      px[o + c] = value;
+    }
+    px[o + 3] = image.data[o + 3];
   }
   ctx.putImageData(imgData, 0, 0);
 
@@ -927,7 +937,8 @@ function largestConnectedMatches(matches, width, height, step) {
   return largest;
 }
 
-async function generateSpatialCopyMove(image) {
+async function generateSpatialCopyMove(image, options) {
+  const settings = cloneSettings(options);
   const { data, width, height, sourceWidth, sourceHeight } = image;
   const n = width * height;
   const gray = new Float32Array(n);
@@ -959,7 +970,7 @@ async function generateSpatialCopyMove(image) {
       for (let i = 0; i < size; i++) {
         for (let j = 0; j < size; j++) blockSquares += (gray[(y + i) * width + x + j] - mean) ** 2;
       }
-      if (blockSquares / (size * size) < 45) continue;
+      if (blockSquares / (size * size) < settings.detail) continue;
       for (let k = 0; k < 16; k++) signature[k] = Math.round((cells[k] - mean) / 2);
       features.push({ x, y, signature, approximate: squares / 16 - mean * mean >= 20 });
     }
@@ -987,7 +998,7 @@ async function generateSpatialCopyMove(image) {
       const a = gray[(source.y + y) * width + source.x + x], b = gray[(target.y + y) * width + target.x + x];
       distance += Math.abs(a - b - bias);
     }
-    if (distance / (size * size) > (exact ? 0.5 : 7)) return;
+    if (distance / (size * size) > (exact ? 0.5 : settings.difference)) return;
 
     if (!matches) {
       matches = new Map();
@@ -1034,9 +1045,9 @@ async function generateSpatialCopyMove(image) {
 
   const clusters = [];
   for (const [key, matches] of groups) {
-    if (matches.size < 16) continue;
+    if (matches.size < settings.cluster) continue;
     const pairs = largestConnectedMatches(matches, width, height, step);
-    if (pairs.length < 16) continue;
+    if (pairs.length < settings.cluster) continue;
     clusters.push({ key, pairs, coherence: pairs.length / matches.size });
   }
   clusters.sort((a, b) => b.pairs.length - a.pairs.length);
@@ -1067,6 +1078,7 @@ async function generateSpatialCopyMove(image) {
       analyzed_width: width,
       analyzed_height: height,
       resampled: width !== sourceWidth || height !== sourceHeight,
+      clone_settings: settings,
       candidate_blocks: features.length,
       matched_pairs: shown.reduce((total, cluster) => total + cluster.pairs.length, 0),
       clusters_count: shown.length,
@@ -1101,8 +1113,13 @@ function nativeSampleMetrics(image, metadata) {
 }
 
 self.addEventListener("message", async (event) => {
-  const { id, key, file, references, metadata = {} } = event.data || {};
+  const { id, key, file, references, metadata = {}, options } = event.data || {};
   try {
+    if (key === "pca-preview") {
+      const result = await generatePcaNoise(await loadPixels(file, 1600), options);
+      self.postMessage({ id, type: "result", evidence: result.blob });
+      return;
+    }
     if (key === "statistical") {
       const image = await loadPixels(file, 1600);
       const basicStats = statistics(image);
@@ -1128,21 +1145,50 @@ self.addEventListener("message", async (event) => {
         lsb: { ...sample, ...lsbResult.metrics },
       };
 
+      const evidenceSpecs = [
+        {
+          name: "browser_2d_fft_spectrum.png", label: "2D FFT Frequency Spectrum",
+          category: "Frequency Analysis", kind: "spectrum", comparable: false,
+          description: "Global frequency spectrum. Periodic peaks mark structure in the scene and are not by themselves evidence of manipulation.",
+          blob: fftResult.blob, reason: fftResult.metrics?.reason,
+        },
+        {
+          name: "browser_pca_pc3.png", label: "Third Principal Color Component (PC3)",
+          category: "Color Decomposition", kind: "map", comparable: true,
+          description: "Third principal color component, isolating weaker color variation and noise that the first two components hide.",
+          blob: pcaResult.blob, reason: pcaResult.metrics?.reason,
+        },
+        {
+          name: "browser_block_grid_map.png", label: "JPEG 8×8 Block Grid",
+          category: "Compression Grid", kind: "map", comparable: sample.comparable,
+          description: "Block-phase mismatch map. Deviations can indicate recompression or splicing, but textured scene regions can also vary.",
+          blob: bagResult.blob, reason: bagResult.metrics?.reason,
+        },
+        {
+          name: "browser_jpeg_ghost_map.png", label: "Lower-Quality JPEG Recompression Minima",
+          category: "Recompression Analysis", kind: "map", comparable: sample.comparable,
+          description: "Regions minimizing at a different JPEG quality than the source tables. Scene detail can produce similar minima.",
+          blob: ghostResult.blob, reason: ghostResult.metrics?.reason,
+        },
+        {
+          name: "browser_lsb_bitplane0.png", label: "RGB Least-Significant Bit Planes",
+          category: "Bit-Plane Analysis", kind: "bitplane", comparable: sample.comparable,
+          description: "Least-significant-bit planes. Structure can suggest embedding, but lossy compression and resampling also alter these bits.",
+          blob: lsbResult.blob, reason: lsbResult.metrics?.reason,
+        },
+      ];
       self.postMessage({
         id,
         type: "result",
         metrics: combinedMetrics,
-        evidence_files: [
-          { name: "browser_2d_fft_spectrum.png", label: "2D FFT Frequency Spectrum", category: "Frequency Analysis", blob: fftResult.blob, comparable: false },
-          { name: "browser_pca_pc3.png", label: "Third Principal Color Component (PC3)", category: "Color Decomposition", blob: pcaResult.blob, comparable: true },
-          { name: "browser_block_grid_map.png", label: "JPEG 8×8 Block Grid", category: "Compression Grid", blob: bagResult.blob, comparable: sample.comparable },
-          { name: "browser_jpeg_ghost_map.png", label: "Lower-Quality JPEG Recompression Minima", category: "Recompression Analysis", blob: ghostResult.blob, comparable: sample.comparable },
-          { name: "browser_lsb_bitplane0.png", label: "RGB Least-Significant Bit Planes", category: "Bit-Plane Analysis", blob: lsbResult.blob, comparable: sample.comparable },
-        ].filter(({ blob }) => blob),
+        evidence_files: evidenceSpecs.map(({ reason, ...file }) => ({
+          ...file,
+          unavailableReason: file.blob ? undefined : (reason || "This check did not produce an output for the selected source."),
+        })),
       });
     } else if (key === "keypoint") {
       const image = await loadPixels(file, 900);
-      const result = await generateSpatialCopyMove(image);
+      const result = await generateSpatialCopyMove(image, options);
       self.postMessage({ id, type: "result", metrics: result.metrics, evidence: result.blob });
     } else if (key === "ela") {
       const result = await ela(file, metadata);

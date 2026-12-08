@@ -1,3 +1,11 @@
+export function blendPixels(output, original, opacity) {
+  for (let i = 0; i < output.data.length; i += 4) {
+    for (let channel = 0; channel < 3; channel++) {
+      output.data[i + channel] = original.data[i + channel] * (1 - opacity) + output.data[i + channel] * opacity;
+    }
+  }
+}
+
 export function pixelLuma(red, green, blue) {
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
 }
