@@ -49,10 +49,15 @@ let elaPreview = null;
 let elaRenderQueue = Promise.resolve();
 let pixelInspectionGeneration = 0;
 let pcaWorker = null;
+let pcaPending = false;
+let pcaRequestId = 0;
 const pcaCache = new Map();
 let stringsWorker = null;
 let stringsTimer = null;
 let stringsPage = 0;
+let stringsRequestId = 0;
+let rawMetadataSearchIndex = [];
+let lastThumbnailOverlayUrl = null;
 
 function showToast(message, type = "error", durationMs = 5000) {
   const container = document.getElementById("toast-container") || createToastContainer();
@@ -484,11 +489,11 @@ function renderCaseModuleMatrix() {
   const matrix = document.getElementById("case-module-matrix");
   if (!matrix) return;
   const analyses = state.analysisResults?.analyses || {};
-  const runningKey = state.analysisJob?.key;
+  const runningKeys = state.analysisJob?.runningKeys;
 
   matrix.replaceChildren(...automaticKeys.map((key) => {
     const entry = analyses[key];
-    const isRunning = runningKey === key;
+    const isRunning = Boolean(runningKeys?.has(key));
     const obsCount = entry?.observations?.length || 0;
 
     const btn = document.createElement("button");
@@ -718,7 +723,7 @@ function initRibbonUploads() {
   const triggerCloneSearch = () => {
     clearTimeout(cloneSettingsTimer);
     if (!state.currentImage || state.intakeBusy) return;
-    if (state.analysisJob?.key === "keypoint") cancelAnalysis();
+    if (state.analysisJob?.runningKeys?.has("keypoint")) cancelAnalysis();
     void runAnalysisSuite("keypoint");
   };
   const cloneForm = document.getElementById("clone-settings");
@@ -961,6 +966,8 @@ function initClearLocalCase() {
     if (state.intakeBusy || !window.confirm("Remove all images from this browser’s local case?")) return;
     clearPcaPreview(true);
     clearContentCredentials();
+    stringsWorker?.terminate();
+    stringsWorker = null;
     state.intakeBusy = true;
     updateCaseControls();
     try {
@@ -1072,14 +1079,16 @@ function syncPcaCardUi(imageId) {
     zoom?.classList.add("hidden");
     download?.classList.add("hidden");
     compare?.classList.add("hidden");
-    if (status && !pcaWorker) status.textContent = "";
+    if (status && !pcaPending) status.textContent = "";
   }
 }
 
 function clearPcaPreview(clearCache = false) {
-  pcaWorker?.terminate();
-  pcaWorker = null;
+  pcaRequestId++;
+  pcaPending = false;
   if (clearCache) {
+    pcaWorker?.terminate();
+    pcaWorker = null;
     for (const entry of pcaCache.values()) {
       if (entry.url) URL.revokeObjectURL(entry.url);
     }
@@ -1101,18 +1110,20 @@ async function runPcaPreview(item = state.currentImage, { switchToTab = false, f
     return;
   }
 
-  pcaWorker?.terminate();
-  const worker = new Worker(new URL("./local-analysis.worker.js", import.meta.url), { type: "module" });
-  pcaWorker = worker;
+  const requestId = ++pcaRequestId;
+  pcaPending = true;
+  if (!pcaWorker) {
+    pcaWorker = new Worker(new URL("./local-analysis.worker.js", import.meta.url), { type: "module" });
+  }
+  const worker = pcaWorker;
   const status = document.getElementById("pca-preview-status");
   if (status) status.textContent = `Rendering ${statusText}…`;
   if (switchToTab) state.outputFilters.statistical = "__pca__";
   renderDeepDiveModules(state.analysisResults?.analyses);
 
   worker.onmessage = ({ data }) => {
-    if (pcaWorker !== worker) return;
-    worker.terminate();
-    pcaWorker = null;
+    if (pcaWorker !== worker || data.id !== requestId) return;
+    pcaPending = false;
     if (state.currentImage?.id !== item.id) return;
     if (data.type !== "result") {
       if (status) status.textContent = data.message || "PCA could not be rendered.";
@@ -1135,11 +1146,12 @@ async function runPcaPreview(item = state.currentImage, { switchToTab = false, f
     worker.terminate();
     if (pcaWorker === worker) {
       pcaWorker = null;
+      pcaPending = false;
       if (status) status.textContent = "PCA could not be rendered.";
       renderDeepDiveModules(state.analysisResults?.analyses);
     }
   };
-  worker.postMessage({ key: "pca-preview", file: item.file, options });
+  worker.postMessage({ id: requestId, key: "pca-preview", file: item.file, options });
 }
 
 function initPcaPreview() {
@@ -1267,6 +1279,7 @@ function applyLoadedImage(item) {
   renderStringsTab(item.inspection?.strings || {});
 
   pixelInspectionGeneration++;
+  lastThumbnailOverlayUrl = null;
   thumbnailOverlayImage = null;
   const thumbnailOverlay = document.getElementById("thumbnail-overlay");
   thumbnailOverlay.getContext("2d").clearRect(0, 0, thumbnailOverlay.width, thumbnailOverlay.height);
@@ -1348,7 +1361,6 @@ function initCompareButtons() {
         setToolComparison(key, null);
       } else {
         const layer = comparisonLayer(key);
-        if (layer?.canvas) layer.url = layer.canvas.toDataURL("image/png");
         if (layer) setToolComparison(key, layer);
       }
     });
@@ -1461,6 +1473,7 @@ function clearClientCanvasTools() {
 
   for (const key of ["magnifier", "level-sweep", "luminance", "noise", "ela"]) {
     const canvas = document.getElementById(`${key}-canvas`);
+    canvas._outputImageData = null;
     canvas.width = 1;
     canvas.height = 1;
     canvas.hidden = true;
@@ -1635,10 +1648,13 @@ function paintCanvasTool(tool, transform) {
   if (!canvasSource) return;
   const { pixels } = canvasSource;
   const canvas = document.getElementById(`${tool}-canvas`);
-  canvas.width = pixels.width;
-  canvas.height = pixels.height;
+  if (canvas.width !== pixels.width || canvas.height !== pixels.height) {
+    canvas.width = pixels.width;
+    canvas.height = pixels.height;
+    canvas._outputImageData = null;
+  }
   const context = canvas.getContext("2d");
-  const output = context.createImageData(pixels.width, pixels.height);
+  const output = (canvas._outputImageData ||= context.createImageData(pixels.width, pixels.height));
   transform(pixels, output);
   blendPixels(output, pixels, Number(document.querySelector(`[data-layer-opacity="${tool}"]`).value) / 100);
   context.putImageData(output, 0, 0);
@@ -1704,13 +1720,32 @@ async function renderFastELA() {
   try {
     const differences = await preview.result;
     if (!differences || preview !== elaPreview || source !== canvasSource) return;
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext("2d", { willReadFrequently: true });
-    forensicCanvas.drawELAPreview(context, differences, width, height, state.elaScale);
-    const output = context.getImageData(0, 0, width, height);
-    blendPixels(output, source.pixels, Number(document.querySelector('[data-layer-opacity="ela"]').value) / 100);
-    context.putImageData(output, 0, 0);
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      canvas._outputImageData = null;
+    }
+    const context = canvas.getContext("2d");
+    const output = (canvas._outputImageData ||= context.createImageData(width, height));
+    const out = output.data;
+    const gain = state.elaScale;
+    const opacity = Number(document.querySelector('[data-layer-opacity="ela"]').value) / 100;
+    if (opacity >= 1) {
+      forensicCanvas.drawELAPreview(context, differences, width, height, gain, output);
+    } else {
+      const orig = source.pixels.data;
+      const inv = 1 - opacity;
+      for (let index = 0; index < out.length; index += 4) {
+        const d0 = Math.min(255, differences[index] * gain);
+        const d1 = Math.min(255, differences[index + 1] * gain);
+        const d2 = Math.min(255, differences[index + 2] * gain);
+        out[index] = orig[index] * inv + d0 * opacity;
+        out[index + 1] = orig[index + 1] * inv + d1 * opacity;
+        out[index + 2] = orig[index + 2] * inv + d2 * opacity;
+        out[index + 3] = 255;
+      }
+      context.putImageData(output, 0, 0);
+    }
     canvas.hidden = false;
     status.textContent = [
       source.jpeg ? "JPEG recompression preview." : "JPEG conversion preview for a non-JPEG source.",
@@ -1852,11 +1887,10 @@ function initSearchFilters() {
   if (exifSearch) {
     exifSearch.addEventListener("input", (e) => {
       const q = e.target.value.toLowerCase().trim();
-      const rows = document.querySelectorAll("#raw-metadata-tbody tr");
-      rows.forEach((row) => {
-        const text = row.textContent.toLowerCase();
-        row.style.display = text.includes(q) ? "" : "none";
-      });
+      for (let i = 0; i < rawMetadataSearchIndex.length; i++) {
+        const [row, text] = rawMetadataSearchIndex[i];
+        row.style.display = !q || text.includes(q) ? "" : "none";
+      }
     });
   }
 
@@ -1865,8 +1899,7 @@ function initSearchFilters() {
     stringsSearch.addEventListener("input", () => {
       stringsPage = 0;
       clearTimeout(stringsTimer);
-      stringsWorker?.terminate();
-      stringsTimer = setTimeout(searchAllStrings, 200);
+      stringsTimer = setTimeout(searchAllStrings, 150);
     });
     document.getElementById("strings-prev").addEventListener("click", () => { stringsPage--; searchAllStrings(); });
     document.getElementById("strings-next").addEventListener("click", () => { stringsPage++; searchAllStrings(); });
@@ -1907,36 +1940,64 @@ async function executeAnalysis(keys) {
   const image = state.currentImage;
   if (!image) return;
   const controller = new AbortController();
-  const job = { controller, key: keys[0] };
+  const runningKeys = new Set();
+  const job = { controller, runningKeys };
   state.analysisJob = job;
   const results = state.caseResults.get(image.id) || {};
   state.caseResults.set(image.id, results);
   const pairwiseReference = state.sessionImages.find((item) => item.id === state.keypointReferenceId);
   const residualReferences = matchingResidualReferences(image, state.sessionImages);
+  const cloneOptions = keys.includes("keypoint")
+    ? cloneSettings(Object.fromEntries(new FormData(document.getElementById("clone-settings"))))
+    : undefined;
   updateCaseControls();
 
-  try {
-    for (const [index, key] of keys.entries()) {
-      job.key = key;
-      updateProgress(index, keys.length);
-      setSystemStatus(`Running ${moduleLabels[key]} (${index + 1}/${keys.length})`);
-      if (state.activeTab === "tab-case") renderCaseWorkspace();
-      const references = key === "prnu" ? residualReferences
-        : key === "keypoint-pairwise" && pairwiseReference ? [pairwiseReference]
-        : [];
-      const settings = key === "keypoint" ? cloneSettings(Object.fromEntries(new FormData(document.getElementById("clone-settings")))) : undefined;
-      const result = await analyzeModule(key, image, references, controller.signal, settings);
-      if (state.analysisJob !== job) {
-        releaseEvidence(result);
-        return;
-      }
-      if (state.comparingTools.has(key) && !state.canvasComparisonTools.has(key)) setToolComparison(key, null);
-      if (results[key]) closeLightbox(results[key].evidence_files);
-      releaseEvidence(results[key]);
-      results[key] = result;
-      renderAnalysisViews();
+  let completed = 0;
+  let nextIndex = 0;
+  const concurrency = Math.min(keys.length, Math.max(2, Math.min(5, navigator?.hardwareConcurrency || 4)));
+  updateProgress(0, keys.length);
+
+  const updateStatus = () => {
+    if (state.analysisJob !== job) return;
+    if (runningKeys.size === 1) {
+      const [onlyKey] = runningKeys;
+      setSystemStatus(`Running ${moduleLabels[onlyKey]} (${completed + 1}/${keys.length})`);
+    } else if (runningKeys.size > 1) {
+      setSystemStatus(`Running ${runningKeys.size} checks (${completed}/${keys.length} done)`);
     }
-    const failed = keys.filter((key) => results[key].status === "error").length;
+  };
+
+  try {
+    const runNext = async () => {
+      while (nextIndex < keys.length) {
+        if (state.analysisJob !== job || controller.signal.aborted) return;
+        const key = keys[nextIndex++];
+        runningKeys.add(key);
+        updateStatus();
+        if (state.activeTab === "tab-case") renderCaseWorkspace();
+        const references = key === "prnu" ? residualReferences
+          : key === "keypoint-pairwise" && pairwiseReference ? [pairwiseReference]
+          : [];
+        const settings = key === "keypoint" ? cloneOptions : undefined;
+        const result = await analyzeModule(key, image, references, controller.signal, settings);
+        runningKeys.delete(key);
+        if (state.analysisJob !== job) {
+          releaseEvidence(result);
+          return;
+        }
+        if (state.comparingTools.has(key) && !state.canvasComparisonTools.has(key)) setToolComparison(key, null);
+        if (results[key]) closeLightbox(results[key].evidence_files);
+        releaseEvidence(results[key]);
+        results[key] = result;
+        completed++;
+        updateProgress(completed, keys.length);
+        updateStatus();
+        renderAnalysisViews();
+      }
+    };
+    await Promise.all(Array.from({ length: concurrency }, runNext));
+    if (state.analysisJob !== job) return;
+    const failed = keys.filter((key) => results[key]?.status === "error").length;
     setSystemStatus(failed ? `Analysis finished with ${failed} failed tool${failed === 1 ? "" : "s"}` : "Local inspection complete");
   } catch (error) {
     if (!controller.signal.aborted) {
@@ -2025,7 +2086,7 @@ function buildOutputTabs(groups, tool = "") {
     ];
   }
   if (tool === "statistical") {
-    const hasPca = Boolean(pcaCache.has(state.currentImage?.id) || pcaWorker);
+    const hasPca = Boolean(pcaCache.has(state.currentImage?.id) || pcaPending);
     if (!flatFiles.length && !hasPca) return [];
     const batchTabs = flatFiles.length && groups.every(({ files }) => files.length === 1)
       ? groups.map(({ category, files }) => ({
@@ -2321,11 +2382,14 @@ function renderDeepDiveModules(analyses) {
 let thumbnailOverlayImage;
 function renderThumbnailOverlay(url) {
   if (!url) {
+    lastThumbnailOverlayUrl = null;
     thumbnailOverlayImage = null;
     const canvas = document.getElementById("thumbnail-overlay");
     canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
     return;
   }
+  if (url === lastThumbnailOverlayUrl && thumbnailOverlayImage?.complete) return;
+  lastThumbnailOverlayUrl = url;
   const image = new Image();
   thumbnailOverlayImage = image;
   image.onload = () => {
@@ -2794,16 +2858,17 @@ function renderRawMetadataTable(rawTags) {
   const countEl = document.getElementById("exif-tag-count");
   if (countEl) countEl.textContent = `${entries.length} tag${entries.length === 1 ? "" : "s"}`;
 
-  rawContainer.innerHTML = "";
-  entries.forEach(([k, v]) => {
-    const tr = document.createElement("tr");
-    tr.className = "text-xs font-mono";
-    tr.innerHTML = `
-      <td class="text-zinc-400 font-medium w-1/3">${escapeHtml(k)}</td>
-      <td class="text-zinc-200 break-all">${escapeHtml(typeof v === "object" ? JSON.stringify(v) : String(v))}</td>
-    `;
-    rawContainer.appendChild(tr);
-  });
+  const searchKeys = new Array(entries.length);
+  const rowsHtml = new Array(entries.length);
+  for (let i = 0; i < entries.length; i++) {
+    const [k, v] = entries[i];
+    const strVal = typeof v === "object" ? JSON.stringify(v) : String(v);
+    searchKeys[i] = `${k} ${strVal}`.toLowerCase();
+    rowsHtml[i] = `<tr class="text-xs font-mono"><td class="text-zinc-400 font-medium w-1/3">${escapeHtml(k)}</td><td class="text-zinc-200 break-all">${escapeHtml(strVal)}</td></tr>`;
+  }
+  rawContainer.innerHTML = rowsHtml.join("");
+  const children = rawContainer.children;
+  rawMetadataSearchIndex = Array.from({ length: children.length }, (_, i) => [children[i], searchKeys[i]]);
 }
 
 function clearGPSMap(message = "") {
@@ -2936,50 +3001,19 @@ function renderFileDigests(hashes = {}) {
   });
 }
 
-function renderStringsTab(stringsData) {
-  const countEl = document.getElementById("strings-count-badge");
-  const tbody = document.getElementById("strings-tbody");
-  if (!tbody) return;
-
-  if (countEl) {
-    countEl.textContent = `${stringsData.total_extracted || 0} strings (${stringsData.flagged_count || 0} flagged)`;
-  }
-
-  stringsPage = 0;
-  searchAllStrings();
-}
-
-function searchAllStrings() {
-  clearTimeout(stringsTimer);
-  stringsWorker?.terminate();
-  const tbody = document.getElementById("strings-tbody");
-  const status = document.getElementById("strings-page");
-  const previous = document.getElementById("strings-prev");
-  const next = document.getElementById("strings-next");
-  if (!tbody || !status || !previous || !next) return;
-  tbody.replaceChildren();
-  previous.disabled = true;
-  next.disabled = true;
-  const file = state.currentImage?.file;
-  if (!file) { status.textContent = "No strings"; return; }
-  status.textContent = "Searching strings…";
-  const worker = new Worker(new URL("./local-inspector.worker.js", import.meta.url), { type: "module" });
-  stringsWorker = worker;
-  worker.onmessage = ({ data }) => {
-    if (data.type !== "strings-result") {
-      status.textContent = data.message || "Could not search strings.";
-      worker.terminate();
-      return;
-    }
-    status.textContent = data.total ? `${stringsPage * 100 + 1}–${Math.min((stringsPage + 1) * 100, data.total)} of ${data.total}` : "No matching strings";
-    previous.disabled = stringsPage === 0;
-    next.disabled = (stringsPage + 1) * 100 >= data.total;
-    data.items.forEach((item) => {
+function renderStringsRows(tbody, status, previous, next, items, total) {
+  status.textContent = total ? `${stringsPage * 100 + 1}–${Math.min((stringsPage + 1) * 100, total)} of ${total}` : "No matching strings";
+  previous.disabled = stringsPage === 0;
+  next.disabled = (stringsPage + 1) * 100 >= total;
+  const fragment = document.createDocumentFragment();
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
     const tr = document.createElement("tr");
     tr.className = "border-b border-white/5 text-xs font-mono";
     const isFlagged = item.marker !== null;
-    const badge = isFlagged ? `<span class="px-1.5 py-0.5 rounded text-[10px] bg-white/10 border border-white/25 text-zinc-100 uppercase">${escapeHtml(item.marker)}</span>` : `<span class="text-zinc-600">-</span>`;
-
+    const badge = isFlagged
+      ? `<span class="px-1.5 py-0.5 rounded text-[10px] bg-white/10 border border-white/25 text-zinc-100 uppercase">${escapeHtml(item.marker)}</span>`
+      : `<span class="text-zinc-600">-</span>`;
     tr.innerHTML = `
       <td class="py-1.5 px-3">${badge}</td>
       <td class="py-1.5 px-3 ${isFlagged ? "text-white font-semibold" : "text-zinc-400"} break-all">${escapeHtml(item.text.slice(0, 4096))}${item.text.length > 4096 ? "… " : ""}</td>
@@ -2992,12 +3026,75 @@ function searchAllStrings() {
       download.addEventListener("click", () => downloadFile("extracted-string.txt", item.text));
       tr.lastElementChild.appendChild(download);
     }
-    tbody.appendChild(tr);
-    });
-    worker.terminate();
+    fragment.appendChild(tr);
+  }
+  tbody.replaceChildren(fragment);
+}
+
+function renderStringsTab(stringsData) {
+  const countEl = document.getElementById("strings-count-badge");
+  const tbody = document.getElementById("strings-tbody");
+  const status = document.getElementById("strings-page");
+  const previous = document.getElementById("strings-prev");
+  const next = document.getElementById("strings-next");
+  if (!tbody) return;
+
+  const total = stringsData.total_extracted || 0;
+  if (countEl) {
+    countEl.textContent = `${total} strings (${stringsData.flagged_count || 0} flagged)`;
+  }
+
+  stringsPage = 0;
+  if (Array.isArray(stringsData.initial_page) && status && previous && next) {
+    stringsRequestId++;
+    renderStringsRows(tbody, status, previous, next, stringsData.initial_page, total);
+    return;
+  }
+  searchAllStrings();
+}
+
+function searchAllStrings() {
+  clearTimeout(stringsTimer);
+  const tbody = document.getElementById("strings-tbody");
+  const status = document.getElementById("strings-page");
+  const previous = document.getElementById("strings-prev");
+  const next = document.getElementById("strings-next");
+  if (!tbody || !status || !previous || !next) return;
+  const query = document.getElementById("strings-search-input").value;
+  const initialPage = state.currentImage?.inspection?.strings?.initial_page;
+  const totalExtracted = state.currentImage?.inspection?.strings?.total_extracted || 0;
+  if (stringsPage === 0 && !query.trim() && Array.isArray(initialPage)) {
+    stringsRequestId++;
+    renderStringsRows(tbody, status, previous, next, initialPage, totalExtracted);
+    return;
+  }
+  tbody.replaceChildren();
+  previous.disabled = true;
+  next.disabled = true;
+  const file = state.currentImage?.file;
+  if (!file) { status.textContent = "No strings"; return; }
+  const requestId = ++stringsRequestId;
+  status.textContent = "Searching strings…";
+  if (!stringsWorker) {
+    stringsWorker = new Worker(new URL("./local-inspector.worker.js", import.meta.url), { type: "module" });
+  }
+  const worker = stringsWorker;
+  worker.onmessage = ({ data }) => {
+    if (stringsWorker !== worker || requestId !== stringsRequestId) return;
+    if (data.type !== "strings-result") {
+      status.textContent = data.message || "Could not search strings.";
+      return;
+    }
+    renderStringsRows(tbody, status, previous, next, data.items, data.total);
   };
-  worker.onerror = () => { status.textContent = "Could not search strings."; worker.terminate(); };
-  worker.postMessage({ type: "search-strings", file, query: document.getElementById("strings-search-input").value, page: stringsPage });
+  worker.onerror = () => {
+    worker.terminate();
+    if (stringsWorker === worker) {
+      stringsWorker = null;
+      status.textContent = "Could not search strings.";
+    }
+  };
+  worker.postMessage({ type: "search-strings", file, query, page: stringsPage });
 }
 
 function renderExportTab(results) {

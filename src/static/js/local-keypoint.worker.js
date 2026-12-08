@@ -26,7 +26,7 @@ function imageMat(cv, imageData) {
   }
 }
 
-async function decodeGray(cv, file, maxSide = 1200) {
+async function decodePixels(file, maxSide = 1200) {
   const bitmap = await createImageBitmap(file);
   try {
     const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
@@ -35,20 +35,23 @@ async function decodeGray(cv, file, maxSide = 1200) {
     const canvas = new OffscreenCanvas(width, height);
     const context = canvas.getContext("2d", { willReadFrequently: true });
     context.drawImage(bitmap, 0, 0, width, height);
-    return { canvas, width, height, gray: imageMat(cv, context.getImageData(0, 0, width, height)) };
+    return { canvas, width, height, imageData: context.getImageData(0, 0, width, height) };
   } finally {
     bitmap.close();
   }
 }
 
 async function analyzePairwise(targetFile, referenceFile) {
-  const cv = await getCv();
-  const target = await decodeGray(cv, targetFile);
-  let reference;
+  const [cv, targetDecoded, refDecoded] = await Promise.all([
+    getCv(),
+    decodePixels(targetFile),
+    decodePixels(referenceFile),
+  ]);
+  const target = { ...targetDecoded, gray: imageMat(cv, targetDecoded.imageData) };
+  const reference = { ...refDecoded, gray: imageMat(cv, refDecoded.imageData) };
   let keypointsTarget, keypointsReference, descriptorsTarget, descriptorsReference;
   let detector, matcher, maskTarget, maskReference, neighbors;
   try {
-    reference = await decodeGray(cv, referenceFile);
     detector = new cv.ORB(2500);
     keypointsTarget = new cv.KeyPointVector();
     keypointsReference = new cv.KeyPointVector();
@@ -149,12 +152,22 @@ function homographyInliers(cv, pairs) {
 function fittedInliers(cv, pairs, fit) {
   let target, reference, mask, transform;
   try {
-    target = cv.matFromArray(pairs.length, 1, cv.CV_32FC2, pairs.flatMap(({ target }) => [target.x, target.y]));
-    reference = cv.matFromArray(pairs.length, 1, cv.CV_32FC2, pairs.flatMap(({ reference }) => [reference.x, reference.y]));
+    const n = pairs.length;
+    const tArr = new Float32Array(n * 2);
+    const rArr = new Float32Array(n * 2);
+    for (let i = 0, j = 0; i < n; i++, j += 2) {
+      const p = pairs[i];
+      tArr[j] = p.target.x;
+      tArr[j + 1] = p.target.y;
+      rArr[j] = p.reference.x;
+      rArr[j + 1] = p.reference.y;
+    }
+    target = cv.matFromArray(n, 1, cv.CV_32FC2, tArr);
+    reference = cv.matFromArray(n, 1, cv.CV_32FC2, rArr);
     mask = new cv.Mat();
     transform = fit(target, reference, mask);
     const flags = mask.data;
-    return transform.empty() || flags.length !== pairs.length ? [] : pairs.filter((_, index) => flags[index]);
+    return transform.empty() || flags.length !== n ? [] : pairs.filter((_, index) => flags[index]);
   } finally {
     target?.delete(); reference?.delete(); mask?.delete(); transform?.delete();
   }
@@ -180,22 +193,25 @@ function nearbyDisplacements(pairs) {
 }
 
 function matchedFootprint(pairs, width, height) {
-  function bounds(side) {
-    const x = pairs.map((pair) => pair[side].x), y = pairs.map((pair) => pair[side].y);
-    return { left: Math.min(...x), top: Math.min(...y), right: Math.max(...x), bottom: Math.max(...y) };
+  let aL = Infinity, aT = Infinity, aR = -Infinity, aB = -Infinity;
+  let bL = Infinity, bT = Infinity, bR = -Infinity, bB = -Infinity;
+  for (let i = 0; i < pairs.length; i++) {
+    const { target: t, reference: r } = pairs[i];
+    if (t.x < aL) aL = t.x; if (t.x > aR) aR = t.x;
+    if (t.y < aT) aT = t.y; if (t.y > aB) aB = t.y;
+    if (r.x < bL) bL = r.x; if (r.x > bR) bR = r.x;
+    if (r.y < bT) bT = r.y; if (r.y > bB) bB = r.y;
   }
-  const a = bounds("target"), b = bounds("reference");
-  const area = ({ left, top, right, bottom }) => Math.max(0, right - left) * Math.max(0, bottom - top);
-  const intersection = {
-    left: Math.max(a.left, b.left), top: Math.max(a.top, b.top),
-    right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom),
-  };
-  return (area(a) + area(b) - area(intersection)) / (width * height);
+  const areaA = Math.max(0, aR - aL) * Math.max(0, aB - aT);
+  const areaB = Math.max(0, bR - bL) * Math.max(0, bB - bT);
+  const areaI = Math.max(0, Math.min(aR, bR) - Math.max(aL, bL)) * Math.max(0, Math.min(aB, bB) - Math.max(aT, bT));
+  return (areaA + areaB - areaI) / (width * height);
 }
 
 async function analyzeRepeatedRegions(file) {
-  const cv = await getCv();
-  const { canvas, gray, width, height } = await decodeGray(cv, file, 1600);
+  const [cv, decoded] = await Promise.all([getCv(), decodePixels(file, 1600)]);
+  const { canvas, width, height, imageData } = decoded;
+  const gray = imageMat(cv, imageData);
   let detector, keypoints, descriptors, mask, matcher, neighbors;
   try {
     detector = new cv.ORB(5000);
@@ -213,14 +229,16 @@ async function analyzeRepeatedRegions(file) {
       for (let i = 0; i < neighbors.size(); i++) {
         const row = neighbors.get(i);
         try {
-          const alternatives = [];
-          for (let j = 0; j < row.size(); j++) {
+          let best = null, next = null;
+          const rowSize = row.size();
+          for (let j = 0; j < rowSize; j++) {
             const match = row.get(j);
-            if (match.queryIdx !== match.trainIdx) alternatives.push(match);
+            if (match.queryIdx !== match.trainIdx) {
+              if (!best) best = match;
+              else { next = match; break; }
+            }
           }
-          if (alternatives.length < 2) continue;
-          const [best, next] = alternatives;
-          if (best.distance >= 0.75 * next.distance) continue;
+          if (!next || best.distance >= 0.75 * next.distance) continue;
           const key = `${Math.min(best.queryIdx, best.trainIdx)},${Math.max(best.queryIdx, best.trainIdx)}`;
           if (seen.has(key)) continue;
           seen.add(key);

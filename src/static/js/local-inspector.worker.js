@@ -54,6 +54,8 @@ const PNG_CRC_TABLE = Uint32Array.from({ length: 256 }, (_, index) => {
   return value;
 });
 
+const WINDOWS_1252_DECODER = new TextDecoder("windows-1252");
+
 const MIME_TYPES = {
   JPEG: "image/jpeg", PNG: "image/png", WEBP: "image/webp", GIF: "image/gif",
   AVIF: "image/avif", HEIC: "image/heic", BMP: "image/bmp", ICO: "image/x-icon", TIFF: "image/tiff",
@@ -229,7 +231,7 @@ export function parseJPEGStructure(bytes) {
 
     if (marker === 0xfe) {
       // shortcut: comments are capped at 100 entries and 4096 bytes, add paging for full comment export.
-      if (result.comments.length < 100) result.comments.push(new TextDecoder("windows-1252").decode(bytes.subarray(start, Math.min(end, start + 4096))));
+      if (result.comments.length < 100) result.comments.push(WINDOWS_1252_DECODER.decode(bytes.subarray(start, Math.min(end, start + 4096))));
       else result.comments_truncated = true;
       if (end - start > 4096) result.comments_truncated = true;
     } else if (marker === 0xdb) {
@@ -365,47 +367,130 @@ function serializable(value) {
   if (ArrayBuffer.isView(value)) return Array.from(value);
   if (Array.isArray(value)) return value.map(serializable);
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value)
-      .filter(([, child]) => typeof child !== "function" && child !== undefined)
-      .map(([key, child]) => [key, serializable(child)]));
+    const out = {};
+    for (const key of Object.keys(value)) {
+      const child = value[key];
+      if (typeof child !== "function" && child !== undefined) out[key] = serializable(child);
+    }
+    return out;
   }
   return value;
 }
 
+function decodeAsciiSlice(bytes, start, end) {
+  const n = end - start;
+  if (n <= 48) {
+    let out = "";
+    for (let i = start; i < end; i++) out += String.fromCharCode(bytes[i]);
+    return out;
+  }
+  return WINDOWS_1252_DECODER.decode(bytes.subarray(start, end));
+}
+
+function asciiBytesContains(bytes, start, end, needleLower) {
+  const nLen = needleLower.length;
+  const limit = end - nLen;
+  if (limit < start) return false;
+  const first = needleLower[0];
+  const firstUpper = first >= 97 && first <= 122 ? first - 32 : first;
+  outer: for (let p = start; p <= limit; p++) {
+    const b = bytes[p];
+    if (b !== first && b !== firstUpper) continue;
+    for (let k = 1; k < nLen; k++) {
+      let c = bytes[p + k];
+      if (c >= 65 && c <= 90) c += 32;
+      if (c !== needleLower[k]) continue outer;
+    }
+    return true;
+  }
+  return false;
+}
+
 export function extractStrings(bytes) {
-  const text = new TextDecoder("windows-1252").decode(bytes);
   const flagged = [];
   const normal = [];
+  const initialPage = [];
   let total = 0;
   let flaggedCount = 0;
-  for (const [value] of text.matchAll(/[\x20-\x7e]{4,}/g)) {
-    const clean = value.trim();
-    if (!clean) continue;
+  const len = bytes.length;
+  let i = 0;
+  while (i + 3 < len) {
+    const b3 = bytes[i + 3];
+    if (b3 < 0x20 || b3 > 0x7e) { i += 4; continue; }
+    if (bytes[i + 2] < 0x20 || bytes[i + 2] > 0x7e) { i += 3; continue; }
+    if (bytes[i + 1] < 0x20 || bytes[i + 1] > 0x7e) { i += 2; continue; }
+    if (bytes[i] < 0x20 || bytes[i] > 0x7e) { i += 1; continue; }
+    const runStart = i;
+    i += 4;
+    while (i < len) {
+      const c = bytes[i];
+      if (c < 0x20 || c > 0x7e) break;
+      i++;
+    }
+    let s = runStart, e = i;
+    while (s < e && bytes[s] === 0x20) s++;
+    while (e > s && bytes[e - 1] === 0x20) e--;
+    if (s >= e) continue;
     total++;
-    const sample = clean.slice(0, 512);
+    const fullLen = e - s;
+    const sampleEnd = fullLen > 512 ? s + 512 : e;
+    const sample = decodeAsciiSlice(bytes, s, sampleEnd);
     const marker = INTERESTING_PATTERN.exec(sample)?.[0].toLowerCase() || null;
     if (marker) flaggedCount++;
     const bucket = marker ? flagged : normal;
     if (bucket.length < (marker ? 100 : 300)) {
-      bucket.push({ text: sample + (clean.length > sample.length ? "…" : ""), marker });
+      bucket.push({ text: fullLen > 512 ? sample + "…" : sample, marker });
+    }
+    if (initialPage.length < 100) {
+      const fullText = fullLen <= 512 ? sample : decodeAsciiSlice(bytes, s, e);
+      const pageMarker = fullLen <= 512 ? marker : (INTERESTING_PATTERN.exec(fullText)?.[0].toLowerCase() || null);
+      initialPage.push({ text: fullText, marker: pageMarker });
     }
   }
   return {
     total_extracted: total,
     flagged_count: flaggedCount,
     sample_strings: flagged.concat(normal.slice(0, 300 - flagged.length)),
+    initial_page: initialPage,
   };
 }
 
 export function searchStrings(bytes, query = "", page = 0) {
-  const text = new TextDecoder("windows-1252").decode(bytes);
   const needle = query.toLowerCase().trim();
+  const asciiNeedle = needle && /^[\x20-\x7e]+$/.test(needle)
+    ? Uint8Array.from(needle, (ch) => ch.charCodeAt(0))
+    : null;
   const items = [];
+  const startRank = page * 100;
   let total = 0;
-  for (const [value] of text.matchAll(/[\x20-\x7e]{4,}/g)) {
-    const clean = value.trim();
-    if (!clean || (needle && !clean.toLowerCase().includes(needle))) continue;
-    if (total >= page * 100 && items.length < 100) {
+  const len = bytes.length;
+  let i = 0;
+  while (i + 3 < len) {
+    const b3 = bytes[i + 3];
+    if (b3 < 0x20 || b3 > 0x7e) { i += 4; continue; }
+    if (bytes[i + 2] < 0x20 || bytes[i + 2] > 0x7e) { i += 3; continue; }
+    if (bytes[i + 1] < 0x20 || bytes[i + 1] > 0x7e) { i += 2; continue; }
+    if (bytes[i] < 0x20 || bytes[i] > 0x7e) { i += 1; continue; }
+    const runStart = i;
+    i += 4;
+    while (i < len) {
+      const c = bytes[i];
+      if (c < 0x20 || c > 0x7e) break;
+      i++;
+    }
+    let s = runStart, e = i;
+    while (s < e && bytes[s] === 0x20) s++;
+    while (e > s && bytes[e - 1] === 0x20) e--;
+    if (s >= e) continue;
+    if (needle) {
+      if (asciiNeedle) {
+        if (!asciiBytesContains(bytes, s, e, asciiNeedle)) continue;
+      } else if (!decodeAsciiSlice(bytes, s, e).toLowerCase().includes(needle)) {
+        continue;
+      }
+    }
+    if (total >= startRank && items.length < 100) {
+      const clean = decodeAsciiSlice(bytes, s, e);
       items.push({ text: clean, marker: INTERESTING_PATTERN.exec(clean)?.[0].toLowerCase() || null });
     }
     total++;
@@ -678,21 +763,23 @@ export async function inspectFile(file, onProgress = () => {}) {
     throw new Error("Image exceeds the 40 megapixel local processing limit.");
   }
 
-  let bitmap;
-  try {
-    bitmap = await createImageBitmap(file.slice(0, file.size, MIME_TYPES[format]));
-  } catch {
-    throw new Error(`This browser could not decode the selected ${format} image. The format may be unsupported or the file may be damaged.`);
-  }
-  const { width, height } = bitmap;
-  bitmap.close();
-  if (width * height > MAX_IMAGE_PIXELS) throw new Error("Image exceeds the 40 megapixel local processing limit.");
-
   const terminator = structure?.eoi_offset ?? -1;
   const metadataBytes = terminator >= 0 && (format === "JPEG" || format === "PNG")
     ? bytes.subarray(0, terminator + (format === "JPEG" ? 2 : 12))
     : bytes;
-  const { tags, thumbnailBlob } = await readMetadata(metadataBytes, format, format === "WEBP" ? structure : null);
+
+  const bitmapPromise = createImageBitmap(file.slice(0, file.size, MIME_TYPES[format])).catch(() => {
+    throw new Error(`This browser could not decode the selected ${format} image. The format may be unsupported or the file may be damaged.`);
+  });
+  const [{ width, height }, { tags, thumbnailBlob }] = await Promise.all([
+    bitmapPromise.then((bitmap) => {
+      const dims = { width: bitmap.width, height: bitmap.height };
+      bitmap.close();
+      return dims;
+    }),
+    readMetadata(metadataBytes, format, format === "WEBP" ? structure : null),
+  ]);
+  if (width * height > MAX_IMAGE_PIXELS) throw new Error("Image exceeds the 40 megapixel local processing limit.");
   const hashes = await digestBytes(bytes, onProgress);
   const metadata = {
     dimensions: { width, height },
@@ -713,12 +800,20 @@ export async function inspectFile(file, onProgress = () => {}) {
   return { inspection: { metadata, strings: extractStrings(bytes) }, thumbnailBlob };
 }
 
+let cachedStringsFileKey = "";
+let cachedStringsBytes = null;
+
 if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
   self.addEventListener("message", async ({ data }) => {
     try {
       if (data?.type === "search-strings") {
-        const bytes = new Uint8Array(await data.file.arrayBuffer());
-        self.postMessage({ type: "strings-result", ...searchStrings(bytes, data.query, data.page) });
+        const f = data.file;
+        const key = `${f.name || ""}:${f.size}:${f.lastModified || 0}`;
+        if (!cachedStringsBytes || cachedStringsFileKey !== key) {
+          cachedStringsBytes = new Uint8Array(await f.arrayBuffer());
+          cachedStringsFileKey = key;
+        }
+        self.postMessage({ type: "strings-result", ...searchStrings(cachedStringsBytes, data.query, data.page) });
         return;
       }
       const result = await inspectFile(data?.file, (percent) => self.postMessage({ type: "progress", percent }));

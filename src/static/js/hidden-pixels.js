@@ -49,33 +49,98 @@ export async function readHiddenPng(file) {
     const rowBytes = Math.ceil(w * channels * depth / 8), bpp = Math.max(1, Math.ceil(channels * depth / 8));
     let previous = new Uint8Array(rowBytes);
     for (let y = 0; y < h; y++) {
-      const filter = raw[offset++], row = raw.slice(offset, offset + rowBytes); offset += rowBytes;
+      const filter = raw[offset++];
+      const row = raw.subarray(offset, offset + rowBytes);
+      offset += rowBytes;
       if (filter > 4) throw new Error('Invalid PNG filter.');
-      for (let x = 0; x < row.length; x++) {
-        const a = x >= bpp ? row[x - bpp] : 0, b = previous[x], c = x >= bpp ? previous[x - bpp] : 0;
-        const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
-        row[x] = (row[x] + (filter === 1 ? a : filter === 2 ? b : filter === 3 ? Math.floor((a + b) / 2) : filter === 4 ? (pa <= pb && pa <= pc ? a : pb <= pc ? b : c) : 0)) & 255;
-      }
-      for (let x = 0; x < w; x++) {
-        const values = Array.from({ length: channels }, (_, c) => sample(row, x * channels + c));
-        let rgb, alpha = max;
-        if (type === 3) {
-          const i = values[0];
-          if (i * 3 + 2 >= palette.length) throw new Error('Invalid PNG palette index.');
-          rgb = [palette[i * 3], palette[i * 3 + 1], palette[i * 3 + 2]];
-          alpha = transparency?.[i] ?? 255;
-        } else if (type === 0 || type === 4) {
-          rgb = Array(3).fill(scale(values[0]));
-          if (type === 4) alpha = values[1];
-          else if (transparency && values[0] === transparent(0)) alpha = 0;
-        } else {
-          rgb = values.slice(0, 3).map(scale);
-          if (type === 6) alpha = values[3];
-          else if (transparency && values.slice(0, 3).every((value, i) => value === transparent(i * 2))) alpha = 0;
+      if (filter === 1) {
+        for (let x = bpp; x < rowBytes; x++) row[x] = (row[x] + row[x - bpp]) & 255;
+      } else if (filter === 2) {
+        for (let x = 0; x < rowBytes; x++) row[x] = (row[x] + previous[x]) & 255;
+      } else if (filter === 3) {
+        for (let x = 0; x < bpp; x++) row[x] = (row[x] + (previous[x] >> 1)) & 255;
+        for (let x = bpp; x < rowBytes; x++) row[x] = (row[x] + ((row[x - bpp] + previous[x]) >> 1)) & 255;
+      } else if (filter === 4) {
+        for (let x = 0; x < bpp; x++) row[x] = (row[x] + previous[x]) & 255;
+        for (let x = bpp; x < rowBytes; x++) {
+          const a = row[x - bpp], b = previous[x], c = previous[x - bpp];
+          const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+          row[x] = (row[x] + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
         }
-        const out = ((y0 + y * dy) * width + x0 + x * dx) * 4;
-        if (alpha < (type === 3 ? 255 : max)) { result.set(rgb, out); count++; }
-        result[out + 3] = 255;
+      }
+      const rowOutBase = (y0 + y * dy) * width + x0;
+      const stepOut = dx * 4;
+      let out = rowOutBase * 4;
+      if (depth === 8 && type === 6) {
+        for (let x = 0, s = 0; x < w; x++, s += 4, out += stepOut) {
+          if (row[s + 3] < 255) {
+            result[out] = row[s];
+            result[out + 1] = row[s + 1];
+            result[out + 2] = row[s + 2];
+            count++;
+          }
+          result[out + 3] = 255;
+        }
+      } else if (depth === 8 && type === 2) {
+        const hasTrns = Boolean(transparency);
+        const tr0 = hasTrns ? transparent(0) : -1;
+        const tr1 = hasTrns ? transparent(2) : -1;
+        const tr2 = hasTrns ? transparent(4) : -1;
+        for (let x = 0, s = 0; x < w; x++, s += 3, out += stepOut) {
+          if (hasTrns && row[s] === tr0 && row[s + 1] === tr1 && row[s + 2] === tr2) {
+            result[out] = row[s];
+            result[out + 1] = row[s + 1];
+            result[out + 2] = row[s + 2];
+            count++;
+          }
+          result[out + 3] = 255;
+        }
+      } else if (depth === 8 && type === 4) {
+        for (let x = 0, s = 0; x < w; x++, s += 2, out += stepOut) {
+          if (row[s + 1] < 255) {
+            const g = row[s];
+            result[out] = g;
+            result[out + 1] = g;
+            result[out + 2] = g;
+            count++;
+          }
+          result[out + 3] = 255;
+        }
+      } else {
+        for (let x = 0; x < w; x++, out += stepOut) {
+          const base = x * channels;
+          if (type === 3) {
+            const i = sample(row, base);
+            if (i * 3 + 2 >= palette.length) throw new Error('Invalid PNG palette index.');
+            const alpha = transparency?.[i] ?? 255;
+            if (alpha < 255) {
+              result[out] = palette[i * 3];
+              result[out + 1] = palette[i * 3 + 1];
+              result[out + 2] = palette[i * 3 + 2];
+              count++;
+            }
+          } else if (type === 0 || type === 4) {
+            const v0 = sample(row, base);
+            const alpha = type === 4 ? sample(row, base + 1) : (transparency && v0 === transparent(0) ? 0 : max);
+            if (alpha < max) {
+              const g = scale(v0);
+              result[out] = g;
+              result[out + 1] = g;
+              result[out + 2] = g;
+              count++;
+            }
+          } else {
+            const v0 = sample(row, base), v1 = sample(row, base + 1), v2 = sample(row, base + 2);
+            const alpha = type === 6 ? sample(row, base + 3) : (transparency && v0 === transparent(0) && v1 === transparent(2) && v2 === transparent(4) ? 0 : max);
+            if (alpha < max) {
+              result[out] = scale(v0);
+              result[out + 1] = scale(v1);
+              result[out + 2] = scale(v2);
+              count++;
+            }
+          }
+          result[out + 3] = 255;
+        }
       }
       previous = row;
     }

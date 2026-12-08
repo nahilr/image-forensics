@@ -86,9 +86,8 @@ export async function listLocalImages() {
   const records = await withStores([IMAGE_STORE], "readonly", (transaction) => transaction.objectStore(IMAGE_STORE).getAll());
   // getAll starts in primary-key order, which also breaks ties between older records.
   records.sort((left, right) => (left.createdAt ?? 0) - (right.createdAt ?? 0) || (left.order ?? 0) - (right.order ?? 0));
-  const items = [];
   const refreshed = [];
-  for (const record of records) {
+  const items = await Promise.all(records.map(async (record) => {
     const file = new File([record.file], record.name, {
       type: record.file.type,
       lastModified: record.lastModified ?? 0,
@@ -105,7 +104,7 @@ export async function listLocalImages() {
       }
     }
     const preview = file.slice(0, file.size, inspection.metadata?.mime_type || file.type);
-    items.push({
+    return {
       id: record.id,
       filename: record.name,
       file,
@@ -113,8 +112,8 @@ export async function listLocalImages() {
       role: record.role,
       inspection,
       createdAt: record.createdAt ?? 0,
-    });
-  }
+    };
+  }));
   if (refreshed.length) {
     try {
       await withStores([IMAGE_STORE], "readwrite", (transaction) => {

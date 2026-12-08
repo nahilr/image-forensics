@@ -79,7 +79,7 @@ function imageBytes(image) {
   return mime ? image.file.slice(0, image.file.size, mime) : image.file;
 }
 
-function runWorker(key, image, references, signal, options) {
+function runWorker(key, image, references, signal, options, extra = {}) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const id = crypto.randomUUID();
@@ -112,6 +112,7 @@ function runWorker(key, image, references, signal, options) {
         options,
         references: pairwise ? [] : references.map(imageBytes),
         referenceFile: pairwise ? imageBytes(references[0]) : null,
+        ...extra,
       });
     } catch (error) {
       finish(reject, error);
@@ -179,13 +180,20 @@ function compareLuminance(a, b) {
 }
 
 async function compareThumbnail(image, signal) {
-  const thumbnail = await createImageBitmap(image.inspection.thumbnailBlob);
-  let primary;
+  if (typeof Worker !== "undefined") {
+    const output = await runWorker("compare-thumbnail", image, [], signal, undefined, {
+      thumbnailBlob: image.inspection.thumbnailBlob,
+    });
+    return output.comparison;
+  }
+  const [thumbnail, primary] = await Promise.all([
+    createImageBitmap(image.inspection.thumbnailBlob),
+    createImageBitmap(imageBytes(image)),
+  ]);
   try {
     signal.throwIfAborted();
-    primary = await createImageBitmap(imageBytes(image));
-    signal.throwIfAborted();
     const aspect = primary.width / primary.height;
+    const primaryCache = new Map();
     let best;
     for (const angle of [0, 90, 180, 270]) {
       const swap = angle % 180 !== 0;
@@ -195,13 +203,26 @@ async function compareThumbnail(image, signal) {
       const scale = Math.min(1, 256 / Math.max(width, height));
       const w = Math.max(1, Math.round(width * scale));
       const h = Math.max(1, Math.round(height * scale));
-      const main = thumbnailCanvas(primary, 0, false, w, h);
-      const pixels = main.getContext("2d").getImageData(0, 0, w, h).data;
+      const dimKey = `${w}x${h}`;
+      let mainEntry = primaryCache.get(dimKey);
+      if (!mainEntry) {
+        const main = thumbnailCanvas(primary, 0, false, w, h);
+        const pixels = main.getContext("2d").getImageData(0, 0, w, h).data;
+        mainEntry = { main, pixels };
+        primaryCache.set(dimKey, mainEntry);
+      }
       for (const mirrored of [false, true]) {
         const thumb = thumbnailCanvas(thumbnail, angle, mirrored, w, h);
-        const metrics = compareLuminance(thumb.getContext("2d").getImageData(0, 0, w, h).data, pixels);
+        const thumbImg = thumb.getContext("2d").getImageData(0, 0, w, h);
+        const metrics = compareLuminance(thumbImg.data, mainEntry.pixels);
         if (!best || (metrics.correlation ?? -2) > (best.metrics.correlation ?? -2)) {
-          best = { thumbnail: thumb, primary: main, metrics: { ...metrics, rotation_degrees: angle, mirrored } };
+          best = {
+            thumbnail: thumb,
+            primary: mainEntry.main,
+            thumbImg,
+            primaryPixels: mainEntry.pixels,
+            metrics: { ...metrics, rotation_degrees: angle, mirrored },
+          };
         }
       }
     }
@@ -211,15 +232,21 @@ async function compareThumbnail(image, signal) {
     const ctx = proof.getContext("2d");
     ctx.drawImage(best.thumbnail, 0, 0);
     ctx.drawImage(best.primary, width + 8, 0);
-    const thumbnailPixels = best.thumbnail.getContext("2d").getImageData(0, 0, width, height);
-    const primaryPixels = best.primary.getContext("2d").getImageData(0, 0, width, height);
-    for (let i = 0; i < thumbnailPixels.data.length; i += 4) {
-      for (let channel = 0; channel < 3; channel++) thumbnailPixels.data[i + channel] = Math.abs(thumbnailPixels.data[i + channel] - primaryPixels.data[i + channel]);
-      thumbnailPixels.data[i + 3] = 255;
+    const tp = best.thumbImg.data;
+    const pp = best.primaryPixels;
+    for (let i = 0; i < tp.length; i += 4) {
+      tp[i] = Math.abs(tp[i] - pp[i]);
+      tp[i + 1] = Math.abs(tp[i + 1] - pp[i + 1]);
+      tp[i + 2] = Math.abs(tp[i + 2] - pp[i + 2]);
+      tp[i + 3] = 255;
     }
     const difference = new OffscreenCanvas(width, height);
-    difference.getContext("2d").putImageData(thumbnailPixels, 0, 0);
-    return { metrics: best.metrics, blob: await proof.convertToBlob({ type: "image/png" }), difference: await difference.convertToBlob({ type: "image/png" }) };
+    difference.getContext("2d").putImageData(best.thumbImg, 0, 0);
+    const [blob, diffBlob] = await Promise.all([
+      proof.convertToBlob({ type: "image/png" }),
+      difference.convertToBlob({ type: "image/png" }),
+    ]);
+    return { metrics: best.metrics, blob, difference: diffBlob };
   } finally {
     thumbnail.close();
     primary?.close();
