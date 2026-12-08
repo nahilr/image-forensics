@@ -70,8 +70,9 @@ sequenceDiagram
 1. **Intake.** `importImages` de-duplicates by filename and role within the case and rejects files that fail inspection. Files over 50 MiB or 40 megapixels are refused.
 2. **Inspection.** The inspector reads the whole file into memory, identifies the format from bytes (not the extension), parses structure, extracts metadata from the primary image region, then hashes the original bytes in 1 MiB chunks with progress events.
 3. **Persistence.** Records keep the `File`, inspection result, role, order, and timestamps. If the stored inspection version differs from `INSPECTION_VERSION`, the file is re-inspected on restore.
-4. **Analysis.** Each tool runs in isolation. The orchestrator converts raw metrics into `findings`, `limitations`, `observations`, and `evidence_files`.
-5. **Reporting.** `buildReport` strips object URLs, summarises completed/unavailable/failed tools, and emits Markdown and JSON.
+4. **Analysis.** Each tool runs in isolation. The orchestrator converts raw metrics into `findings`, `limitations`, `observations`, and `evidence_files`. Every evidence output carries an `id`, `name`, `label`, `category`, `kind`, `description`, and `comparable` flag; unavailable checks stay in the list with an `unavailableReason` so the UI can explain what was skipped.
+5. **Presentation.** `groupEvidenceFiles` orders outputs into canonical categories. The workspace renders one summary strip and one labelled gallery per category, the findings sidebar reuses the same grouping in compact form, and `state.outputFilters` drives the statistical output switcher.
+6. **Reporting.** `buildReport` strips object URLs, groups outputs by category and description, summarises completed/unavailable/failed tools, and emits Markdown and JSON.
 
 ## Case model
 
@@ -125,8 +126,8 @@ flowchart LR
 
 ## Security and privacy boundaries
 
-- No file content is transmitted. There is no fetch of user data anywhere in `src/static/js`.
+- Local files are processed on-device. A user-initiated URL import fetches the image directly from its host without credentials or a referrer; the host must allow cross-origin access.
 - Evidence images are `blob:` URLs owned by the page and revoked when a case result is released.
 - Reports deliberately omit object URLs; they contain names, labels, metrics, findings, and hashes only.
 - Metadata can be forged. The application reports declarations and structure and never treats either as proof.
-- The only outbound interaction is a user-initiated navigation to OpenStreetMap with parsed coordinates; it is not an automatic request.
+- External navigation to OpenStreetMap is user-initiated. C2PA reading does not fetch remote manifests or certificate status.

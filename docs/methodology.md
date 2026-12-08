@@ -81,7 +81,7 @@ Both deliberately omit object URLs and never include an authenticity score. Evid
 
 ### What the automated suite covers
 
-The `npm test` suite (26 tests) asserts exact behaviour on controlled inputs:
+The `npm test` suite (28 tests) asserts exact behaviour on controlled inputs:
 
 - JPEG primary-EOI handling, embedded JPEG in APP1, progressive scan markers, invalid quantization data, C2PA segment ordering, PNG chunk/CRC/IEND rules.
 - Metadata separation: source dimensions, orientation, thumbnail orientation, offset-aware UTC conversion, and GPS parsing on a generated fixture.

@@ -6,8 +6,8 @@ A privacy-first, browser-only workspace for inspecting images and recording what
 
 | Area | Capability |
 | --- | --- |
-| Case workspace | Add a target, comparison images, and noise references; keep the case in IndexedDB; collect review flags; export Markdown and JSON reports. |
-| File inspection | Signature-based format detection, JPEG/PNG structure parsing, EXIF/XMP/IPTC metadata, embedded thumbnail comparison, printable strings, MD5/SHA-1/SHA-256 digests, C2PA container detection. |
+| Case workspace | Add a target, comparison images, and noise references; keep the case in IndexedDB; collect review flags; export Markdown, JSON, a portable HTML report with the original image, or share a short report link. |
+| File inspection | Signature-based format detection, JPEG/PNG structure parsing, EXIF/XMP/IPTC metadata, embedded thumbnail comparison, searchable printable strings, MD5/SHA-1/SHA-256 digests, and local C2PA claim reading. |
 | Pixel tools | Forensic magnifier with pixel readout, level sweep, luminance gradient, median-filter noise residual, error level analysis. |
 | Statistical engine | Channel distributions and moments, 2D FFT spectrum, PCA color decomposition, JPEG 8×8 block-artifact grid, JPEG ghost sweep, LSB pairs-of-values test. |
 | Matching | Spatial copy-move candidates, ORB feature matching and affine checks, pairwise ORB matching with RANSAC homography. |
@@ -23,7 +23,7 @@ Requires Node.js `^20.19.0` or `>=22.12.0` (the Vite 8 requirement).
 ```sh
 npm ci
 npm run dev        # local development server
-npm test           # regression suite, 26 tests
+npm test           # regression suite, 28 tests
 npm run build      # static build + generated service worker
 npm run preview    # serve the production build locally
 ```
@@ -41,7 +41,10 @@ Configuration lives in [`wrangler.jsonc`](wrangler.jsonc); the deploy publishes 
 
 - Image bytes, derived pixels, and results stay in the browser tab and in the local IndexedDB case store.
 - Analysis workers are loaded from the same origin and receive only the files you select.
-- The only external navigation is the optional OpenStreetMap link shown next to parsed coordinates.
+- Optional URL import contacts the image host directly; the host must permit cross-origin access. The optional OpenStreetMap link navigates to an external service.
+- C2PA reading disables remote manifest and certificate-status fetching. Optional local PEM trust anchors enable signer trust checks against the investigator's chosen policy.
+- Report links contain the report text in the URL fragment, including filenames and findings; anyone with the link can read or alter it. Links do not contain image or evidence files and may appear in browser history or sync.
+- Portable HTML reports include the original image (including metadata), available derived evidence images and report. Unavailable outputs are labeled. Anyone with a copy can read or alter it; large images produce large reports.
 - There are no analytics, accounts, cookies, or server calls in the application code.
 
 ## Bounded processing
@@ -49,7 +52,7 @@ Configuration lives in [`wrangler.jsonc`](wrangler.jsonc); the deploy publishes 
 - 50 MiB maximum file size and 40 megapixels maximum decoded image.
 - Analysis runs on downscaled copies (900–1800 px longest side) except where native pixels are required; original bytes are always hashed in full.
 - A single analysis run is limited to 90 seconds and is aborted when the active target changes.
-- The OpenCV.js worker is about 15.6 MB uncompressed, so the first offline install needs bandwidth and storage.
+- The OpenCV.js worker is about 15.6 MB and the C2PA WebAssembly module about 9 MB uncompressed, so the first offline install needs bandwidth and storage.
 
 ## Documentation
 

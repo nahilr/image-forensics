@@ -29,10 +29,13 @@ For ISO-BMFF files the box length is validated (`≥16`, within the buffer, mult
 - Fill bytes (`FF`) and entropy-coded scan data are skipped correctly; restart markers and `FF 00` stuffing are handled.
 - The **primary EOI** (`FF D9`) ends the walk. Everything after it is counted as `trailing_bytes` and classified when it starts with a known signature: ZIP, RAR, 7-Zip, PDF, another JPEG, or all-zero padding.
 - **Quantization tables** (`FF DB`) are read in zig-zag order. A table that is redefined with different values disables the quality estimate for that table id.
+- Marker offsets, JPEG comments, and table values are visible in the metadata view. To bound storage, marker display retains at most 4096 entries; comments retain at most 100 entries and 4096 bytes each. Tables 0 and 1 are classified by exact match to the standard IJG luminance and chrominance tables. Exact pairs matching [Pillow's Photoshop-equivalent JPEG presets](https://pillow.readthedocs.io/en/stable/reference/JpegPresets.html) are separately identified; other software can use these tables, so a match does not identify the encoder. The limited reference set does not cover every Photoshop version or quality. Redefined tables remain indeterminate. Reference data and its license are credited in [pillow-license.txt](pillow-license.txt).
 - **Quality** (`qualityFromTable`) compares the table against the IJG standard table scaled for every quality 1–100, using `floor(5000/Q)` below 50 and `200 − 2Q` at or above 50, clamped to 1…255 (8-bit) or 1…32767 (16-bit). A value is reported only when exactly one quality matches; custom tables return `null`.
 - **Frame dimensions** come from the first SOF marker.
 - **MPF** is noted when an `FF E2` segment starts with `MPF\0`, because multi-picture JPEG legitimately carries auxiliary images after the first EOI.
 - **C2PA** is detected from `FF EB` APP11 JUMBF segments: a `jumb`/`jumd` description with the C2PA UUID and `c2pa` label, followed by strictly ordered continuations of the same instance and declared length. `c2pa_present` is true only when exactly one complete store is assembled. Signatures and claims are **not** verified.
+
+The separate on-demand C2PA reader displays embedded claims using the Content Authenticity Initiative SDK. Remote manifests and OCSP are disabled. Signer trust is checked only if the user supplies a local PEM trust-anchor file, and then only against that policy; revocation is not checked. Signature validation does not establish that a claim is true.
 - Malformed lengths, unexpected markers, and a missing EOI produce `structure_warning` instead of a partial guess.
 
 ### 1.3 PNG structure
@@ -63,7 +66,7 @@ Derived fields:
 
 ### 1.6 Strings
 
-The raw bytes are decoded as Windows-1252 and scanned for printable ASCII runs of at least four characters. Every run is counted; up to 100 runs mentioning forensics-relevant terms (`photoshop`, `lightroom`, `canva`, `snapseed`, GPS, camera vendors, `midjourney`, `dall-e`, `stable diffusion`, `firefly`, `c2pa`, `synthid`, and similar) are retained first, then up to 300 total. Each sample is capped at 512 characters.
+The raw bytes are decoded as Windows-1252 and scanned for printable ASCII runs of at least four characters. The stored inspection retains up to 300 short samples for reports. The strings table searches the complete original file in a worker and displays results in pages of 100, including runs beyond those samples. Search includes the full contents of each run. Long runs display their first 4096 characters and provide a download of the full string. Recognized terms such as `photoshop`, `lightroom`, `c2pa`, and `synthid` are marked as leads, not evidence of manipulation.
 
 ### 1.7 Digests
 
@@ -87,7 +90,7 @@ When IFD1 contains a thumbnail, it is compared with the decoded primary image:
 3. Both images are drawn to the same canvas no larger than 256 px on the long side.
 4. Luminance correlation and mean absolute difference are computed over all pixels. Correlation is `null` when either variance is below 4 (low-contrast content).
 
-A correlation below **0.75** raises the `thumbnail_difference` observation. Cropping, camera preview pipelines, and edited metadata can all lower it.
+The viewer blends the aligned thumbnail over the primary image with adjustable opacity and also presents an absolute RGB difference image. Alignment tests only rotations and mirroring; it does not compensate for cropping. A correlation below **0.75** raises the `thumbnail_difference` observation. Cropping, camera preview pipelines, and edited metadata can all lower it.
 
 ## 3. Interactive pixel tools
 
@@ -100,6 +103,12 @@ These run on the main thread against the displayed canvas.
 | Luminance gradient | Central differences of luma, encoded as a surface normal (`128 − 127·dx/n`, `128 − 127·dy/n`, `128 + 127/n`). Edge pixels reuse the nearest neighbour so borders are not invented. |
 | Noise residual | Separable 3×3 median filter, then `abs(original − filtered) × amplitude`, with optional equalisation and alpha preservation. |
 | ELA preview | Canvas JPEG re-encode at the chosen quality, decode, per-channel absolute difference, gain applied for display. Fails explicitly if the browser does not return a JPEG. |
+
+Level sweep, luminance gradient, noise, and ELA previews provide an opacity control that blends the displayed analysis with the decoded source. Captured ELA evidence includes the visible blend.
+
+The on-demand hidden-pixel view decodes PNG scanlines in a worker, including Adam7 interlacing, palette and grayscale transparency, and 16-bit color; stored RGB beneath partly or fully transparent pixels is shown at 8-bit display precision. For baseline JPEGs with an interleaved scan, the worker expands the frame to whole MCU boundaries before browser decoding and shows pixels beyond the original frame; progressive and non-interleaved JPEG scans are not supported. JPEG edge values are decoder-dependent and may simply reflect encoder padding.
+
+The ICC comparison extracts JPEG APP2, PNG iCCP or WebP ICCP profiles up to 4 MiB, then uses LittleCMS to convert RGB samples from the embedded profile to sRGB using relative colorimetric intent. It displays browser-decoded unconverted RGB, converted RGB, and an eightfold amplified difference, on a preview no larger than 1000 px per side. Non-RGB profiles are rejected because browser-decoded RGB cannot represent their original channel values. Browser decoding, downscaling and alpha premultiplication can alter the samples; this is not an exact simulation of any particular application, monitor or color-management settings.
 
 ## 4. Statistical engine
 
@@ -128,6 +137,7 @@ The engine samples the decoded image (longest side ≤1600 px). For JPEG and 8-b
 - Solves it with a cyclic Jacobi eigen-decomposition.
 - The smallest-variance eigenvector is PC3, the "noise" colour direction.
 - PC3 values are stretched between the 0.5th and 99.5th percentiles and rendered as greyscale.
+- The interactive PCA preview can choose PC1–PC3, projection, component, residual difference, or distance to the selected component; optionally it linearizes sRGB and inverts the display. Projection and distance can use percentile auto-contrast or no enhancement. Linearized values are displayed in linear space.
 - Metrics report eigenvalues, variance percentages, eigenvectors, and mean RGB.
 
 ### 4.4 JPEG 8×8 block-artifact grid (BAG)
@@ -162,12 +172,12 @@ The engine samples the decoded image (longest side ≤1600 px). For JPEG and 8-b
 
 - Analysis copy at longest side ≤900 px.
 - 16×16 blocks sampled every 4 px.
-- Each block gets a 4×4 cell signature normalised around the block mean and rounded; blocks with variance <45 are skipped, and blocks with cell variance ≥20 are also queued for approximate matching.
+- Each block gets a 4×4 cell signature normalised around the block mean and rounded; blocks with variance below the adjustable minimum (default 45) are skipped, and blocks with cell variance ≥20 are also queued for approximate matching.
 - **Exact matches** are found with a double rolling hash (8×8 window, row base 257, column base 263) over every pixel, so translations off the 4 px grid are still found. Anchor lists longer than 12 are treated as texture and skipped.
 - **Approximate matches** compare the next eight signatures in sorted order; total signature difference must be ≤4.
-- Minimum displacement is **28 px**. Accepted mean absolute difference is **≤0.5** for exact and **≤7** after removing a constant brightness bias for approximate matches.
-- Matches are grouped by displacement vector. A group needs **≥16** matches; its largest connected region is retained.
-- Up to six clusters are reported; `coherent_candidate` is true when the leading cluster has **≥30** pairs. The overlay colours each cluster and covers both source and target blocks.
+- Minimum displacement is **28 px**. Accepted mean absolute difference is **≤0.5** for exact and **≤7** by default after removing a constant brightness bias for approximate matches; the maximum is adjustable.
+- Matches are grouped by displacement vector. A group needs **≥16** matches by default; the minimum is adjustable and its largest connected region is retained.
+- Settings affect the spatial pass only; the signature prefilter, exact matching and ORB fallback retain their own fixed thresholds. Up to six clusters are reported; `coherent_candidate` is true when the leading cluster has **≥30** pairs. The overlay colours each cluster and covers both source and target blocks.
 
 ### 5.2 ORB feature fallback
 
@@ -228,7 +238,7 @@ This is reported as `repeated_features`; the code does not claim which copy, if 
 | LSB pair minimum | 10 samples per pair | Statistics |
 | Copy-move block / step | 16 px / 4 px | Copy-move |
 | Copy-move min displacement | 28 px | Copy-move |
-| Copy-move group / flag | ≥ 16 / ≥ 30 pairs | Copy-move |
+| Copy-move group / flag | ≥ 16 by default / ≥ 30 pairs | Copy-move |
 | ORB self-match ratio | 0.75 | Copy-move fallback |
 | Affine useful | ≥ 26 inliers, ≥ 0.6 ratio, ≥ 3% footprint | Copy-move fallback |
 | Pairwise ratio / homography | 0.75 / 4 px RANSAC | Pairwise |

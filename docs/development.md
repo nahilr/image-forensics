@@ -64,7 +64,7 @@ Tests use the built-in `node:test` runner and run without a browser:
 - **Canvas tests** call `ForensicCanvasEngine` methods on typed arrays, covering transparency, single-row/single-column boundaries, and encoder failure.
 - **Workflow tests** stub `Worker` to verify abort, timeout, and error isolation; exercise reference selection and report sanitisation; and run the service-worker generator twice to prove the cache revision tracks content.
 
-There is one fixture, `tests/fixtures/forensic-target.jpg` (1200×900, JPEG Q75, orientation 6, fake GPS, embedded thumbnail). It is generated content, so tests do not depend on personal photos or external downloads.
+The fixtures are `tests/fixtures/forensic-target.jpg` (1200×900, JPEG Q75, orientation 6, fake GPS, embedded thumbnail) and `tests/fixtures/srgb.icc` (a generated sRGB profile). Both are generated content, so tests do not depend on personal photos or external downloads.
 
 When changing an algorithm, update or add a test that fails on the old behaviour. Parser changes need a hand-built byte stream; pixel changes need a deterministic synthetic image.
 
@@ -72,10 +72,11 @@ When changing an algorithm, update or add a test that fails on the old behaviour
 
 A new analysis tool touches four places.
 
-1. **Worker** — add a function to `local-analysis.worker.js` (or the keypoint worker for OpenCV work) and a branch in its `message` handler. Return `{ metrics, blob }`, `{ metrics, evidence }`, or `{ metrics: { available: false, reason } }`. Never throw for an expected precondition; return `unavailable(reason)`.
+1. **Worker** — add a function to `local-analysis.worker.js` (or the keypoint worker for OpenCV work) and a branch in its `message` handler. Return `{ metrics, blob }`, `{ metrics, evidence }`, `{ metrics, evidence_files }`, or `{ metrics: { available: false, reason } }`. Never throw for an expected precondition; return `unavailable(reason)`.
 2. **Orchestration** — add the key to `moduleLabels` in `local-mode.js`, handle it in `analyzeModule`, and describe it in `describeWorkerResult` or a dedicated `describe*` function. Push human-readable `findings`, honest `limitations`, and `observations` only for thresholds that deserve review.
-3. **UI** — add a tab/panel in `index.html`, a renderer in `app.js`, and include the key in `automaticKeys` if it belongs to the default suite. Evidence galleries are keyed by tool name.
-4. **Tests** — add a deterministic case in `tests/analysis.test.js`, including the unavailable path.
+3. **Evidence outputs** — create files through the `evidence()` helper so each one carries a `category`, `kind`, `description`, and optional `unavailableReason`. Use a category from `evidenceCategoryOrder` so grouped galleries, the sidebar and the report stay in the same order. Add multi-output workers to `evidence_files` instead of a single `blob`.
+4. **UI** — add a tab/panel in `index.html`, a renderer in `app.js`, and include the key in `automaticKeys` if it belongs to the default suite. Evidence galleries are keyed by tool name and rendered by `renderEvidenceGroups`; do not hand-build gallery markup.
+5. **Tests** — add a deterministic case in `tests/analysis.test.js`, including the unavailable path; add report/grouping assertions in `tests/workflow.test.js` when outputs gain new metadata.
 
 Checklist for a new tool:
 
@@ -92,7 +93,7 @@ Checklist for a new tool:
 - Prefer `null` over `0` for undefined measurements, and return reasons instead of silently skipping.
 - Keep the main thread responsive: worker calls are asynchronous and abortable through `AbortSignal`.
 - Pass files through `imageBytes()` so the declared MIME matches the detected content type.
-- Do not add network calls or third-party uploads. The privacy model is part of the product.
+- Keep image processing local. Any network access must be user-initiated and disclosed; never silently upload files.
 - Keep thresholds as named literals near their algorithm, and document any change in [algorithms.md](algorithms.md).
 
 ## Service worker generation
