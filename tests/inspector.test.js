@@ -204,7 +204,7 @@ test("file inspection hashes the original bytes and uses content type rather tha
   assert.equal(inspection.metadata.format, "JPEG");
   assert.equal(inspection.metadata.mime_type, "image/jpeg");
   assert.equal(inspection.metadata.declared_mime_type, "image/png");
-  assert.equal(inspection.metadata.hashes.sha256, "3a4591c672f5ed4dfee98e864d89cef192c1c351eab91de8abe4ee2d5a4b7433");
+  assert.equal(inspection.metadata.hashes.sha256, "28f207ed977ef06c05c4aa17d57100493e14be36924159fe6f9126a2cb8706b2");
   assert.deepEqual(inspection.metadata.dimensions, { width: 400, height: 300 });
   assert.deepEqual(progress, [100]);
   await assert.rejects(inspectFile(new File(["<svg/>"], "fake.jpg")), /supported raster image signature/);
@@ -219,9 +219,14 @@ test("source EXIF dimensions, orientation, time offset and GPS are kept distinct
   const { inspection: { metadata }, thumbnailBlob } = await inspectFile(new File([await readFile(url)], "forensic-target.jpg"));
   assert.equal(metadata.orientation, 6);
   assert.equal(metadata.thumbnail_orientation, null);
+  assert.equal(metadata.camera, "Synthetic ForensicCam M1");
+  assert.equal(metadata.software, "Synthetic Studio 2.0");
   assert.equal(metadata.date_original, "2024:02:10 18:02:46");
   assert.equal(metadata.capture_time_utc, "2024-02-10T12:32:46.000Z");
   assert.equal(metadata.gps.formatted, "48.858400, 2.294500");
   assert.equal(metadata.thumbnail_present, true);
   assert.equal(thumbnailBlob.size, 3969);
+  assert.equal(metadata.c2pa_present, true);
+  assert.equal(metadata.ai_provenance.length, 1);
+  assert.equal(metadata.jpeg_structure.comments.length, 1);
 });

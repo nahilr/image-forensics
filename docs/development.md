@@ -64,7 +64,7 @@ Tests use the built-in `node:test` runner and run without a browser:
 - **Canvas tests** call `ForensicCanvasEngine` methods on typed arrays, covering transparency, single-row/single-column boundaries, and encoder failure.
 - **Workflow tests** stub `Worker` to verify abort, timeout, and error isolation; exercise reference selection and report sanitisation; and run the service-worker generator twice to prove the cache revision tracks content.
 
-The fixtures are `tests/fixtures/forensic-target.jpg` (1200×900, JPEG Q75, orientation 6, fake GPS, embedded thumbnail) and `tests/fixtures/srgb.icc` (a generated sRGB profile). Both are generated content, so tests do not depend on personal photos or external downloads.
+The fixtures are `tests/fixtures/forensic-target.jpg` (1200×900, baseline JPEG Q75, orientation 6, synthetic camera/software EXIF, XMP, IPTC, synthetic composite provenance tag, embedded sRGB ICC profile, JPEG comment, fake GPS, capture time offset, differing embedded thumbnail, signed C2PA manifest store, plus spatial/ORB copy-move, BAG phase variation, and shadow-vector regions), `tests/fixtures/c2pa-test-anchor.pem` (matching test CA trust anchor), and `tests/fixtures/srgb.icc` (a generated sRGB profile). All are generated content, so tests do not depend on personal photos or external downloads.
 
 When changing an algorithm, update or add a test that fails on the old behaviour. Parser changes need a hand-built byte stream; pixel changes need a deterministic synthetic image.
 
