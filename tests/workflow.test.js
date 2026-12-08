@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { analyzeModule, buildReport, matchingResidualReferences } from "../src/static/js/local-mode.js";
+import { analyzeModule, buildReport, groupEvidenceFiles, matchingResidualReferences } from "../src/static/js/local-mode.js";
 
 const exec = promisify(execFile);
 function image(id, hash = id, width = 50, height = 40, role = "prnu") {
@@ -43,6 +43,59 @@ test("reports preserve observations and unavailable outcomes without browser obj
   assert.deepEqual(report.analyses.metadata.evidence_files, [{ name: "proof.png", label: "Thumbnail" }]);
   assert.doesNotMatch(JSON.stringify(report), /blob:|score|verdict/i);
   assert.doesNotMatch(markdown, /\n# fake heading/);
+});
+
+test("grouped evidence follows the canonical category order and lists unavailable outputs last", () => {
+  const groups = groupEvidenceFiles([
+    { name: "lsb.png", label: "LSB", category: "Bit-Plane Analysis", url: "blob:x" },
+    { name: "fft.png", label: "FFT", category: "Frequency Analysis", url: "blob:x" },
+    { name: "bag-flat.png", label: "A grid", category: "Compression Grid", url: null, unavailableReason: "JPEG only" },
+    { name: "bag.png", label: "B grid", category: "Compression Grid", url: "blob:x" },
+    { name: "pca.png", label: "PCA", category: "Color Decomposition", url: "blob:x" },
+  ]);
+  assert.deepEqual(groups.map(({ category }) => category), [
+    "Frequency Analysis", "Color Decomposition", "Compression Grid", "Bit-Plane Analysis",
+  ]);
+  assert.deepEqual(groups[2].files.map(({ label }) => label), ["B grid", "A grid"]);
+});
+
+test("the report keeps output metadata and groups it in the Markdown summary", () => {
+  const target = image("grouped");
+  const statistical = {
+    key: "statistical",
+    label: "Image statistics",
+    status: "complete",
+    findings: [],
+    limitations: [],
+    observations: [],
+    references: [],
+    evidence_files: [
+      {
+        name: "fft.png", label: "FFT", category: "Frequency Analysis", kind: "spectrum",
+        description: "Global frequency spectrum.", url: "blob:local-only", comparable: false,
+      },
+      {
+        name: "lsb.png", label: "LSB", category: "Bit-Plane Analysis", kind: "bitplane",
+        description: "Least-significant-bit planes.", url: null, comparable: false,
+        unavailableReason: "Requires an 8-bit truecolor PNG.",
+      },
+    ],
+  };
+  const { report, summary_md: markdown } = buildReport(target, { statistical });
+  assert.deepEqual(report.analyses.statistical.evidence_files, [
+    {
+      name: "fft.png", label: "FFT", category: "Frequency Analysis", kind: "spectrum",
+      description: "Global frequency spectrum.",
+    },
+    {
+      name: "lsb.png", label: "LSB", category: "Bit-Plane Analysis", kind: "bitplane",
+      description: "Least-significant-bit planes.", unavailableReason: "Requires an 8-bit truecolor PNG.",
+    },
+  ]);
+  assert.match(markdown, /#### Outputs/);
+  assert.match(markdown, /Frequency Analysis/);
+  assert.match(markdown, /unavailable: Requires an 8-bit truecolor PNG\./);
+  assert.doesNotMatch(markdown, /blob:/);
 });
 
 test("switching targets aborts the running worker and a worker error stays local to its result", async (t) => {

@@ -16,6 +16,50 @@ export const statusLabels = {
   error: "Failed",
 };
 
+// Canonical display order for grouped evidence. Tools that emit several maps
+// read top-to-bottom in the order their checks were run.
+export const evidenceCategoryOrder = [
+  "Frequency Analysis",
+  "Color Decomposition",
+  "Compression Grid",
+  "Recompression Analysis",
+  "Bit-Plane Analysis",
+  "Metadata comparison",
+  "Recompression",
+  "Copy-move",
+  "Feature matching",
+  "Reference residuals",
+  "Shadow geometry",
+  "Evidence",
+];
+
+const evidenceCategoryRank = new Map(evidenceCategoryOrder.map((name, index) => [name, index]));
+
+// Group evidence by category for the gallery, sidebar and report. Available
+// outputs come before unavailable ones inside a group, and groups follow the
+// canonical order above.
+export function groupEvidenceFiles(files = []) {
+  const groups = new Map();
+  for (const file of files) {
+    const category = file.category || "Evidence";
+    if (!groups.has(category)) groups.set(category, []);
+    groups.get(category).push(file);
+  }
+  return [...groups.entries()]
+    .map(([category, items]) => ({
+      category,
+      files: items.slice().sort((a, b) =>
+        Number(Boolean(a.unavailableReason)) - Number(Boolean(b.unavailableReason)) ||
+        String(a.label || a.name).localeCompare(String(b.label || b.name))
+      ),
+    }))
+    .sort((a, b) =>
+      (evidenceCategoryRank.get(a.category) ?? evidenceCategoryOrder.length) -
+      (evidenceCategoryRank.get(b.category) ?? evidenceCategoryOrder.length) ||
+      a.category.localeCompare(b.category)
+    );
+}
+
 export function matchingResidualReferences(target, images) {
   const dims = target?.inspection?.metadata?.dimensions;
   if (!dims) return [];
@@ -35,7 +79,7 @@ function imageBytes(image) {
   return mime ? image.file.slice(0, image.file.size, mime) : image.file;
 }
 
-function runWorker(key, image, references, signal) {
+function runWorker(key, image, references, signal, options) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const id = crypto.randomUUID();
@@ -65,6 +109,7 @@ function runWorker(key, image, references, signal) {
         key: pairwise ? "keypoint" : key,
         file: imageBytes(image),
         metadata: image.inspection?.metadata || {},
+        options,
         references: pairwise ? [] : references.map(imageBytes),
         referenceFile: pairwise ? imageBytes(references[0]) : null,
       });
@@ -74,12 +119,25 @@ function runWorker(key, image, references, signal) {
   });
 }
 
-function evidence(name, blob, label, comparable = false, category) {
-  return { name, url: URL.createObjectURL(blob), label, comparable, category };
+function evidence(name, blob, label, comparable = false, category = "Evidence", details = {}) {
+  const file = {
+    id: details.id || name,
+    name,
+    url: blob ? URL.createObjectURL(blob) : null,
+    label,
+    comparable,
+    category,
+    kind: details.kind || "map",
+    description: details.description || "",
+  };
+  if (!blob) file.unavailableReason = details.unavailableReason || "No output was produced for this source.";
+  return file;
 }
 
 export function releaseEvidence(result) {
-  for (const { url } of result?.evidence_files || []) URL.revokeObjectURL(url);
+  for (const { url } of result?.evidence_files || []) {
+    if (url) URL.revokeObjectURL(url);
+  }
 }
 
 function observation(result, id, label, description) {
@@ -153,7 +211,15 @@ async function compareThumbnail(image, signal) {
     const ctx = proof.getContext("2d");
     ctx.drawImage(best.thumbnail, 0, 0);
     ctx.drawImage(best.primary, width + 8, 0);
-    return { metrics: best.metrics, blob: await proof.convertToBlob({ type: "image/png" }) };
+    const thumbnailPixels = best.thumbnail.getContext("2d").getImageData(0, 0, width, height);
+    const primaryPixels = best.primary.getContext("2d").getImageData(0, 0, width, height);
+    for (let i = 0; i < thumbnailPixels.data.length; i += 4) {
+      for (let channel = 0; channel < 3; channel++) thumbnailPixels.data[i + channel] = Math.abs(thumbnailPixels.data[i + channel] - primaryPixels.data[i + channel]);
+      thumbnailPixels.data[i + 3] = 255;
+    }
+    const difference = new OffscreenCanvas(width, height);
+    difference.getContext("2d").putImageData(thumbnailPixels, 0, 0);
+    return { metrics: best.metrics, blob: await proof.convertToBlob({ type: "image/png" }), difference: await difference.convertToBlob({ type: "image/png" }) };
   } finally {
     thumbnail.close();
     primary?.close();
@@ -200,7 +266,19 @@ async function inspectMetadata(result, image, signal) {
       } else {
         result.metrics = { thumbnail: comparison.metrics };
         const { correlation } = comparison.metrics;
-        result.evidence_files.push(evidence("thumbnail_vs_primary.png", comparison.blob, "Embedded thumbnail (left) and primary image (right)"));
+        result.evidence_files.push(evidence(
+          "thumbnail_vs_primary.png", comparison.blob,
+          "Embedded thumbnail (left) and primary image (right)",
+          false, "Metadata comparison",
+          {
+            kind: "comparison",
+            description: "Luminance correlation between the embedded preview and the decoded image. Cropping, camera previews and editing can all affect it.",
+          },
+        ));
+        result.evidence_files.push(evidence(
+          "thumbnail_difference.png", comparison.difference, "Thumbnail and primary RGB difference",
+          false, "Metadata comparison", { kind: "difference", description: "Absolute RGB difference after resizing and orientation matching. Preview processing and cropping can cause differences." },
+        ));
         if (correlation === null) {
           result.findings.push("Thumbnail correlation is undefined for this low-contrast content.");
         } else {
@@ -252,7 +330,11 @@ function describeStatistics(result, output) {
     result.findings.push(`LSB pairs-of-values statistic: χ²/dof ${m.lsb.chi_per_dof.toFixed(2)}.`);
   }
   for (const item of output.evidence_files || []) {
-    result.evidence_files.push(evidence(item.name, item.blob, item.label, item.comparable === true, item.category));
+    result.evidence_files.push(evidence(item.name, item.blob, item.label, item.comparable === true, item.category, {
+      kind: item.kind,
+      description: item.description,
+      unavailableReason: item.unavailableReason,
+    }));
   }
   result.limitations.push("Statistics and thresholds describe the analyzed pixels. Use individual maps and their inputs to investigate possible explanations.");
 }
@@ -262,9 +344,19 @@ function describeWorkerResult(result, output) {
   result.metrics = m;
   if (output.type === "unsupported" || m.available === false) {
     result.status = "unavailable";
-    result.findings.push(...(m.findings?.length ? m.findings : [
-      output.reason || m.reason || "This tool could not analyze the selected inputs.",
-    ]));
+    const reason = output.reason || m.reason || "This tool could not analyze the selected inputs.";
+    result.findings.push(...(m.findings?.length ? m.findings : [reason]));
+    if (result.key === "ela") {
+      result.evidence_files.push(evidence(
+        "jpeg_recompression_difference.png", null, "JPEG recompression difference",
+        false, "Recompression",
+        {
+          kind: "difference",
+          description: "Pixel differences after a fresh JPEG encode. The browser encoder, image detail and scaling all affect the result.",
+          unavailableReason: reason,
+        },
+      ));
+    }
     return;
   }
   if (result.key === "ela") {
@@ -272,16 +364,34 @@ function describeWorkerResult(result, output) {
       `Browser JPEG recompression at Q${Math.round(m.jpeg_quality * 100)}. Mean RGB difference: ${m.mean_difference.toFixed(3)}. 95th percentile: ${m.p95_difference}.`,
       m.resampled ? `Recompression used a downscaled ${m.analyzed_width} × ${m.analyzed_height} px image.` : "Recompression used the decoded image dimensions."
     );
-    if (output.evidence) result.evidence_files.push(evidence("jpeg_recompression_difference.png", output.evidence, "JPEG recompression difference", true));
+    if (output.evidence) {
+      result.evidence_files.push(evidence(
+        "jpeg_recompression_difference.png", output.evidence, "JPEG recompression difference",
+        true, "Recompression",
+        {
+          kind: "difference",
+          description: "Magnified pixel differences after a fresh JPEG encode. The browser encoder, image detail and scaling all affect the result.",
+        },
+      ));
+    }
     result.limitations.push("The browser encoder, image detail and scaling affect pixel differences. On a non-JPEG source this is a JPEG conversion preview.");
   } else if (result.key === "statistical") {
     describeStatistics(result, output);
   } else if (result.key === "keypoint") {
     const top = m.clusters?.[0];
+    if (m.clone_settings) result.findings.push(`Spatial thresholds: minimum detail variance ${m.clone_settings.detail}, maximum approximate difference ${m.clone_settings.difference}, minimum cluster ${m.clone_settings.cluster} blocks.`);
     result.findings.push(`Evaluated ${m.candidate_blocks || 0} sampled blocks. Retained ${m.matched_pairs || 0} candidate pairs across ${m.clusters_count || 0} displacement clusters.`);
     if (top) result.findings.push(`Leading displacement: (${top.displacement_px.join(", ")}) px in the analysis image, with ${top.candidate_matches} block matches.`);
     if (m.coherent_candidate) observation(result, "repeated_regions", "Repeated-region candidate", "Blocks with similar appearance share a displacement. Genuine repeated patterns can also match.");
-    if (output.evidence) result.evidence_files.push(evidence("spatial_copy_move_candidates.png", output.evidence, "Spatial copy-move candidates", true));
+    result.evidence_files.push(evidence(
+      "spatial_copy_move_candidates.png", output.evidence, "Spatial copy-move candidates",
+      Boolean(output.evidence), "Copy-move",
+      {
+        kind: "overlay",
+        description: "Blocks sharing a displacement cluster, overlaid on the analysis image. Genuine repeated patterns can also match.",
+        unavailableReason: "No candidate cluster met the displacement and coherence thresholds for this image.",
+      },
+    ));
     result.limitations.push("Block matching tests translations. Scene repetition and downscaling affect which regions match.");
   } else if (result.key === "keypoint-pairwise") {
     result.findings.push(`Compared ${m.target_keypoints} target and ${m.reference_keypoints} reference keypoints. ORB descriptor filtering retained ${m.matched_descriptors} candidates.`);
@@ -290,15 +400,33 @@ function describeWorkerResult(result, output) {
     } else {
       result.findings.push("Too few unique candidates for a homography fit.");
     }
-    if (output.evidence) result.evidence_files.push(evidence("pairwise_orb_matches.png", output.evidence, "Pairwise ORB descriptor matches"));
+    if (output.evidence) {
+      result.evidence_files.push(evidence(
+        "pairwise_orb_matches.png", output.evidence, "Pairwise ORB descriptor matches",
+        false, "Feature matching",
+        {
+          kind: "overlay",
+          description: "Descriptor matches drawn between the target and reference. A homography is fitted but does not establish authenticity.",
+        },
+      ));
+    }
     result.limitations.push("A homography is a geometric model for planar correspondence. Repeated patterns and coincidental matches can fit this model.");
   } else {
     result.findings.push(...(m.findings || []));
     result.limitations.push(...(m.limitations || []));
     if (output.evidence) {
       const isResidual = result.key === "prnu";
-      result.evidence_files.push(evidence(isResidual ? "reference_residual_map.png" : "shadow_candidate_map.png", output.evidence,
-        isResidual ? "High-pass reference residual map" : "Shadow candidate vectors", true));
+      result.evidence_files.push(evidence(
+        isResidual ? "reference_residual_map.png" : "shadow_candidate_map.png", output.evidence,
+        isResidual ? "High-pass reference residual map" : "Shadow candidate vectors",
+        true, isResidual ? "Reference residuals" : "Shadow geometry",
+        {
+          kind: "overlay",
+          description: isResidual
+            ? "Per-tile correlation against the reference residual pattern. Orange is negative, blue is positive; references must already be aligned."
+            : "Heuristic shadow-vector candidates drawn in the image frame. They cannot be compared with world-space solar azimuth without camera pose.",
+        },
+      ));
     }
   }
 }
@@ -318,7 +446,16 @@ async function addRegionFeatureCheck(result, image, signal) {
     const description = `${regions.geometric_inliers} candidate matches fit a common affine transform within the image. Genuine repeated objects can produce this pattern.`;
     result.findings.push(description);
     observation(result, "repeated_features", "Geometrically consistent repeated features", description);
-    if (output.evidence) result.evidence_files.unshift(evidence("repeated_region_feature_matches.png", output.evidence, "Geometrically consistent feature matches", true));
+    if (output.evidence) {
+      result.evidence_files.push(evidence(
+        "repeated_region_feature_matches.png", output.evidence, "Geometrically consistent feature matches",
+        true, "Feature matching",
+        {
+          kind: "overlay",
+          description: "ORB correspondences that fit a common affine transform within the image. Repeated objects can produce the same pattern.",
+        },
+      ));
+    }
     result.limitations.push("The matched features indicate corresponding image locations. They do not identify which, if either, region was edited.");
   } catch (error) {
     signal.throwIfAborted();
@@ -327,7 +464,7 @@ async function addRegionFeatureCheck(result, image, signal) {
   }
 }
 
-export async function analyzeModule(key, image, references, signal) {
+export async function analyzeModule(key, image, references, signal, options) {
   const start = performance.now();
   const result = {
     key,
@@ -350,7 +487,7 @@ export async function analyzeModule(key, image, references, signal) {
       result.status = "unavailable";
       result.findings.push("Select an eligible reference image to run this tool.");
     } else {
-      const output = await runWorker(key, image, references, signal);
+      const output = await runWorker(key, image, references, signal, options);
       signal.throwIfAborted();
       describeWorkerResult(result, output);
       if (key === "keypoint" && result.status === "complete" && !result.metrics.coherent_candidate) {
@@ -390,10 +527,32 @@ export function buildReport(image, analyses) {
     triage,
     analyses: Object.fromEntries(entries.map((entry) => [entry.key, {
       ...entry,
-      evidence_files: entry.evidence_files.map(({ name, label }) => ({ name, label })),
+      evidence_files: groupEvidenceFiles(entry.evidence_files)
+        .flatMap(({ files }) => files)
+        .map(({ name, label, category, kind, description, unavailableReason }) => ({
+          name,
+          label,
+          ...(category ? { category } : {}),
+          ...(kind ? { kind } : {}),
+          ...(description ? { description } : {}),
+          ...(unavailableReason ? { unavailableReason } : {}),
+        })),
     }])),
   };
   const markdown = (value) => String(value).replace(/[\r\n]+/g, " ").replace(/[\\`*_{}[\]<>()#!|]/g, "\\$&");
+  const evidenceSection = (entry) => {
+    const groups = groupEvidenceFiles(entry.evidence_files);
+    if (!groups.length) return [];
+    return [
+      "#### Outputs",
+      ...groups.flatMap(({ category, files }) => [
+        `- ${markdown(category)}:`,
+        ...files.map(({ name, label, description, unavailableReason }) => unavailableReason
+          ? `  - ${markdown(label)} (${markdown(name)}) — unavailable: ${markdown(unavailableReason)}`
+          : `  - ${markdown(label)} (${markdown(name)})${description ? `: ${markdown(description)}` : ""}`),
+      ]),
+    ];
+  };
   const summary = [
     `# Image inspection report: ${markdown(image.filename)}`, "",
     `Generated: ${generatedAt}`,
@@ -407,7 +566,7 @@ export function buildReport(image, analyses) {
       ...entry.references.map(({ filename, sha256 }) => `- Reference: ${markdown(filename)} (${markdown(sha256 || "SHA-256 unavailable")})`),
       ...entry.findings.map((finding) => `- ${markdown(finding)}`),
       ...entry.limitations.map((limitation) => `- Limit: ${markdown(limitation)}`),
-      ...entry.evidence_files.map(({ name }) => `- Downloadable in the workspace: ${markdown(name)}`), "",
+      ...evidenceSection(entry), "",
     ]),
   ].join("\n");
   return { analyses, image_name: image.filename, report, summary_md: summary, triage };
