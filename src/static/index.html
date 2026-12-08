@@ -388,8 +388,9 @@
                   </div>
                 </dl>
 
-                <div id="case-triage-summary-banner" class="triage-banner">
+                <div id="case-triage-summary-banner" class="triage-banner flex flex-wrap items-center justify-between gap-2">
                   <span id="case-triage-summary-text">Run local analysis to inspect metadata, compression, frequency, and spatial artifacts.</span>
+                  <button id="btn-banner-open-triage" type="button" class="inline-copy-btn hidden">Open triage flags</button>
                 </div>
               </div>
             </div>
@@ -497,14 +498,25 @@
                 <div id="metadata-proof-container" class="panel-card hidden">
                   <div class="panel-toolbar mb-4">
                     <h3 class="panel-heading">Embedded thumbnail vs decoded image</h3>
-                    <label class="inline-range-control">
-                      <span>Thumbnail opacity</span>
-                      <input id="thumbnail-opacity" type="range" min="0" max="100" value="50">
-                    </label>
+                    <div class="flex flex-wrap items-center gap-3">
+                      <select id="thumbnail-overlay-mode" class="select-input" aria-label="Thumbnail comparison mode">
+                        <option value="blend">Blend overlay</option>
+                        <option value="split">Split wipe</option>
+                        <option value="diff">Diff ×6 overlay</option>
+                      </select>
+                      <label class="inline-range-control">
+                        <span id="thumbnail-opacity-label">Thumbnail opacity</span>
+                        <input id="thumbnail-opacity" type="range" min="0" max="100" value="50">
+                        <span id="thumbnail-opacity-value" class="font-mono text-xs text-zinc-200 tabular-nums w-10 text-right">50%</span>
+                      </label>
+                    </div>
                   </div>
                   <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-                    <div class="xl:col-span-5 canvas-frame">
-                      <canvas id="thumbnail-overlay" class="analysis-canvas" role="img" aria-label="Embedded thumbnail blended over the decoded image"></canvas>
+                    <div class="xl:col-span-5 space-y-2">
+                      <div class="canvas-frame">
+                        <canvas id="thumbnail-overlay" class="analysis-canvas" role="img" aria-label="Embedded thumbnail blended over the decoded image"></canvas>
+                      </div>
+                      <p class="text-[11px] font-mono text-zinc-400">0% = decoded primary · 100% = embedded EXIF thumbnail</p>
                     </div>
                     <div class="xl:col-span-7" id="tool-content-metadata">
                       <div id="metadata-output-switcher" class="output-switcher hidden mb-3" role="tablist" focusgroup="tablist nomemory" aria-label="Thumbnail evidence filters"></div>
@@ -528,11 +540,12 @@
                   <div class="flex flex-wrap gap-2">
                     <button id="hidden-pixels-button" type="button" class="case-action-btn">Inspect hidden pixels</button>
                     <button id="color-profile-button" type="button" class="case-action-btn">Compare ICC color</button>
+                    <button id="pixel-inspection-zoom-btn" type="button" class="case-tool-btn hidden">Inspect 1:1</button>
                   </div>
                 </div>
-                <p id="pixel-inspection-status" class="text-xs text-zinc-300 font-mono" role="status"></p>
-                <div class="canvas-frame">
-                  <canvas id="pixel-inspection-canvas" class="analysis-canvas" role="img" aria-label="Pixel inspection result" hidden></canvas>
+                <p id="pixel-inspection-status" class="text-xs text-zinc-300 font-mono" role="status">Select "Inspect hidden pixels" to scan transparent RGB / JPEG frame padding, or "Compare ICC color" to preview LittleCMS color-profile conversion.</p>
+                <div id="pixel-inspection-frame" class="canvas-frame hidden">
+                  <canvas id="pixel-inspection-canvas" class="analysis-canvas cursor-zoom-in" role="img" aria-label="Pixel inspection result" hidden></canvas>
                 </div>
               </section>
             </div>
@@ -815,6 +828,21 @@
 
           <aside class="studio-dock" aria-label="Noise residual controls and description">
             <div class="dock-card space-y-4">
+              <div class="dock-control">
+                <label for="noise-mode-select" class="dock-label">Filter / channel</label>
+                <select id="noise-mode-select" class="select-input w-full mt-1">
+                  <option value="median">Median residual (3×3)</option>
+                  <option value="laplacian">High-pass (Laplacian)</option>
+                  <option value="variance">Local variance (3×3 std)</option>
+                  <option value="luma">Luminance (Y)</option>
+                  <option value="cb">Chroma blue (Cb)</option>
+                  <option value="cr">Chroma red (Cr)</option>
+                  <option value="red">Red channel</option>
+                  <option value="green">Green channel</option>
+                  <option value="blue">Blue channel</option>
+                </select>
+              </div>
+
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
                   <label for="noise-amp-slider" class="dock-label">Amplitude</label>
@@ -882,6 +910,14 @@
 
           <aside class="studio-dock" aria-label="ELA controls, description, and outputs">
             <div id="ela-live-controls" class="dock-card space-y-4">
+              <div class="dock-control">
+                <label for="ela-display-mode" class="dock-label">Display mode</label>
+                <select id="ela-display-mode" class="select-input w-full mt-1">
+                  <option value="ela">Difference (ELA)</option>
+                  <option value="ghost">Ghost heatmap (Blue = low error)</option>
+                </select>
+              </div>
+
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
                   <label for="ela-quality-slider" class="dock-label">JPEG quality</label>
@@ -903,6 +939,12 @@
                   <label for="opacity-ela" class="dock-label">Layer opacity</label>
                 </div>
                 <input id="opacity-ela" type="range" data-layer-opacity="ela" min="0" max="100" value="100" aria-label="ELA layer opacity">
+              </div>
+
+              <div class="pt-1 border-t border-white/10 space-y-2">
+                <button id="btn-scan-ghost-curve" type="button" class="case-action-btn w-full justify-center">Scan quality curve (Q15–100)</button>
+                <canvas id="ela-curve-canvas" width="256" height="68" class="histogram-preview-canvas w-full hidden cursor-pointer" role="img" aria-label="Recompression error vs JPEG quality curve"></canvas>
+                <p id="ela-curve-status" class="text-[11px] font-mono text-zinc-400 hidden"></p>
               </div>
             </div>
 
@@ -1050,6 +1092,11 @@
 
             <form id="clone-settings" class="dock-card space-y-3" aria-label="Spatial copy-move settings">
               <div class="dock-card-header"><span>Spatial search settings</span></div>
+              <div class="segmented-group w-full" role="group" aria-label="Copy-move sensitivity presets">
+                <button type="button" class="segmented-btn flex-1 clone-preset-btn" data-clone-preset="sensitive">Sensitive</button>
+                <button type="button" class="segmented-btn flex-1 clone-preset-btn active" data-clone-preset="balanced">Balanced</button>
+                <button type="button" class="segmented-btn flex-1 clone-preset-btn" data-clone-preset="strict">Strict</button>
+              </div>
               <label class="param-field">
                 <span>Min detail variance</span>
                 <input class="field-input" type="number" name="detail" min="0" max="200" value="45">
@@ -1061,6 +1108,10 @@
               <label class="param-field">
                 <span>Min cluster blocks</span>
                 <input class="field-input" type="number" name="cluster" min="4" max="100" value="16">
+              </label>
+              <label class="dock-checkbox-row">
+                <input type="checkbox" id="clone-show-lines" checked>
+                <span>Show match vectors</span>
               </label>
             </form>
 

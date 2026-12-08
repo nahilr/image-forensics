@@ -148,10 +148,10 @@ export async function readHiddenPng(file) {
   return { width, height, data: result, count, kind: 'png' };
 }
 
-// Expose complete baseline JPEG MCUs by extending the frame dimensions without changing encoded data.
-export function expandJpegFrame(source) {
+// Expose complete JPEG MCUs by extending the frame dimensions without changing encoded data.
+export function expandJpegFrame(source, { allowExtended = false } = {}) {
   const bytes = new Uint8Array(source);
-  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new Error('Select a PNG or JPEG image.');
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new Error('Select a PNG, JPEG, or WebP image.');
   let offset = 2, frame;
   while (offset + 4 <= bytes.length) {
     if (bytes[offset++] !== 0xff) throw new Error('Invalid JPEG marker.');
@@ -163,7 +163,8 @@ export function expandJpegFrame(source) {
     const length = bytes[offset] * 256 + bytes[offset + 1], end = offset + length;
     if (length < 2 || end > bytes.length) throw new Error('Invalid JPEG segment.');
     if ((marker >= 0xc0 && marker <= 0xcf) && ![0xc4, 0xc8, 0xcc].includes(marker)) {
-      if (marker !== 0xc0) throw new Error('JPEG edge inspection currently supports baseline sequential JPEGs only.');
+      const supportedSof = allowExtended ? (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) : marker === 0xc0;
+      if (!supportedSof) throw new Error('JPEG edge inspection currently supports baseline sequential JPEGs only.');
       const count = bytes[offset + 7];
       if (!count || count > 4 || frame || length !== 8 + count * 3 || bytes[offset + 2] !== 8) throw new Error('Invalid JPEG frame.');
       const height = bytes[offset + 3] * 256 + bytes[offset + 4], width = bytes[offset + 5] * 256 + bytes[offset + 6];
@@ -176,15 +177,18 @@ export function expandJpegFrame(source) {
       const paddedWidth = Math.ceil(width / (8 * (count === 1 ? 1 : maxH))) * (8 * (count === 1 ? 1 : maxH));
       const paddedHeight = Math.ceil(height / (8 * (count === 1 ? 1 : maxV))) * (8 * (count === 1 ? 1 : maxV));
       if (paddedWidth > 65535 || paddedHeight > 65535 || paddedWidth * paddedHeight > 40000000) throw new Error('JPEG padded dimensions exceed the inspection limit.');
-      frame = { width, height, paddedWidth, paddedHeight, count, offset };
+      frame = { width, height, paddedWidth, paddedHeight, count, offset, progressive: marker === 0xc2 };
     }
     if (marker === 0xda) {
-      // shortcut: progressive and non-interleaved scans are rejected; support them with a coefficient-aware decoder.
-      if (!frame || bytes[offset + 2] !== frame.count || length !== 6 + 2 * frame.count) throw new Error('JPEG edge inspection requires an interleaved baseline scan.');
+      const scanComponents = bytes[offset + 2];
+      const validScan = allowExtended
+        ? (frame && scanComponents >= 1 && scanComponents <= frame.count && length === 6 + 2 * scanComponents)
+        : (frame && scanComponents === frame.count && length === 6 + 2 * frame.count);
+      if (!validScan) throw new Error('JPEG edge inspection requires an interleaved baseline scan.');
       const patched = bytes.slice();
       patched[frame.offset + 3] = frame.paddedHeight >> 8; patched[frame.offset + 4] = frame.paddedHeight & 255;
       patched[frame.offset + 5] = frame.paddedWidth >> 8; patched[frame.offset + 6] = frame.paddedWidth & 255;
-      return { ...frame, bytes: patched };
+      return { ...frame, bytes: patched, interleaved: scanComponents === frame.count };
     }
     offset = end;
   }
@@ -192,11 +196,11 @@ export function expandJpegFrame(source) {
 }
 
 export async function readHiddenJpeg(file) {
-  const frame = expandJpegFrame(new Uint8Array(await file.arrayBuffer()));
+  const frame = expandJpegFrame(new Uint8Array(await file.arrayBuffer()), { allowExtended: true });
   if (frame.width === frame.paddedWidth && frame.height === frame.paddedHeight) {
     const data = new Uint8ClampedArray(frame.width * frame.height * 4);
     for (let i = 3; i < data.length; i += 4) data[i] = 255;
-    return { kind: 'jpeg', width: frame.width, height: frame.height, count: 0, data };
+    return { kind: 'jpeg', width: frame.width, height: frame.height, count: 0, data, progressive: frame.progressive };
   }
   const image = await createImageBitmap(new Blob([frame.bytes], { type: 'image/jpeg' }), { imageOrientation: 'none' });
   try {
@@ -204,10 +208,41 @@ export async function readHiddenJpeg(file) {
     const canvas = new OffscreenCanvas(image.width, image.height), ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(image, 0, 0);
     const result = ctx.getImageData(0, 0, image.width, image.height).data;
-    for (let y = 0; y < frame.height; y++) for (let x = 0; x < frame.width; x++) {
-      const i = (y * image.width + x) * 4;
-      result[i] = result[i + 1] = result[i + 2] = 0;
+    for (let y = 0; y < frame.height; y++) {
+      const row = y * image.width * 4;
+      for (let x = 0; x < frame.width; x++) {
+        const i = row + x * 4;
+        result[i] = result[i + 1] = result[i + 2] = 0;
+      }
     }
-    return { kind: 'jpeg', width: image.width, height: image.height, count: image.width * image.height - frame.width * frame.height, data: result };
+    return { kind: 'jpeg', width: image.width, height: image.height, count: image.width * image.height - frame.width * frame.height, data: result, progressive: frame.progressive };
   } finally { image.close(); }
+}
+
+export async function readHiddenWebp(file) {
+  const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  if (String.fromCharCode(...header.subarray(0, 4)) !== 'RIFF' || String.fromCharCode(...header.subarray(8, 12)) !== 'WEBP') {
+    throw new Error('Hidden RGB inspection requires a PNG, JPEG, or WebP image.');
+  }
+  const bitmap = await createImageBitmap(file, { imageOrientation: 'none', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  try {
+    const { width, height } = bitmap;
+    if (width * height > 40000000) throw new Error('WebP dimensions exceed the inspection limit.');
+    const canvas = new OffscreenCanvas(width, height);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bitmap, 0, 0);
+    const result = ctx.getImageData(0, 0, width, height).data;
+    let count = 0;
+    for (let i = 0; i < result.length; i += 4) {
+      if (result[i + 3] < 255) {
+        count++;
+      } else {
+        result[i] = result[i + 1] = result[i + 2] = 0;
+      }
+      result[i + 3] = 255;
+    }
+    return { kind: 'webp', width, height, count, data: result };
+  } finally {
+    bitmap.close();
+  }
 }

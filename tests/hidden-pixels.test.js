@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
-import { expandJpegFrame, readHiddenPng } from '../src/static/js/hidden-pixels.js';
+import { expandJpegFrame, readHiddenPng, readHiddenWebp } from '../src/static/js/hidden-pixels.js';
 
 function chunk(type, data) {
   const out = Buffer.alloc(data.length + 12);
@@ -61,4 +61,8 @@ test('reveals baseline JPEG MCU bounds without changing the original bytes', asy
   const progressive = Buffer.from(source);
   progressive[frame.offset - 1] = 0xc2;
   assert.throws(() => expandJpegFrame(progressive), /baseline/);
+  const expandedProg = expandJpegFrame(progressive, { allowExtended: true });
+  assert.equal(expandedProg.progressive, true);
+  assert.deepEqual([expandedProg.paddedWidth, expandedProg.paddedHeight], [1200, 912]);
+  await assert.rejects(readHiddenWebp(new Blob(['not webp'])), /WebP/);
 });

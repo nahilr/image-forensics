@@ -149,6 +149,49 @@ function trailingType(tail) {
   return null;
 }
 
+const JPEG_CODING_MODES = {
+  0xc0: "Baseline sequential (SOF0)",
+  0xc1: "Extended sequential (SOF1)",
+  0xc2: "Progressive (SOF2)",
+  0xc3: "Lossless (SOF3)",
+};
+
+function describeSubsampling(bytes, start, end) {
+  const componentCount = bytes[start + 5];
+  if (!componentCount || end - start < 6 + componentCount * 3) return { componentCount: null, subsampling: null };
+  if (componentCount === 1) return { componentCount: 1, subsampling: "Grayscale (1 component)" };
+  const factors = [];
+  for (let i = 0; i < componentCount; i++) {
+    const hv = bytes[start + 7 + i * 3];
+    factors.push([hv >> 4, hv & 15]);
+  }
+  const [yH, yV] = factors[0];
+  const restSame = factors.slice(1).every(([h, v]) => h === factors[1][0] && v === factors[1][1]);
+  if (componentCount === 3 && restSame) {
+    const [cH, cV] = factors[1];
+    if (yH === 1 && yV === 1 && cH === 1 && cV === 1) return { componentCount, subsampling: "4:4:4" };
+    if (yH === 2 && yV === 1 && cH === 1 && cV === 1) return { componentCount, subsampling: "4:2:2" };
+    if (yH === 2 && yV === 2 && cH === 1 && cV === 1) return { componentCount, subsampling: "4:2:0" };
+    if (yH === 1 && yV === 2 && cH === 1 && cV === 1) return { componentCount, subsampling: "4:4:0" };
+    if (yH === 4 && yV === 1 && cH === 1 && cV === 1) return { componentCount, subsampling: "4:1:1" };
+  }
+  return { componentCount, subsampling: factors.map(([h, v]) => `${h}x${v}`).join(" / ") };
+}
+
+function appSegmentLabel(marker, bytes, start, end) {
+  const len = end - start;
+  if (marker === 0xe0 && len >= 5 && ascii(bytes, start, 5) === "JFIF\0") return "APP0 (JFIF)";
+  if (marker === 0xe1 && len >= 6 && ascii(bytes, start, 6) === "Exif\0\0") return "APP1 (EXIF)";
+  if (marker === 0xe1 && len >= 29 && ascii(bytes, start, 29) === "http://ns.adobe.com/xap/1.0/\0") return "APP1 (XMP)";
+  if (marker === 0xe1 && len >= 35 && ascii(bytes, start, 35) === "http://ns.adobe.com/xmp/extension/\0") return "APP1 (ExtXMP)";
+  if (marker === 0xe2 && len >= 12 && ascii(bytes, start, 12) === "ICC_PROFILE\0") return "APP2 (ICC)";
+  if (marker === 0xe2 && len >= 4 && ascii(bytes, start, 4) === "MPF\0") return "APP2 (MPF)";
+  if (marker === 0xeb && len >= 2 && ascii(bytes, start, 2) === "JP") return "APP11 (JUMBF/C2PA)";
+  if (marker === 0xed && len >= 14 && ascii(bytes, start, 14) === "Photoshop 3.0\0") return "APP13 (Photoshop/IPTC)";
+  if (marker === 0xee && len >= 5 && ascii(bytes, start, 5) === "Adobe") return "APP14 (Adobe)";
+  return `APP${marker - 0xe0}`;
+}
+
 export function parseJPEGStructure(bytes) {
   const result = {
     is_jpeg: matches(bytes, 0, [0xff, 0xd8]),
@@ -160,6 +203,13 @@ export function parseJPEGStructure(bytes) {
     estimated_quality: null,
     estimated_quality_chroma: null,
     frame_dimensions: null,
+    coding_mode: null,
+    subsampling: null,
+    component_count: null,
+    scan_count: 0,
+    dht_count: 0,
+    restart_interval: null,
+    app_segments: [],
     mpf_present: false,
     c2pa_present: false,
     c2pa_segments: 0,
@@ -234,6 +284,12 @@ export function parseJPEGStructure(bytes) {
       if (result.comments.length < 100) result.comments.push(WINDOWS_1252_DECODER.decode(bytes.subarray(start, Math.min(end, start + 4096))));
       else result.comments_truncated = true;
       if (end - start > 4096) result.comments_truncated = true;
+    } else if (marker === 0xc4) {
+      result.dht_count++;
+    } else if (marker === 0xdd && end - start >= 2) {
+      result.restart_interval = view.getUint16(start);
+    } else if (marker === 0xda) {
+      result.scan_count++;
     } else if (marker === 0xdb) {
       const tables = readQuantizationTables(view, start, end);
       if (tables) {
@@ -251,25 +307,35 @@ export function parseJPEGStructure(bytes) {
       const width = view.getUint16(start + 3);
       const height = view.getUint16(start + 1);
       if (width && height) result.frame_dimensions = { width, height };
-    } else if (marker === 0xe2 && end - start >= 4 && ascii(bytes, start, 4) === "MPF\0") {
-      result.mpf_present = true;
-    } else if (marker === 0xeb && end - start >= 16 && ascii(bytes, start, 2) === "JP") {
-      const instance = view.getUint16(start + 2);
-      const sequence = view.getUint32(start + 4);
-      const length = view.getUint32(start + 8);
-      const boxType = ascii(bytes, start + 12, 4);
-      if (sequence === 1) {
-        const storeLength = manifestStoreLength(bytes, view, start + 8, end);
-        if (storeLength) {
-          manifestCount++;
-          manifest = { instance, length: storeLength, segments: 1, bytes: end - start - 8, end };
+      result.coding_mode = JPEG_CODING_MODES[marker] || `SOF${marker - 0xc0}`;
+      const info = describeSubsampling(bytes, start, end);
+      result.component_count = info.componentCount;
+      result.subsampling = info.subsampling;
+    } else if (marker >= 0xe0 && marker <= 0xef) {
+      if (result.app_segments.length < 32) {
+        const label = appSegmentLabel(marker, bytes, start, end);
+        if (!result.app_segments.includes(label)) result.app_segments.push(label);
+      }
+      if (marker === 0xe2 && end - start >= 4 && ascii(bytes, start, 4) === "MPF\0") {
+        result.mpf_present = true;
+      } else if (marker === 0xeb && end - start >= 16 && ascii(bytes, start, 2) === "JP") {
+        const instance = view.getUint16(start + 2);
+        const sequence = view.getUint32(start + 4);
+        const length = view.getUint32(start + 8);
+        const boxType = ascii(bytes, start + 12, 4);
+        if (sequence === 1) {
+          const storeLength = manifestStoreLength(bytes, view, start + 8, end);
+          if (storeLength) {
+            manifestCount++;
+            manifest = { instance, length: storeLength, segments: 1, bytes: end - start - 8, end };
+          }
+        } else if (manifest && offset === manifest.end && boxType === "jumb" && length === manifest.length &&
+                   instance === manifest.instance && sequence === manifest.segments + 1 &&
+                   manifest.bytes < manifest.length && end > start + 16) {
+          manifest.segments++;
+          manifest.bytes += end - start - 16;
+          manifest.end = end;
         }
-      } else if (manifest && offset === manifest.end && boxType === "jumb" && length === manifest.length &&
-                 instance === manifest.instance && sequence === manifest.segments + 1 &&
-                 manifest.bytes < manifest.length && end > start + 16) {
-        manifest.segments++;
-        manifest.bytes += end - start - 16;
-        manifest.end = end;
       }
     }
 
@@ -747,6 +813,72 @@ function readWebP(bytes) {
   return result;
 }
 
+export function inferServiceIndicators(metadata) {
+  const candidates = [];
+  const signals = [];
+  const jpeg = metadata.jpeg_structure;
+  const raw = metadata.raw_tags || {};
+  const software = String(metadata.software || "");
+  const camera = String(metadata.camera || "");
+  const rawEntries = Object.entries(raw);
+  const tagCount = rawEntries.length;
+  const commentsText = (jpeg?.comments || []).join(" ");
+  const apps = new Set(jpeg?.app_segments || []);
+
+  const hasFbmd = rawEntries.some(([k, v]) => /fbmd/i.test(k) || (typeof v === "string" && /\bfbmd/i.test(v)));
+  const hasIptcInstructions = String(raw["iptc.SpecialInstructions"] || raw["XMP.photoshop.Instructions"] || "");
+  if (hasFbmd || /\bFBMD[0-9a-f]{8,}/i.test(hasIptcInstructions)) {
+    candidates.push("Meta / Facebook pipeline");
+    signals.push("Contains FBMD metadata identifier associated with Meta image ingestion.");
+  }
+
+  if (jpeg) {
+    if (jpeg.photoshop_compatible_presets?.length) {
+      candidates.push(`Adobe Photoshop-compatible tables (${jpeg.photoshop_compatible_presets.join(", ")})`);
+      signals.push("Quantization tables match Photoshop Save-for-Web / quality presets.");
+    }
+    if (apps.has("APP13 (Photoshop/IPTC)") || apps.has("APP14 (Adobe)") || /photoshop|lightroom/i.test(software)) {
+      if (!candidates.some((c) => c.includes("Photoshop"))) candidates.push("Adobe imaging pipeline");
+      signals.push("Contains Photoshop/Adobe APP13/APP14 markers or Adobe software tags.");
+    }
+    const exifStripped = !apps.has("APP1 (EXIF)") && !apps.has("APP1 (XMP)") && !metadata.thumbnail_present && tagCount <= 6;
+    if (exifStripped && jpeg.subsampling === "4:2:0") {
+      if (jpeg.coding_mode?.startsWith("Progressive") && jpeg.scan_count >= 3) {
+        candidates.push("Progressive web / CDN / social re-encoder");
+        signals.push("Stripped EXIF/XMP/thumbnail with progressive multi-scan 4:2:0 encoding.");
+      } else if (apps.has("APP0 (JFIF)") && jpeg.estimated_quality != null && jpeg.estimated_quality >= 65 && jpeg.estimated_quality <= 88) {
+        candidates.push("Messenger / social-style JFIF re-encoder");
+        signals.push(`Stripped metadata and 4:2:0 baseline JFIF structure near standard IJG Q${jpeg.estimated_quality}.`);
+      }
+    }
+    if (jpeg.restart_interval > 0 && jpeg.coding_mode?.startsWith("Progressive")) {
+      signals.push(`Uses JPEG restart markers (DRI=${jpeg.restart_interval}) common in web/MozJPEG encoders.`);
+    }
+    if (/CREATOR:\s*gd-jpeg/i.test(commentsText)) {
+      candidates.push("PHP GD / libjpeg");
+      signals.push("JPEG comment contains gd-jpeg encoder signature.");
+    } else if (/Created with GIMP/i.test(commentsText) || /\bGIMP\b/i.test(software)) {
+      candidates.push("GIMP / libjpeg");
+      signals.push("Comments or software tag reference GIMP.");
+    } else if (/\bLavc\b/i.test(commentsText)) {
+      candidates.push("FFmpeg / libavcodec");
+      signals.push("JPEG comment contains Lavc signature.");
+    }
+  }
+
+  if (/Apple/i.test(camera) || /Display P3/i.test(String(raw["icc.ProfileDescription"] || raw["ICC.ProfileDescription"] || ""))) {
+    candidates.push("Apple iOS / macOS ImageIO");
+    signals.push("Camera metadata or Display P3 ICC profile indicates Apple imaging pipeline.");
+  } else if (!jpeg && tagCount === 0 && !metadata.c2pa_present) {
+    signals.push("Container carries no EXIF, XMP, or IPTC metadata tags.");
+  }
+
+  return {
+    candidates: [...new Set(candidates)],
+    signals: [...new Set(signals)],
+  };
+}
+
 export async function inspectFile(file, onProgress = () => {}) {
   if (!file?.size) throw new Error("The selected file is empty.");
   if (file.size > MAX_FILE_BYTES) throw new Error("Image exceeds the 50 MiB local processing limit.");
@@ -797,6 +929,7 @@ export async function inspectFile(file, onProgress = () => {}) {
     c2pa_present: structure?.c2pa_present || false,
     c2pa_details: structure?.c2pa_present ? { segments: structure.c2pa_segments, bytes: structure.c2pa_bytes } : null,
   };
+  metadata.service_info = inferServiceIndicators(metadata);
   return { inspection: { metadata, strings: extractStrings(bytes) }, thumbnailBlob };
 }
 

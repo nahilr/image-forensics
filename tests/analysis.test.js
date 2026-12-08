@@ -26,10 +26,10 @@ function loadWorker(name, helpers) {
 
 const {
   statistics, correlation, generate2DFftSpectrum, generatePcaNoise,
-  generateBlockArtifactGrid, generateLsbStego, generateSpatialCopyMove,
+  generateBlockArtifactGrid, generateDctAnalysis, generateLsbStego, generateSpatialCopyMove,
 } = loadWorker("local-analysis", [
   "statistics", "correlation", "generate2DFftSpectrum", "generatePcaNoise",
-  "generateBlockArtifactGrid", "generateLsbStego", "generateSpatialCopyMove",
+  "generateBlockArtifactGrid", "generateDctAnalysis", "generateLsbStego", "generateSpatialCopyMove",
 ]);
 
 function image(width, height, color) {
@@ -139,4 +139,11 @@ test("copy-move keypoint footprint counts matched regions without counting the g
   }));
   assert.equal(matchedFootprint(matches, 100, 100), 0.02);
   assert.equal(nearbyDisplacements([...matches, { dx: 250, dy: 250 }])[0].pairs.length, matches.length);
+});
+
+test("8x8 DCT analysis computes block count and remains clean for a flat field", async () => {
+  const flat = await generateDctAnalysis(image(64, 64, () => 120));
+  assert.equal(flat.metrics.blocks_analyzed, 64);
+  assert.equal(flat.metrics.double_compression_signal, false);
+  assert.equal(flat.metrics.detected_period, null);
 });

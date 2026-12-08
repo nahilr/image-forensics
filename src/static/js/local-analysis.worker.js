@@ -1524,6 +1524,29 @@ async function generateSpatialCopyMove(image, options) {
       }
       context.drawImage(mask, 0, 0);
     }
+    if (options?.showLines !== false) {
+      context.globalAlpha = 0.85;
+      context.lineWidth = 1.25;
+      const halfBlock = size * 0.5;
+      for (const [i, cluster] of shown.entries()) {
+        context.strokeStyle = colors[i];
+        context.fillStyle = colors[i];
+        const pairs = cluster.pairs;
+        const strideStep = Math.max(1, Math.floor(pairs.length / 80));
+        context.beginPath();
+        for (let p = 0; p < pairs.length; p += strideStep) {
+          const { source, target } = pairs[p];
+          const sx = source.x + halfBlock, sy = source.y + halfBlock;
+          const tx = target.x + halfBlock, ty = target.y + halfBlock;
+          context.moveTo(sx, sy);
+          context.lineTo(tx, ty);
+          context.fillRect(sx - 2, sy - 2, 4, 4);
+          context.fillRect(tx - 2, ty - 2, 4, 4);
+        }
+        context.stroke();
+      }
+    }
+    context.globalAlpha = 1;
     blob = await canvas.convertToBlob({ type: "image/png" });
   }
 
@@ -1545,6 +1568,184 @@ async function generateSpatialCopyMove(image, options) {
       coherent_candidate: (shown[0]?.pairs.length || 0) >= 30,
     },
   };
+}
+
+const DCT8_COS = (() => {
+  const t = new Float32Array(64);
+  for (let k = 0; k < 8; k++) {
+    const scale = k === 0 ? Math.SQRT1_2 * 0.5 : 0.5;
+    for (let n = 0; n < 8; n++) {
+      t[k * 8 + n] = scale * Math.cos(((2 * n + 1) * k * Math.PI) / 16);
+    }
+  }
+  return t;
+})();
+
+async function generateDctAnalysis(image) {
+  const { data, width, height } = image;
+  const bxCount = Math.floor(width / 8);
+  const byCount = Math.floor(height / 8);
+  if (bxCount < 4 || byCount < 4) {
+    return unavailable("8×8 DCT analysis requires at least 32 × 32 pixels.");
+  }
+  const blockW = bxCount * 8;
+  const blockH = byCount * 8;
+  const luma = new Float32Array(width * height);
+  for (let p = 0, i = 0; i < data.length; p++, i += 4) {
+    luma[p] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2] - 128;
+  }
+
+  const totalBlocks = bxCount * byCount;
+  const energies = new Float32Array(totalBlocks);
+  const tmp = new Float32Array(64);
+  const blockDct = new Float32Array(64);
+  // Track histograms in [-64, 64] for 5 low-frequency AC bands: (0,1), (1,0), (1,1), (2,0), (0,2)
+  const bandCoords = [1, 8, 9, 16, 2];
+  const bandHists = Array.from({ length: 5 }, () => new Uint32Array(129));
+  const bandNonZero = new Uint32Array(5);
+
+  for (let by = 0; by < byCount; by++) {
+    const y0 = by * 8;
+    for (let bx = 0; bx < bxCount; bx++) {
+      const x0 = bx * 8;
+      // Row 1D DCT
+      for (let r = 0; r < 8; r++) {
+        const srcRow = (y0 + r) * width + x0;
+        const dstRow = r * 8;
+        for (let k = 0; k < 8; k++) {
+          const ck = k * 8;
+          let sum = 0;
+          for (let n = 0; n < 8; n++) sum += luma[srcRow + n] * DCT8_COS[ck + n];
+          tmp[dstRow + k] = sum;
+        }
+      }
+      // Col 1D DCT
+      let acSq = 0;
+      for (let k = 0; k < 8; k++) {
+        const ck = k * 8;
+        const dRow = k * 8;
+        for (let c = 0; c < 8; c++) {
+          let sum = 0;
+          for (let r = 0; r < 8; r++) sum += tmp[r * 8 + c] * DCT8_COS[ck + r];
+          const val = sum;
+          blockDct[dRow + c] = val;
+          if (k !== 0 || c !== 0) acSq += val * val;
+        }
+      }
+      energies[by * bxCount + bx] = Math.log1p(Math.sqrt(acSq / 63));
+      for (let b = 0; b < 5; b++) {
+        const v = Math.round(blockDct[bandCoords[b]]);
+        if (v !== 0 && v >= -64 && v <= 64) {
+          bandHists[b][v + 64]++;
+          bandNonZero[b]++;
+        }
+      }
+    }
+  }
+
+  // Test candidate quantization periods q = 2..16 across low-frequency AC bands
+  let bestPeriod = null;
+  let bestScore = 0;
+  for (let q = 2; q <= 16; q++) {
+    let bandHits = 0;
+    let scoreSum = 0;
+    for (let b = 0; b < 5; b++) {
+      if (bandNonZero[b] < 300) continue;
+      const hist = bandHists[b];
+      let onGrid = 0, onCount = 0, offGrid = 0, offCount = 0;
+      for (let v = -48; v <= 48; v++) {
+        if (v === 0) continue;
+        const count = hist[v + 64];
+        if (v % q === 0) { onGrid += count; onCount++; }
+        else { offGrid += count; offCount++; }
+      }
+      const onMean = onCount ? onGrid / onCount : 0;
+      const offMean = offCount ? offGrid / offCount : 0;
+      const ratio = onMean / Math.max(offMean, 0.5);
+      if (ratio >= 1.85 && onGrid >= 80) {
+        bandHits++;
+        scoreSum += ratio;
+      }
+    }
+    if (bandHits >= 3) {
+      const avgRatio = scoreSum / bandHits;
+      if (avgRatio > bestScore) {
+        bestScore = avgRatio;
+        bestPeriod = q;
+      }
+    }
+  }
+
+  const sorted = energies.slice().sort();
+  const pLow = sorted[Math.floor(totalBlocks * 0.01)];
+  const pHigh = sorted[Math.floor(totalBlocks * 0.99)] || sorted[totalBlocks - 1];
+  const scale = pHigh > pLow ? 255 / (pHigh - pLow) : 0;
+
+  const outCanvas = new OffscreenCanvas(blockW, blockH);
+  const ctx = outCanvas.getContext("2d");
+  const imgData = ctx.createImageData(blockW, blockH);
+  const px = imgData.data;
+
+  for (let by = 0; by < byCount; by++) {
+    for (let bx = 0; bx < bxCount; bx++) {
+      const e = energies[by * bxCount + bx];
+      let val = scale ? Math.round((e - pLow) * scale) : 0;
+      if (val < 0) val = 0;
+      else if (val > 255) val = 255;
+      const r = FFT_COLOR_R[val], g = FFT_COLOR_G[val], b = FFT_COLOR_B[val];
+      for (let dy = 0; dy < 8; dy++) {
+        let off = ((by * 8 + dy) * blockW + bx * 8) * 4;
+        for (let dx = 0; dx < 8; dx++, off += 4) {
+          px[off] = r; px[off + 1] = g; px[off + 2] = b; px[off + 3] = 255;
+        }
+      }
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  return {
+    blob: await outCanvas.convertToBlob({ type: "image/png" }),
+    metrics: {
+      available: true,
+      blocks_analyzed: totalBlocks,
+      detected_period: bestPeriod,
+      periodicity_ratio: bestPeriod ? +bestScore.toFixed(2) : null,
+      double_compression_signal: Boolean(bestPeriod),
+    },
+  };
+}
+
+async function ghostCurveWorker(file) {
+  const image = await loadPixels(file, 1000);
+  const { canvas, width, height, data } = image;
+  if (hasTransparency(data)) {
+    throw new Error("JPEG quality curve scanning requires an opaque image.");
+  }
+  const qualities = [15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100];
+  const blobPromises = qualities.map((q) => canvas.convertToBlob({ type: "image/jpeg", quality: q / 100 }));
+  const scratch = new OffscreenCanvas(width, height);
+  const ctx = scratch.getContext("2d", { willReadFrequently: true });
+  const invDenom = 1 / (width * height * 3);
+  const curve = [];
+  for (let i = 0; i < qualities.length; i++) {
+    const blob = await blobPromises[i];
+    const bitmap = await createImageBitmap(blob);
+    try {
+      ctx.drawImage(bitmap, 0, 0);
+    } finally {
+      bitmap.close();
+    }
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    let mse = 0;
+    for (let p = 0; p < data.length; p += 4) {
+      const dr = data[p] - pixels[p];
+      const dg = data[p + 1] - pixels[p + 1];
+      const db = data[p + 2] - pixels[p + 2];
+      mse += dr * dr + dg * dg + db * db;
+    }
+    curve.push({ quality: qualities[i], mse: +(mse * invDenom).toFixed(3) });
+  }
+  return { curve, width, height };
 }
 
 function unavailable(reason) {
@@ -1700,6 +1901,11 @@ self.addEventListener("message", async (event) => {
       self.postMessage({ id, type: "result", comparison });
       return;
     }
+    if (key === "ghost-curve") {
+      const result = await ghostCurveWorker(file);
+      self.postMessage({ id, type: "result", ...result });
+      return;
+    }
     if (key === "statistical") {
       const jpeg = metadata.format === "JPEG";
       const truecolorPng = metadata.format === "PNG" && await pngHasSupportedBitDepth(file);
@@ -1712,10 +1918,11 @@ self.addEventListener("message", async (event) => {
         ? generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality)
         : unavailable("JPEG ghost analysis requires a JPEG source.");
       const basicStats = statistics(image);
-      const [fftResult, pcaResult, bagResult, lsbResult, ghostResult] = await Promise.all([
+      const [fftResult, pcaResult, bagResult, dctResult, lsbResult, ghostResult] = await Promise.all([
         generate2DFftSpectrum(image),
         generatePcaNoise(image),
         jpeg ? generateBlockArtifactGrid(native) : unavailable("JPEG block grid analysis requires a JPEG source."),
+        jpeg ? generateDctAnalysis(native) : unavailable("8×8 DCT periodicity analysis requires a JPEG source."),
         truecolorPng ? generateLsbStego(native) : unavailable("Exact RGB bit planes require an 8-bit truecolor PNG."),
         ghostPromise,
       ]);
@@ -1727,6 +1934,7 @@ self.addEventListener("message", async (event) => {
         fft: fftResult.metrics,
         pca: pcaResult.metrics,
         bag: { ...sample, ...bagResult.metrics },
+        dct: { ...sample, ...dctResult.metrics },
         ghost: { ...sample, ...ghostResult.metrics },
         lsb: { ...sample, ...lsbResult.metrics },
       };
@@ -1749,6 +1957,12 @@ self.addEventListener("message", async (event) => {
           category: "Compression Grid", kind: "map", comparable: sample.comparable,
           description: "Block-phase mismatch map. Deviations can indicate recompression or splicing, but textured scene regions can also vary.",
           blob: bagResult.blob, reason: bagResult.metrics?.reason,
+        },
+        {
+          name: "browser_dct_energy_map.png", label: "8×8 DCT Coefficient Energy",
+          category: "Compression Grid", kind: "map", comparable: sample.comparable,
+          description: "8×8 block AC coefficient energy map and quantization-periodicity scan for double-compression signals.",
+          blob: dctResult.blob, reason: dctResult.metrics?.reason,
         },
         {
           name: "browser_jpeg_ghost_map.png", label: "Lower-Quality JPEG Recompression Minima",

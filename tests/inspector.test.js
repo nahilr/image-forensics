@@ -7,6 +7,7 @@ import {
   extractStrings,
   searchStrings,
   identifyImageFormat,
+  inferServiceIndicators,
   inspectFile,
   parseJPEGStructure,
   parseNonJPEGStructure,
@@ -229,4 +230,24 @@ test("source EXIF dimensions, orientation, time offset and GPS are kept distinct
   assert.equal(metadata.c2pa_present, true);
   assert.equal(metadata.ai_provenance.length, 1);
   assert.equal(metadata.jpeg_structure.comments.length, 1);
+  assert.equal(metadata.jpeg_structure.coding_mode, "Baseline sequential (SOF0)");
+  assert.equal(metadata.jpeg_structure.subsampling, "4:2:0");
+  assert.ok(metadata.jpeg_structure.scan_count >= 1);
+});
+
+test("service heuristics identify Meta, Photoshop presets, and progressive CDN indicators", () => {
+  const meta = inferServiceIndicators({
+    format: "JPEG",
+    raw_tags: { "iptc.SpecialInstructions": "FBMD01000ac30300008d160000" },
+    jpeg_structure: {
+      coding_mode: "Progressive (SOF2)",
+      subsampling: "4:2:0",
+      scan_count: 4,
+      app_segments: ["APP0 (JFIF)"],
+      photoshop_compatible_presets: ["web_high"],
+      comments: [],
+    },
+  });
+  assert.ok(meta.candidates.some((c) => /Meta/i.test(c)));
+  assert.ok(meta.candidates.some((c) => /Photoshop/i.test(c)));
 });

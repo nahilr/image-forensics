@@ -248,57 +248,130 @@ export class ForensicCanvasEngine {
     }
   }
 
-  processNoiseAnalysis({ data: source, width, height }, destination, amplitude, equalize) {
+  processNoiseAnalysis({ data: source, width, height }, destination, amplitude, equalize, mode = "median") {
     const output = destination.data;
     const len = source.length;
-    if (!this._noiseHoriz || this._noiseHoriz.length < len) {
-      this._noiseHoriz = new Uint8ClampedArray(len);
-    }
-    const horizontal = this._noiseHoriz;
     const stride = width * 4;
 
-    for (let y = 0; y < height; y++) {
-      const row = y * stride;
-      for (let x = 0; x < width; x++) {
-        const index = row + x * 4;
-        if (!source[index + 3]) continue;
-        const left = x > 0 && source[index - 1] ? index - 4 : index;
-        const right = x + 1 < width && source[index + 7] ? index + 4 : index;
-
-        let a = source[left], b = source[index], c = source[right];
-        horizontal[index] = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
-
-        a = source[left + 1]; b = source[index + 1]; c = source[right + 1];
-        horizontal[index + 1] = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
-
-        a = source[left + 2]; b = source[index + 2]; c = source[right + 2];
-        horizontal[index + 2] = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+    if (mode === "median") {
+      if (!this._noiseHoriz || this._noiseHoriz.length < len) {
+        this._noiseHoriz = new Uint8ClampedArray(len);
       }
-    }
+      const horizontal = this._noiseHoriz;
 
-    for (let y = 0; y < height; y++) {
-      const row = y * stride;
-      const hasAbove = y > 0;
-      const hasBelow = y + 1 < height;
-      for (let x = 0; x < width; x++) {
-        const index = row + x * 4;
-        const alpha = source[index + 3];
-        output[index + 3] = alpha;
+      for (let y = 0; y < height; y++) {
+        const row = y * stride;
+        for (let x = 0; x < width; x++) {
+          const index = row + x * 4;
+          if (!source[index + 3]) continue;
+          const left = x > 0 && source[index - 1] ? index - 4 : index;
+          const right = x + 1 < width && source[index + 7] ? index + 4 : index;
+
+          let a = source[left], b = source[index], c = source[right];
+          horizontal[index] = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+
+          a = source[left + 1]; b = source[index + 1]; c = source[right + 1];
+          horizontal[index + 1] = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+
+          a = source[left + 2]; b = source[index + 2]; c = source[right + 2];
+          horizontal[index + 2] = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+        }
+      }
+
+      for (let y = 0; y < height; y++) {
+        const row = y * stride;
+        const hasAbove = y > 0;
+        const hasBelow = y + 1 < height;
+        for (let x = 0; x < width; x++) {
+          const index = row + x * 4;
+          const alpha = source[index + 3];
+          output[index + 3] = alpha;
+          if (!alpha) continue;
+          const above = hasAbove && source[index - stride + 3] ? index - stride : index;
+          const below = hasBelow && source[index + stride + 3] ? index + stride : index;
+
+          let a = horizontal[above], b = horizontal[index], c = horizontal[below];
+          let smooth = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+          output[index] = Math.abs(source[index] - smooth) * amplitude;
+
+          a = horizontal[above + 1]; b = horizontal[index + 1]; c = horizontal[below + 1];
+          smooth = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+          output[index + 1] = Math.abs(source[index + 1] - smooth) * amplitude;
+
+          a = horizontal[above + 2]; b = horizontal[index + 2]; c = horizontal[below + 2];
+          smooth = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+          output[index + 2] = Math.abs(source[index + 2] - smooth) * amplitude;
+        }
+      }
+    } else if (mode === "laplacian") {
+      for (let y = 0; y < height; y++) {
+        const row = y * stride;
+        const aboveOff = y > 0 ? -stride : 0;
+        const belowOff = y + 1 < height ? stride : 0;
+        for (let x = 0; x < width; x++) {
+          const index = row + x * 4;
+          const alpha = source[index + 3];
+          output[index + 3] = alpha;
+          if (!alpha) continue;
+          const left = x > 0 && source[index - 1] ? index - 4 : index;
+          const right = x + 1 < width && source[index + 7] ? index + 4 : index;
+          const above = source[index + aboveOff + 3] ? index + aboveOff : index;
+          const below = source[index + belowOff + 3] ? index + belowOff : index;
+          const factor = amplitude * 0.5;
+          output[index] = Math.abs(4 * source[index] - (source[left] + source[right] + source[above] + source[below])) * factor;
+          output[index + 1] = Math.abs(4 * source[index + 1] - (source[left + 1] + source[right + 1] + source[above + 1] + source[below + 1])) * factor;
+          output[index + 2] = Math.abs(4 * source[index + 2] - (source[left + 2] + source[right + 2] + source[above + 2] + source[below + 2])) * factor;
+        }
+      }
+    } else if (mode === "variance") {
+      const luma = this._getLuma({ data: source, width, height });
+      for (let y = 0; y < height; y++) {
+        const y0 = y > 0 ? y - 1 : 0;
+        const y1 = y + 1 < height ? y + 1 : height - 1;
+        for (let x = 0; x < width; x++) {
+          const x0 = x > 0 ? x - 1 : 0;
+          const x1 = x + 1 < width ? x + 1 : width - 1;
+          const index = (y * width + x) * 4;
+          const alpha = source[index + 3];
+          output[index + 3] = alpha;
+          if (!alpha) continue;
+          let sum = 0, sq = 0, cnt = 0;
+          for (let ny = y0; ny <= y1; ny++) {
+            const nRow = ny * width;
+            for (let nx = x0; nx <= x1; nx++) {
+              const v = luma[nRow + nx];
+              sum += v; sq += v * v; cnt++;
+            }
+          }
+          const mean = sum / cnt;
+          const std = Math.sqrt(Math.max(0, sq / cnt - mean * mean)) * amplitude;
+          output[index] = std;
+          output[index + 1] = std;
+          output[index + 2] = std;
+        }
+      }
+    } else {
+      for (let i = 0; i < len; i += 4) {
+        const alpha = source[i + 3];
+        output[i + 3] = alpha;
         if (!alpha) continue;
-        const above = hasAbove && source[index - stride + 3] ? index - stride : index;
-        const below = hasBelow && source[index + stride + 3] ? index + stride : index;
-
-        let a = horizontal[above], b = horizontal[index], c = horizontal[below];
-        let smooth = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
-        output[index] = Math.abs(source[index] - smooth) * amplitude;
-
-        a = horizontal[above + 1]; b = horizontal[index + 1]; c = horizontal[below + 1];
-        smooth = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
-        output[index + 1] = Math.abs(source[index + 1] - smooth) * amplitude;
-
-        a = horizontal[above + 2]; b = horizontal[index + 2]; c = horizontal[below + 2];
-        smooth = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
-        output[index + 2] = Math.abs(source[index + 2] - smooth) * amplitude;
+        const r = source[i], g = source[i + 1], b = source[i + 2];
+        if (mode === "luma") {
+          const y = 0.299 * r + 0.587 * g + 0.114 * b;
+          output[i] = y; output[i + 1] = y; output[i + 2] = y;
+        } else if (mode === "cb") {
+          const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+          output[i] = cb; output[i + 1] = cb; output[i + 2] = cb;
+        } else if (mode === "cr") {
+          const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+          output[i] = cr; output[i + 1] = cr; output[i + 2] = cr;
+        } else if (mode === "red") {
+          output[i] = r; output[i + 1] = r; output[i + 2] = r;
+        } else if (mode === "green") {
+          output[i] = g; output[i + 1] = g; output[i + 2] = g;
+        } else if (mode === "blue") {
+          output[i] = b; output[i + 1] = b; output[i + 2] = b;
+        }
       }
     }
 
@@ -344,4 +417,151 @@ export class ForensicCanvasEngine {
     context.putImageData(result, 0, 0);
     return result;
   }
+
+  drawGhostHeatmap(context, differences, width, height, gain, original, opacity, targetImageData = null) {
+    const result = targetImageData || context.createImageData(width, height);
+    const out = result.data;
+    const orig = original.data;
+    const inv = 1 - opacity;
+    const len = out.length;
+    const scale = gain / 3;
+    for (let i = 0; i < len; i += 4) {
+      let t = (differences[i] + differences[i + 1] + differences[i + 2]) * scale / 255;
+      if (t > 1) t = 1;
+      // Low error = cool cyan/blue (potential local minimum), high error = warm amber/red
+      let r, g, b;
+      if (t < 0.25) {
+        const k = t * 4;
+        r = 12; g = 28 + k * 140; b = 70 + k * 185;
+      } else if (t < 0.6) {
+        const k = (t - 0.25) / 0.35;
+        r = 12 + k * 238; g = 168 + k * 60; b = 255 - k * 200;
+      } else {
+        const k = (t - 0.6) / 0.4;
+        r = 250 + k * 5; g = 228 - k * 165; b = 55 - k * 35;
+      }
+      if (opacity >= 1) {
+        out[i] = r; out[i + 1] = g; out[i + 2] = b;
+      } else {
+        out[i] = orig[i] * inv + r * opacity;
+        out[i + 1] = orig[i + 1] * inv + g * opacity;
+        out[i + 2] = orig[i + 2] * inv + b * opacity;
+      }
+      out[i + 3] = 255;
+    }
+    context.putImageData(result, 0, 0);
+    return result;
+  }
+
+  drawQualityCurve(canvas, curve, activeQuality) {
+    const ctx = canvas.getContext("2d");
+    const { width: w, height: h } = canvas;
+    ctx.clearRect(0, 0, w, h);
+    if (!curve?.length) return;
+    const maxMse = Math.max(...curve.map((p) => p.mse), 0.1);
+    const padX = 8, padY = 8;
+    const innerW = w - padX * 2, innerH = h - padY * 2;
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padX, padY + innerH);
+    ctx.lineTo(padX + innerW, padY + innerH);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#e4e4e7";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    curve.forEach((pt, idx) => {
+      const x = padX + ((pt.quality - 15) / 85) * innerW;
+      const y = padY + innerH - (pt.mse / maxMse) * innerH;
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    for (const pt of curve) {
+      const x = padX + ((pt.quality - 15) / 85) * innerW;
+      const y = padY + innerH - (pt.mse / maxMse) * innerH;
+      const isSelected = pt.quality === activeQuality;
+      ctx.fillStyle = isSelected ? "#f59e0b" : "#a1a1aa";
+      ctx.beginPath();
+      ctx.arc(x, y, isSelected ? 4 : 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+export function renderThumbnailProofOverlay(canvas, image, opacityPct = 50, mode = "blend") {
+  if (!canvas || !image || !image.complete) return false;
+  const srcWidth = image.naturalWidth || image.width || 0;
+  const srcHeight = image.naturalHeight || image.height || 0;
+  const width = Math.floor((srcWidth - 8) / 2);
+  const height = srcHeight;
+  if (width <= 0 || height <= 0) return false;
+
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return false;
+
+  const pct = Number.isFinite(Number(opacityPct)) ? Number(opacityPct) : 50;
+  const alpha = Math.max(0, Math.min(1, pct / 100));
+
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+  ctx.clearRect(0, 0, width, height);
+
+  if (mode === "split") {
+    ctx.drawImage(image, width + 8, 0, width, height, 0, 0, width, height);
+    const splitX = Math.round(width * alpha);
+    if (splitX > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, splitX, height);
+      ctx.clip();
+      ctx.drawImage(image, 0, 0, width, height, 0, 0, width, height);
+      ctx.restore();
+    }
+    if (splitX > 0 && splitX < width) {
+      ctx.strokeStyle = "rgba(250, 250, 250, 0.85)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(splitX + 0.5, 0);
+      ctx.lineTo(splitX + 0.5, height);
+      ctx.stroke();
+    }
+    return true;
+  }
+
+  if (mode === "diff" && typeof ctx.getImageData === "function") {
+    ctx.drawImage(image, width + 8, 0, width, height, 0, 0, width, height);
+    const primaryData = ctx.getImageData(0, 0, width, height);
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(image, 0, 0, width, height, 0, 0, width, height);
+    const thumbData = ctx.getImageData(0, 0, width, height);
+    const p = primaryData.data;
+    const t = thumbData.data;
+    const inv = 1 - alpha;
+    for (let i = 0; i < p.length; i += 4) {
+      const dR = Math.min(255, Math.abs(t[i] - p[i]) * 6);
+      const dG = Math.min(255, Math.abs(t[i + 1] - p[i + 1]) * 6);
+      const dB = Math.min(255, Math.abs(t[i + 2] - p[i + 2]) * 6);
+      p[i] = Math.round(p[i] * inv + dR * alpha);
+      p[i + 1] = Math.round(p[i + 1] * inv + dG * alpha);
+      p[i + 2] = Math.round(p[i + 2] * inv + dB * alpha);
+      p[i + 3] = 255;
+    }
+    ctx.putImageData(primaryData, 0, 0);
+    return true;
+  }
+
+  ctx.drawImage(image, width + 8, 0, width, height, 0, 0, width, height);
+  if (alpha > 0) {
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(image, 0, 0, width, height, 0, 0, width, height);
+    ctx.globalAlpha = 1;
+  }
+  return true;
 }

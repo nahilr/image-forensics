@@ -1,6 +1,6 @@
 import { instantiate } from 'lcms-wasm';
 import wasmUrl from 'lcms-wasm/dist/lcms.wasm?url';
-import { embeddedIcc, convertIcc } from './icc-profile.js';
+import { embeddedIcc, convertIcc, parseIccHeader } from './icc-profile.js';
 
 let lcmsPromise;
 
@@ -27,6 +27,7 @@ self.onmessage = async ({ data: file }) => {
       rgb[j++] = pixels[i]; rgb[j++] = pixels[i + 1]; rgb[j++] = pixels[i + 2];
     }
     const converted = convertIcc(lcms, profile, rgb);
+    const profileInfo = parseIccHeader(profile);
     const output = new Uint8ClampedArray(width * 3 * height * 4);
     const stride = width * 4;
     const stride2 = width * 8;
@@ -63,6 +64,6 @@ self.onmessage = async ({ data: file }) => {
         if (alpha && (a0 !== b0 || a1 !== b1 || a2 !== b2)) changed++;
       }
     }
-    self.postMessage({ width: width * 3, height, data: output, changed }, [output.buffer]);
+    self.postMessage({ width: width * 3, height, data: output, changed, profileInfo }, [output.buffer]);
   } catch (error) { self.postMessage({ error: error.message || 'ICC comparison failed.' }); }
 };

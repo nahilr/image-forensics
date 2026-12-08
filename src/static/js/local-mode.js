@@ -263,8 +263,14 @@ async function inspectMetadata(result, image, signal) {
   if (meta.software) result.findings.push(`Software tag: ${meta.software}.`);
   const jpeg = meta.jpeg_structure;
   if (meta.parser_warning) result.findings.push(meta.parser_warning);
+  if (jpeg?.coding_mode || jpeg?.subsampling) {
+    result.findings.push(`JPEG stream: ${[jpeg.coding_mode, jpeg.subsampling ? `subsampling ${jpeg.subsampling}` : null, jpeg.scan_count ? `${jpeg.scan_count} scan${jpeg.scan_count === 1 ? "" : "s"}` : null].filter(Boolean).join(", ")}.`);
+  }
   if (jpeg?.estimated_quality != null) {
     result.findings.push(`JPEG quantization tables match IJG quality ~${jpeg.estimated_quality}${jpeg.estimated_quality_chroma != null ? ` (chroma ~${jpeg.estimated_quality_chroma})` : ""}.`);
+  }
+  if (meta.service_info?.candidates?.length) {
+    result.findings.push(`Service / encoder compatibility heuristics: ${meta.service_info.candidates.join("; ")}. (Heuristics are not attribution.)`);
   }
   if (meta.structure_warning || jpeg?.structure_warning) {
     result.findings.push(meta.structure_warning || jpeg.structure_warning);
@@ -332,8 +338,17 @@ function describeStatistics(result, output) {
     result.findings.push(`Fourier spectrum: ${m.fft.spike_count} peaks met the heuristic threshold.`);
   }
   if (m.pca) result.findings.push(`RGB principal components explain ${m.pca.variance_pct.map((value) => value.toFixed(2) + "%").join(", ")} of color variance.`);
-  for (const [label, metric] of [["JPEG block grid", m.bag], ["JPEG recompression sweep", m.ghost], ["LSB pair test", m.lsb]]) {
+  for (const [label, metric] of [["JPEG block grid", m.bag], ["8×8 DCT periodicity", m.dct], ["JPEG recompression sweep", m.ghost], ["LSB pair test", m.lsb]]) {
     if (metric?.available === false) result.findings.push(`${label}: ${metric.reason || "unavailable for this source"}`);
+  }
+  if (m.dct?.available) {
+    if (m.dct.double_compression_signal) {
+      const description = `8×8 DCT AC histograms show periodic quantization spacing (period ${m.dct.detected_period}, ratio ${m.dct.periodicity_ratio}×). Double saving or strong tonal periodicity can produce this pattern.`;
+      result.findings.push(description);
+      observation(result, "double_jpeg_periodicity", "DCT quantization periodicity", description);
+    } else {
+      result.findings.push(`8×8 DCT coefficient scan (${m.dct.blocks_analyzed} blocks) detected no multi-band quantization periodicity.`);
+    }
   }
   if (m.bag?.grid_detected) {
     if (Number.isFinite(m.bag.mismatched_blocks_pct)) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { deflateSync } from 'node:zlib';
 import { instantiate } from 'lcms-wasm';
-import { embeddedIcc, convertIcc } from '../src/static/js/icc-profile.js';
+import { embeddedIcc, convertIcc, parseIccHeader } from '../src/static/js/icc-profile.js';
 
 const fixture = () => readFile(new URL('./fixtures/srgb.icc', import.meta.url));
 const u32 = (n) => { const bytes = Buffer.alloc(4); bytes.writeUInt32BE(n); return bytes; };
@@ -48,4 +48,12 @@ test('LittleCMS converts a real sRGB profile back to sRGB and rejects invalid pr
   }
   assert.notDeepEqual([...convertIcc(lcms, modified, pixels)], [...pixels]);
   assert.throws(() => convertIcc(lcms, new Uint8Array(128), pixels), /invalid/);
+});
+
+test('parseIccHeader extracts color space, intent, and profile description', async () => {
+  const info = parseIccHeader(await fixture());
+  assert.equal(info.colorSpace, 'RGB');
+  assert.equal(info.pcs, 'XYZ');
+  assert.ok(info.description);
+  assert.equal(parseIccHeader(new Uint8Array(10)), null);
 });
