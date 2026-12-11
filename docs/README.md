@@ -1,6 +1,6 @@
 # Image Forensics Studio — documentation
 
-This directory is the reference for how the application is built, what its measurements mean, and how to work on it. It describes the current code in `main`; there are no design proposals or implementation plans here.
+This directory is the reference for how the application is built, what its measurements mean, and how to work on it. It describes the current code and tracks the evidence behind its measurements.
 
 ## Index
 
@@ -10,6 +10,10 @@ This directory is the reference for how the application is built, what its measu
 | [architecture.md](architecture.md) | Runtime topology, worker boundaries, case storage, build and deploy. |
 | [algorithms.md](algorithms.md) | Exact inspection and analysis behaviour, constants, thresholds, evidence files. |
 | [methodology.md](methodology.md) | How to run a review, interpret each signal, and state limits honestly. |
+| [forensic-validation.md](forensic-validation.md) | Research comparison and validation priorities. |
+| [copy-move-benchmark.md](copy-move-benchmark.md) | Reproducible synthetic controls and measured spatial matcher results. |
+| [real-copy-move-benchmark.md](real-copy-move-benchmark.md) | Held-out photographs with controlled edits and benign exports. |
+| [browser-benchmark.md](browser-benchmark.md) | Browser versions, reproducible JPEG worker checks, and observed encoder differences. |
 | [development.md](development.md) | Local setup, test strategy, extension points, conventions, release checklist. |
 
 ## Reading paths

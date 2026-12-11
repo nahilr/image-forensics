@@ -2,6 +2,10 @@
 
 This review compares the working tree at base commit `98792b4` with published methods and reference implementations. All 56 tests passed with `npm test`. The tests establish behavior on controlled inputs. This review measured no detection accuracy and ran no browser, corpus, or cross-tool comparisons. The experiments below are proposed validation work.
 
+## Follow-up implementation
+
+The comparison below records the original gaps. The current DCT check reads stored AC coefficients for supported baseline JPEGs. ORB output distinguishes candidate matches from fitted inliers. ELA reports the unrounded-channel percentile and display gain. The [spatial copy-move benchmark](copy-move-benchmark.md) now measures synthetic localization and false flags. The JPEG ghost sweep covers all 64 grid offsets and reports the winning candidate’s offset. A [held-out real-photo benchmark](real-copy-move-benchmark.md) measures the spatial matcher on three source photographs with known edits and benign controls. The [browser benchmark](browser-benchmark.md) records engine-specific recompression behavior. Broader corpus validation and calibration of the expanded ghost search remain open.
+
 ## P0 · Prevent unsupported conclusions
 
 | Inference to avoid | What this implementation establishes | First validation |
