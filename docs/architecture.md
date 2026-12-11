@@ -53,7 +53,8 @@ sequenceDiagram
   participant A as Analysis worker
   participant R as Report
 
-  U->>UI: select file
+  U->>UI: select local file or request URL import
+  UI->>UI: URL import fetches directly from image host (if CORS permits)
   UI->>I: File
   I->>I: signature, structure, metadata, strings
   I->>I: MD5 / SHA-1 / SHA-256
@@ -64,7 +65,9 @@ sequenceDiagram
   A-->>UI: metrics + evidence PNGs
   UI->>UI: findings, observations, badges
   UI->>R: buildReport()
-  R-->>U: Markdown + JSON download
+  R-->>U: Markdown + JSON downloads
+  U->>UI: optional portable HTML export
+  UI->>UI: embed original image + available evidence locally
 ```
 
 1. **Intake.** `importImages` de-duplicates by filename and role within the case and rejects files that fail inspection. Files over 50 MiB or 40 megapixels are refused.
@@ -72,7 +75,7 @@ sequenceDiagram
 3. **Persistence.** Records keep the `File`, inspection result, role, order, and timestamps. If the stored inspection version differs from `INSPECTION_VERSION`, the file is re-inspected on restore.
 4. **Analysis.** Each tool runs in isolation. The orchestrator converts raw metrics into `findings`, `limitations`, `observations`, and `evidence_files`. Every evidence output carries an `id`, `name`, `label`, `category`, `kind`, `description`, and `comparable` flag; unavailable checks stay in the list with an `unavailableReason` so the UI can explain what was skipped.
 5. **Presentation.** `groupEvidenceFiles` orders outputs into canonical categories. The workspace renders one summary strip and one labelled gallery per category, the findings sidebar reuses the same grouping in compact form, and `state.outputFilters` drives the statistical output switcher.
-6. **Reporting.** `buildReport` strips object URLs, groups outputs by category and description, summarises completed/unavailable/failed tools, and emits Markdown and JSON.
+6. **Reporting.** `buildReport` strips object URLs, groups outputs by category and description, summarises completed/unavailable/failed tools, and emits Markdown and JSON. The optional portable HTML export embeds the original image, available evidence, and those reports into one local file.
 
 ## Case model
 
@@ -89,6 +92,7 @@ The case is local to one browser profile on one device. It is not synchronised a
 - Database: `image-forensics-studio`, version `2`.
 - Object store `images`, key path `id`; value fields: `id`, `name`, `role`, `file`, `inspection`, `createdAt`, `order`, `lastModified`.
 - Object store `case`, key `active-target`; value: the active image id.
+- Analysis results and evidence `blob:` URLs are held in page memory, not IndexedDB. After reload, saved images and inspection metadata return, but analysis must be run again and reports regenerated.
 - `clearLocalImages` removes every record. There is no partial deletion UI.
 
 IndexedDB can be blocked by another tab holding an older schema version; the store rejects with a message asking the user to close other tabs.
@@ -116,9 +120,9 @@ flowchart LR
 | --- | --- |
 | File size | Rejected above 50 MiB (`MAX_FILE_BYTES`). |
 | Pixel count | Rejected above 40 MP, checked from stored dimensions when available and again after decode. |
-| Analysis scale | ELA/statistics/FFT sample at ≤1800/1600 px; copy-move at 900 px; ORB at 1200/1600 px; residuals and shadow at 1000/900 px. |
-| Native-pixel tools | Block grid, JPEG ghost, and LSB use an unscaled, orientation-neutral decode capped at 1600 px and report `comparable: false` when the sample is cropped or rotated. |
-| Time | Each worker run has a 90-second timeout and is terminated on abort. |
+| Analysis scale | Source dimensions. FFT combines 512×512 transforms across the image. Thumbnail matching uses a shared preview scale. |
+| Native-pixel tools | Block grid, JPEG ghost, and LSB use an unscaled, orientation-neutral decode and report `comparable: false` when display orientation differs. |
+| Time | Suite jobs run sequentially, with a five-minute timeout per worker and termination on abort. |
 | Target switch | The running analysis is aborted; the unfinished result is discarded. |
 | Worker error | Recorded as a failed result for that tool; other tools are unaffected. |
 | Missing codec | Inspection fails with a browser-decoding message; no partial record is kept. |

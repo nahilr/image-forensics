@@ -66,3 +66,9 @@ test('reveals baseline JPEG MCU bounds without changing the original bytes', asy
   assert.deepEqual([expandedProg.paddedWidth, expandedProg.paddedHeight], [1200, 912]);
   await assert.rejects(readHiddenWebp(new Blob(['not webp'])), /WebP/);
 });
+
+test('preserves stored RGB for bit-plane analysis regardless of alpha', async () => {
+  const source = png([0, 11, 22, 33, 0, 44, 55, 66, 128, 77, 88, 99, 255], 3, 1);
+  const result = await readHiddenPng(source, { storedSamples: true });
+  assert.deepEqual([...result.data], [11, 22, 33, 255, 44, 55, 66, 255, 77, 88, 99, 255]);
+});

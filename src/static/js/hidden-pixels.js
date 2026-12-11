@@ -1,5 +1,5 @@
 // Recover encoded colors before canvas premultiplication discards transparent RGB.
-export async function readHiddenPng(file) {
+export async function readHiddenPng(file, { storedSamples = false } = {}) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const signature = [137, 80, 78, 71, 13, 10, 26, 10];
   if (!signature.every((byte, i) => bytes[i] === byte)) throw new Error('Hidden RGB inspection requires a PNG image.');
@@ -9,6 +9,7 @@ export async function readHiddenPng(file) {
   const depths = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
   const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type];
   if (!width || !height || width * height > 40000000 || !depths[type]?.includes(depth) || bytes[26] || bytes[27] || interlace > 1) throw new Error('Invalid or unsupported PNG format.');
+  if (storedSamples && (depth !== 8 || (type !== 2 && type !== 6))) throw new Error("Stored RGB samples require an 8-bit truecolor PNG.");
   const parts = [];
   let palette, transparency, ended = false;
   for (let offset = 8; offset + 12 <= bytes.length;) {
@@ -73,7 +74,7 @@ export async function readHiddenPng(file) {
       let out = rowOutBase * 4;
       if (depth === 8 && type === 6) {
         for (let x = 0, s = 0; x < w; x++, s += 4, out += stepOut) {
-          if (row[s + 3] < 255) {
+          if (storedSamples || row[s + 3] < 255) {
             result[out] = row[s];
             result[out + 1] = row[s + 1];
             result[out + 2] = row[s + 2];
@@ -87,7 +88,7 @@ export async function readHiddenPng(file) {
         const tr1 = hasTrns ? transparent(2) : -1;
         const tr2 = hasTrns ? transparent(4) : -1;
         for (let x = 0, s = 0; x < w; x++, s += 3, out += stepOut) {
-          if (hasTrns && row[s] === tr0 && row[s + 1] === tr1 && row[s + 2] === tr2) {
+          if (storedSamples || (hasTrns && row[s] === tr0 && row[s + 1] === tr1 && row[s + 2] === tr2)) {
             result[out] = row[s];
             result[out + 1] = row[s + 1];
             result[out + 2] = row[s + 2];

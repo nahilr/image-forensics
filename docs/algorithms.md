@@ -109,11 +109,11 @@ Level sweep, luminance gradient, noise, and ELA previews provide an opacity cont
 
 The on-demand hidden-pixel view decodes PNG scanlines in a worker, including Adam7 interlacing, palette and grayscale transparency, and 16-bit color; stored RGB beneath partly or fully transparent pixels is shown at 8-bit display precision. For WebP images, `readHiddenWebp` preserves hidden RGB stored under alpha-transparent areas (`alpha === 0` set opaque, opaque pixels black). For JPEGs (baseline `SOF0`, extended `SOF1`, and progressive `SOF2`, interleaved and non-interleaved scans), the worker expands the frame to whole MCU boundaries before browser decoding and shows pixels beyond the original frame. JPEG edge values are decoder-dependent and may simply reflect encoder padding.
 
-The ICC comparison extracts JPEG APP2, PNG iCCP or WebP ICCP profiles up to 4 MiB, parses header metadata (`parseIccHeader`: version, color space, PCS, rendering intent, platform, creator, `desc`/`mluc` description), and uses LittleCMS to convert RGB samples from the embedded profile to sRGB using relative colorimetric intent. It displays browser-decoded unconverted RGB, converted RGB, and an eightfold amplified difference, on a preview no larger than 1000 px per side. Non-RGB profiles are rejected because browser-decoded RGB cannot represent their original channel values. Browser decoding, downscaling and alpha premultiplication can alter the samples; this is not an exact simulation of any particular application, monitor or color-management settings.
+The ICC comparison extracts JPEG APP2, PNG iCCP or WebP ICCP profiles up to 4 MiB, parses header metadata (`parseIccHeader`: version, color space, PCS, rendering intent, platform, creator, `desc`/`mluc` description), and uses LittleCMS to convert RGB samples from the embedded profile to sRGB using relative colorimetric intent. It displays browser-decoded unconverted RGB, converted RGB, and an eightfold amplified difference, at source resolution. Non-RGB profiles are rejected because browser-decoded RGB cannot represent their original channel values. Browser decoding and alpha premultiplication can alter the samples; this is not an exact simulation of any particular application, monitor or color-management settings.
 
 ## 4. Statistical engine
 
-The engine samples the decoded image (longest side ≤1600 px). For JPEG and 8-bit truecolour PNG it also makes an unscaled, orientation-neutral decode capped at 1600 px for the tools that need native pixels.
+The engine uses the full decoded dimensions. For JPEG and 8-bit truecolour PNG it also makes an orientation-neutral decode for checks that need the stored pixel grid.
 
 ### 4.1 Descriptive statistics
 
@@ -121,12 +121,12 @@ The engine samples the decoded image (longest side ≤1600 px). For JPEG and 8-b
 - Shannon entropy per channel and for luma.
 - Means, standard deviations, and pairwise channel correlations; a correlation is `null` when either variance is zero.
 - Luminance 95th percentile.
-- Mean absolute neighbour difference on a grid with `step = max(1, floor(min(w,h)/512))`.
+- Mean absolute difference across all horizontally and vertically adjacent pixel pairs.
 - Transparency is reported because RGB values under alpha are browser-decoded, not original sensor values.
 
 ### 4.2 2D FFT
 
-- Centred 512×512 luma crop (smaller images are zero-padded by the fixed transform size).
+- 512×512 luma tiles at source resolution. The final tiles align with the image edges and can overlap their neighbors. Smaller inputs are zero-padded. The display combines the tiles using the square root of mean power per frequency.
 - Mean subtraction and a separable Hann window.
 - In-place radix-2 FFT: rows then columns, with precomputed bit-reversal, cosine, and sine tables.
 - Magnitude is `log1p(hypot(re, im))`, shifted so the centre is zero frequency. Display range maps the 1st–99.9th percentile to 0–255 with a blue→green→white ramp and adds centre lines and radii.
@@ -149,7 +149,7 @@ The engine samples the decoded image (longest side ≤1600 px). For JPEG and 8-b
 - A global phase is accepted at strength **≥1.25**. The image is then tiled in 32 px squares (15 px margin), each local phase is tested at **≥1.55**, and a tile is "mismatched" when a measured axis uses a different phase from the global one.
 - More than **15%** mismatched tiles raises `grid_variation`; the overlay draws red for mismatched, green for matching, and white grid lines where a global phase was found.
 - Requires at least 32×32 px and a JPEG source.
-- **8×8 DCT analysis** (`generateDctAnalysis`) computes a forward 2D-DCT over up to `200×200` 8×8 blocks, visualizes normalized AC coefficient energy (`browser_dct_energy_map.png`), and scans integer comb periods `p ∈ [2, 16]` on non-zero AC coefficients to report `detected_period`, `periodicity_ratio`, and `double_jpeg_periodicity`.
+- **8×8 DCT analysis** (`generateDctAnalysis`) computes a forward 2D-DCT over all complete 8×8 blocks, visualizes normalized AC coefficient energy (`browser_dct_energy_map.png`), and scans integer comb periods `p ∈ [2, 16]` on non-zero AC coefficients to report `detected_period`, `periodicity_ratio`, and `double_jpeg_periodicity`.
 
 ### 4.5 JPEG ghost sweep
 
@@ -161,7 +161,7 @@ The engine samples the decoded image (longest side ≤1600 px). For JPEG and 8-b
 
 ### 4.6 LSB pairs-of-values
 
-- Requires an 8-bit truecolour PNG; transparency makes original RGB bit planes unavailable.
+- Requires an 8-bit truecolour PNG. The bit-plane test reads stored RGB directly from PNG scanlines, including samples beneath transparency, before browser color conversion or alpha premultiplication.
 - Renders the RGB least-significant bit planes (black/white).
 - On the blue channel, for each pair `(2k, 2k+1)` with at least 10 samples:
   `χ² += (a − b)² / (a + b)`, `dof++`.
@@ -172,18 +172,18 @@ The engine samples the decoded image (longest side ≤1600 px). For JPEG and 8-b
 
 ### 5.1 Spatial block matching (primary)
 
-- Analysis copy at longest side ≤900 px.
+- Source resolution.
 - 16×16 blocks sampled every 4 px.
 - Each block gets a 4×4 cell signature normalised around the block mean and rounded; blocks with variance below the adjustable minimum (default 45) are skipped, and blocks with cell variance ≥20 are also queued for approximate matching.
 - **Exact matches** are found with a double rolling hash (8×8 window, row base 257, column base 263) over every pixel, so translations off the 4 px grid are still found. Anchor lists longer than 12 are treated as texture and skipped.
 - **Approximate matches** compare the next eight signatures in sorted order; total signature difference must be ≤4.
 - Minimum displacement is **28 px**. Accepted mean absolute difference is **≤0.5** for exact and **≤7** by default after removing a constant brightness bias for approximate matches; the maximum is adjustable.
 - Matches are grouped by displacement vector. A group needs **≥16** matches by default; the minimum is adjustable and its largest connected region is retained.
-- Settings affect the spatial pass only; the signature prefilter, exact matching and ORB fallback retain their own fixed thresholds. Up to six clusters are reported; `coherent_candidate` is true when the leading cluster has **≥30** pairs. The overlay colours each cluster and covers both source and target blocks.
+- Settings affect the spatial pass only; the signature prefilter, exact matching and ORB check retain their own fixed thresholds. Up to six clusters are reported; `coherent_candidate` is true when the leading cluster has **≥30** pairs. The overlay colours each cluster and covers both source and target blocks.
 
-### 5.2 ORB feature fallback
+### 5.2 ORB feature check
 
-If the spatial pass finds no coherent candidate, the keypoint worker runs at ≤1600 px:
+When the spatial pass completes, the independent keypoint check runs at source resolution:
 
 - ORB with 5000 features, self-matched with `knnMatch(k=3)`.
 - Lowe ratio **0.75**, minimum separation `max(28 px, 2% of the short side)`, duplicate pairs removed.
@@ -195,19 +195,19 @@ This is reported as `repeated_features`; the code does not claim which copy, if 
 
 ## 6. Pairwise ORB matching
 
-- Both images decoded to greyscale at longest side ≤1200 px.
+- Both images are decoded to greyscale at source resolution.
 - ORB with 2500 features; brute-force Hamming `knnMatch(k=2)`.
 - Lowe ratio **0.75**; one best match per reference descriptor.
 - With at least 5 pairs, `findHomography` (RANSAC, 4 px, 2000 iterations, 0.995) marks inliers. Fewer than 5 pairs cannot be tested and return `null`.
-- Evidence is a side-by-side canvas with inlier correspondences.
+- Evidence is a side-by-side canvas labeled with the type of lines drawn: homography inliers or descriptor candidates without a supported fit. The report gives the inlier bounding-box area fraction in each image when a fit has inliers.
 
 ## 7. Reference residuals
 
-- Target and references decode at longest side ≤1000 px.
+- Target and references decode at source resolution.
 - References must decode to the **same source dimensions** as the target, be opaque, and not duplicate the target SHA-256. Up to six are used.
 - Residual = luma minus the 3×3 mean (a high-pass filter).
 - The reference pattern is the mean residual across usable references.
-- Pearson correlation is computed globally and per **128×128** tile.
+- Pearson correlation excludes the one-pixel border without a complete 3×3 neighborhood. The interior is measured globally and in tiles up to **128×128**, including partial edge tiles.
 - The overlay tints tiles blue for positive and orange for negative correlation, with opacity proportional to magnitude.
 - This is **not** PRNU estimation: there is no geometric alignment, no sensor calibration, and no source attribution.
 
@@ -229,8 +229,8 @@ This is reported as `repeated_features`; the code does not claim which copy, if 
 | --- | --- | --- |
 | File limit | 50 MiB | Intake |
 | Pixel limit | 40 MP | Intake |
-| Analysis long side | 1800 / 1600 / 1200 / 1000 / 900 px | ELA / statistics / ORB / residuals / copy-move, shadow |
-| Worker timeout | 90 s | All analyses |
+| Analysis long side | Source dimensions | Pixel analysis |
+| Worker timeout | 300 s | Suite workers |
 | Thumbnail flag | correlation < 0.75 | Metadata |
 | FFT spike | > 1.55 × radial baseline + 1.2 | Statistics |
 | BAG global / local phase | 1.25 / 1.55 | Statistics |
@@ -241,8 +241,8 @@ This is reported as `repeated_features`; the code does not claim which copy, if 
 | Copy-move block / step | 16 px / 4 px | Copy-move |
 | Copy-move min displacement | 28 px | Copy-move |
 | Copy-move group / flag | ≥ 16 by default / ≥ 30 pairs | Copy-move |
-| ORB self-match ratio | 0.75 | Copy-move fallback |
-| Affine useful | ≥ 26 inliers, ≥ 0.6 ratio, ≥ 3% footprint | Copy-move fallback |
+| ORB self-match ratio | 0.75 | Copy-move ORB |
+| Affine useful | ≥ 26 inliers, ≥ 0.6 ratio, ≥ 3% footprint | Copy-move ORB |
 | Pairwise ratio / homography | 0.75 / 4 px RANSAC | Pairwise |
 | Residual tile | 128 px | Reference residuals |
 | Shadow component | ≥ max(150 px, 0.15%) | Shadow |
@@ -261,7 +261,7 @@ This is reported as `repeated_features`; the code does not claim which copy, if 
 | `browser_jpeg_ghost_map.png` | Statistics | Largest lower-quality ghost cluster. |
 | `browser_lsb_bitplane0.png` | Statistics | RGB LSB planes. |
 | `spatial_copy_move_candidates.png` | Copy-move | Cluster overlay. |
-| `repeated_region_feature_matches.png` | Copy-move fallback | ORB affine inliers. |
+| `repeated_region_feature_matches.png` | Copy-move ORB | ORB affine inliers. |
 | `pairwise_orb_matches.png` | Pairwise | Side-by-side correspondences. |
 | `reference_residual_map.png` | Residuals | Per-tile correlation tint. |
 | `shadow_candidate_map.png` | Shadow | Candidate shadow vectors. |

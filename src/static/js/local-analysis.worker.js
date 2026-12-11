@@ -1,3 +1,4 @@
+import { readHiddenPng } from "./hidden-pixels.js";
 import { cloneSettings } from "./clone-settings.js";
 
 const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, value) => {
@@ -5,20 +6,16 @@ const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, value) => {
   return 255 * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 });
 
-async function loadPixels(file, maxSide = 1800, native = false) {
+async function loadPixels(file, native = false) {
   const bitmap = await createImageBitmap(file, native ? {
     imageOrientation: "none", colorSpaceConversion: "none", premultiplyAlpha: "none",
   } : undefined);
   try {
-    const { width: sourceWidth, height: sourceHeight } = bitmap;
-    const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
-    const width = native ? Math.min(maxSide, sourceWidth) : Math.max(1, Math.round(sourceWidth * scale));
-    const height = native ? Math.min(maxSide, sourceHeight) : Math.max(1, Math.round(sourceHeight * scale));
+    const { width, height } = bitmap;
     const canvas = new OffscreenCanvas(width, height);
     const context = canvas.getContext("2d", { willReadFrequently: true });
-    if (native) context.drawImage(bitmap, 0, 0);
-    else context.drawImage(bitmap, 0, 0, width, height);
-    return { canvas, width, height, sourceWidth, sourceHeight, data: context.getImageData(0, 0, width, height).data };
+    context.drawImage(bitmap, 0, 0);
+    return { canvas, width, height, sourceWidth: width, sourceHeight: height, data: context.getImageData(0, 0, width, height).data };
   } finally {
     bitmap.close();
   }
@@ -83,20 +80,19 @@ function statistics({ data, width, height }) {
   }
 
   let edgeDifference = 0, edgeSamples = 0;
-  const step = Math.max(1, Math.floor(Math.min(width, height) / 512));
-  const rowStepBytes = step * width * 4;
-  const colStepBytes = step * 4;
-  for (let y = 0; y < height; y += step) {
+  const rowStepBytes = width * 4;
+  const colStepBytes = 4;
+  for (let y = 0; y < height; y ++) {
     const rowBase = y * width * 4;
-    for (let x = 0; x < width; x += step) {
+    for (let x = 0; x < width; x ++) {
       const index = rowBase + x * 4;
       const current = 0.2126 * data[index] + 0.7152 * data[index + 1] + 0.0722 * data[index + 2];
-      if (x >= step) {
+      if (x > 0) {
         const prev = index - colStepBytes;
         edgeDifference += Math.abs(current - (0.2126 * data[prev] + 0.7152 * data[prev + 1] + 0.0722 * data[prev + 2]));
         edgeSamples++;
       }
-      if (y >= step) {
+      if (y > 0) {
         const up = index - rowStepBytes;
         edgeDifference += Math.abs(current - (0.2126 * data[up] + 0.7152 * data[up + 1] + 0.0722 * data[up + 2]));
         edgeSamples++;
@@ -151,23 +147,22 @@ async function ela(file, metadata = {}) {
   recompressed.close();
   const changed = context.getImageData(0, 0, width, height).data;
   const count = width * height;
-  const values = new Uint8Array(count);
-  const histogram = new Uint32Array(256);
+  const values = new Uint16Array(count);
+  const histogram = new Uint32Array(766);
   let total = 0;
   for (let i = 0, p = 0; p < count; i += 4, p++) {
     const sum = Math.abs(original[i] - changed[i]) + Math.abs(original[i + 1] - changed[i + 1]) + Math.abs(original[i + 2] - changed[i + 2]);
-    const delta = (sum + 1.5) / 3 | 0;
-    values[p] = delta;
-    histogram[delta]++;
+    values[p] = sum;
+    histogram[sum]++;
     total += sum;
   }
   let cumulative = 0, p95 = 0;
   const p95Rank = Math.ceil(count * 0.95);
-  for (let index = 0; index < 256; index++) {
+  for (let index = 0; index < histogram.length; index++) {
     cumulative += histogram[index];
     if (cumulative >= p95Rank) { p95 = index; break; }
   }
-  const scale = p95 > 0 ? 255 / p95 : 1;
+  const scale = p95 > 0 ? 255 / p95 : 1 / 3;
   const proof = context.createImageData(width, height);
   const deltas = proof.data;
   for (let p = 0, i = 0; p < count; p++, i += 4) {
@@ -177,7 +172,7 @@ async function ela(file, metadata = {}) {
   }
   context.putImageData(proof, 0, 0);
   return {
-    metrics: { ...metrics, mean_difference: total / (count * 3), p95_difference: p95 },
+    metrics: { ...metrics, mean_difference: total / (count * 3), p95_difference: p95 / 3, display_gain: scale * 3 },
     evidence: await second.convertToBlob({ type: "image/png" }),
   };
 }
@@ -220,28 +215,33 @@ function correlation(a, b, width, height, x0 = 0, y0 = 0, x1 = width, y1 = heigh
 async function prnu(file, references = []) {
   if (!references.length) return { metrics: { available: false, reason: "Add one or more reference images to compare high-pass residuals." } };
   const selected = references.slice(0, 6);
-  const [suspect, ...refImages] = await Promise.all([
-    loadPixels(file, 1000),
-    ...selected.map((ref) => loadPixels(ref, 1000).catch(() => null)),
-  ]);
+  const suspect = await loadPixels(file);
+  if (suspect.width < 3 || suspect.height < 3) return unavailable("Reference residuals require a complete 3×3 neighborhood.");
   if (hasTransparency(suspect.data)) {
     return { metrics: { available: false, reason: "Reference residuals require opaque pixels in the target." } };
   }
-  const usable = [];
-  for (const image of refImages) {
-    if (image?.sourceWidth === suspect.sourceWidth && image.sourceHeight === suspect.sourceHeight && !hasTransparency(image.data)) {
-      usable.push(grayResidual(image));
-    }
-  }
-  if (!usable.length) return { metrics: { available: false, reason: "None of the selected files decoded to opaque images with the target’s dimensions." } };
   const noise = grayResidual(suspect);
   const pattern = new Float32Array(noise.length);
-  const invUsable = 1 / usable.length;
-  for (const residual of usable) for (let p = 0; p < pattern.length; p++) pattern[p] += residual[p] * invUsable;
-  const global = correlation(noise, pattern, suspect.width, suspect.height);
-  const tile = 128, nx = Math.floor(suspect.width / tile), ny = Math.floor(suspect.height / tile);
+  let usable = 0;
+  for (const ref of selected) {
+    const image = await loadPixels(ref).catch(() => null);
+    if (image?.width !== suspect.width || image.height !== suspect.height || hasTransparency(image.data)) continue;
+    const residual = grayResidual(image);
+    for (let p = 0; p < pattern.length; p++) pattern[p] += residual[p];
+    usable++;
+  }
+  if (!usable) return { metrics: { available: false, reason: "None of the selected files decoded to opaque images with the target’s dimensions." } };
+  for (let p = 0; p < pattern.length; p++) pattern[p] /= usable;
+  const global = correlation(noise, pattern, suspect.width, suspect.height, 1, 1, suspect.width - 1, suspect.height - 1);
+  const tile = 128;
   const values = [];
-  for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) values.push({ x, y, value: correlation(noise, pattern, suspect.width, suspect.height, x * tile, y * tile, (x + 1) * tile, (y + 1) * tile) });
+  for (let y = 1; y < suspect.height - 1; y += tile) {
+    for (let x = 1; x < suspect.width - 1; x += tile) {
+      const x1 = Math.min(x + tile, suspect.width - 1);
+      const y1 = Math.min(y + tile, suspect.height - 1);
+      values.push({ x, y, x1, y1, value: correlation(noise, pattern, suspect.width, suspect.height, x, y, x1, y1) });
+    }
+  }
   const measured = values.filter(({ value }) => value !== null);
   const sorted = measured.map(({ value }) => value).sort((a, b) => a - b);
   const median = sorted.length ? (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2 : null;
@@ -250,10 +250,10 @@ async function prnu(file, references = []) {
     const canvas = new OffscreenCanvas(suspect.width, suspect.height);
     const ctx = canvas.getContext("2d");
     ctx.drawImage(suspect.canvas, 0, 0);
-    for (const { x, y, value } of measured) {
+    for (const { x, y, x1, y1, value } of measured) {
       const color = value < 0 ? "230, 135, 50" : "65, 165, 255";
       ctx.fillStyle = `rgba(${color}, ${0.65 * Math.abs(value)})`;
-      ctx.fillRect(x * tile, y * tile, tile, tile);
+      ctx.fillRect(x, y, x1 - x, y1 - y);
     }
     evidence = await canvas.convertToBlob({ type: "image/png" });
   }
@@ -261,13 +261,13 @@ async function prnu(file, references = []) {
     metrics: {
       global_correlation: global,
       tile_correlation_median: median,
-      references_used: usable.length,
+      references_used: usable,
       findings: [
-        `Compared ${usable.length} of ${selected.length} selected reference images using a 3×3 high-pass residual.`,
+        `Compared ${usable} of ${selected.length} selected reference images using a 3×3 high-pass residual.`,
         global !== null ? `Global residual correlation: ${global.toFixed(4)}.` : "Global correlation is undefined because a residual is constant.",
-        median !== null ? `Median correlation: ${median.toFixed(4)} across ${measured.length} measured tiles. Orange indicates negative correlation and blue indicates positive correlation. Opacity represents magnitude from 0 to 1.` : "No measurable 128 px tile correlations.",
+        median !== null ? `Median correlation: ${median.toFixed(4)} across ${measured.length} measured tiles. Orange indicates negative correlation and blue indicates positive correlation. Opacity represents magnitude from 0 to 1.` : "No measurable tile correlations.",
       ],
-      limitations: ["References must already be spatially aligned. The residuals include scene detail and cannot identify the camera or establish manipulation."]
+      limitations: ["The one-pixel border has no complete 3×3 neighborhood and is excluded. References must already be spatially aligned. The residuals include scene detail and cannot identify the camera or establish manipulation."]
     },
     evidence,
   };
@@ -305,7 +305,7 @@ async function shadow(file, metadata = {}) {
     sun = solarPosition(gps.latitude, gps.longitude, date);
     findings.push(`NOAA solar-position estimate from embedded GPS and capture time: azimuth ${sun.azimuth}° from north, elevation ${sun.elevation}°.`);
   } else findings.push("Solar position requires embedded GPS coordinates and a capture timestamp with an explicit UTC offset.");
-  const image = await loadPixels(file, 900);
+  const image = await loadPixels(file);
   const { data, width, height } = image;
   if (hasTransparency(data)) {
     findings.push("Candidate shadow vectors require an opaque image.");
@@ -559,17 +559,11 @@ function selectKth(arr, k, left = 0, right = arr.length - 1) {
   return arr[k];
 }
 
-function generate2DFftSpectrum(image) {
+function fftTile(image, srcX, srcY, cropW, cropH, re, im) {
   const N = FFT_N;
-  const { data, width, height } = image;
-
-  const srcX = Math.max(0, Math.floor((width - N) / 2));
-  const srcY = Math.max(0, Math.floor((height - N) / 2));
-  const cropW = Math.min(width, N);
-  const cropH = Math.min(height, N);
-
-  const re = new Float32Array(N * N);
-  const im = new Float32Array(N * N);
+  const { data, width } = image;
+  re.fill(0);
+  im.fill(0);
 
   let lumaSum = 0;
   const sampleCount = cropW * cropH;
@@ -638,6 +632,25 @@ function generate2DFftSpectrum(image) {
   transpose512(re);
   transpose512(im);
   for (let x = 0; x < N; x++) fft1dContiguous(re, im, x * N);
+}
+
+function generate2DFftSpectrum(image) {
+  const N = FFT_N;
+  const halfN = FFT_HALF;
+  const { width, height } = image;
+  const cropW = Math.min(width, N);
+  const cropH = Math.min(height, N);
+  const re = new Float32Array(N * N);
+  const im = new Float32Array(N * N);
+  const power = new Float64Array(N * N);
+  let tiles = 0;
+  for (let y = 0; y < height; y += N) {
+    for (let x = 0; x < width; x += N) {
+      fftTile(image, Math.min(x, width - cropW), Math.min(y, height - cropH), cropW, cropH, re, im);
+      for (let i = 0; i < power.length; i++) power[i] += re[i] ** 2 + im[i] ** 2;
+      tiles++;
+    }
+  }
   const total = N * N;
   const shiftedMag = new Float32Array(total);
   const magList = new Float32Array(total);
@@ -648,8 +661,7 @@ function generate2DFftSpectrum(image) {
     for (let y = 0; y < N; y++) {
       const sy = (y + halfN) & (N - 1);
       const idx = xBase + y;
-      const rVal = re[idx], iVal = im[idx];
-      const m = Math.log1p(Math.sqrt(rVal * rVal + iVal * iVal));
+      const m = Math.log1p(Math.sqrt(power[idx] / tiles));
       shiftedMag[sy * N + sx] = m;
       magList[idx] = m;
     }
@@ -732,8 +744,7 @@ function generate2DFftSpectrum(image) {
       fft_size: `${N}×${N}`,
       sample_width: cropW,
       sample_height: cropH,
-      sample_x: srcX,
-      sample_y: srcY,
+      tiles_analyzed: tiles,
       spike_count: spikeCount,
       display_range_db: pLow > 0 && pHigh > pLow ? +(20 * Math.log10(Math.expm1(pHigh) / Math.expm1(pLow))).toFixed(1) : null,
     }
@@ -1026,7 +1037,7 @@ async function generateBlockArtifactGrid(image) {
       offset_x: offsetX,
       offset_y: offsetY,
       strength: +Math.max(phases[0].strength, phases[1].strength).toFixed(3),
-      mismatched_blocks_pct: measured ? +(100 * mismatched / measured).toFixed(1) : null,
+      mismatched_blocks_pct: measured ? 100 * mismatched / measured : null,
       measured_blocks: measured,
     },
   };
@@ -1060,9 +1071,9 @@ async function generateJpegGhost(image, sourceQuality) {
   const rowBlockErr = new Float64Array(columns);
   const usableWidth = columns * size;
 
-  const blobPromises = levels.map((quality) => canvas.convertToBlob({ type: "image/jpeg", quality: quality / 100 }));
   for (let li = 0; li < levels.length; li++) {
-    const blob = await blobPromises[li];
+    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: levels[li] / 100 });
+    if (blob.type !== "image/jpeg") throw new Error("The browser did not produce a JPEG for the quality sweep.");
     const bitmap = await createImageBitmap(blob);
     try {
       rechrome.drawImage(bitmap, 0, 0);
@@ -1147,6 +1158,9 @@ async function generateJpegGhost(image, sourceQuality) {
     metrics: {
       available: true,
       dominant_quality: sourceQuality,
+      browser_quality_levels: levels,
+      tested_grid_offset: [0, 0],
+      measured_blocks: blocks,
       foreign_quality: quality,
       largest_cluster: largest.length,
       foreign_cluster_detected: suggested,
@@ -1309,8 +1323,8 @@ async function generateSpatialCopyMove(image, options) {
   const cols = Math.floor((width - size) / step) + 1;
   const rows = Math.floor((height - size) / step) + 1;
   const maxFeat = width >= size && height >= size ? cols * rows : 0;
-  const featX = new Uint16Array(maxFeat);
-  const featY = new Uint16Array(maxFeat);
+  const featX = new Uint32Array(maxFeat);
+  const featY = new Uint32Array(maxFeat);
   const featSig = new Int16Array(maxFeat * 16);
   const featApprox = new Uint8Array(maxFeat);
   let featCount = 0;
@@ -1363,7 +1377,7 @@ async function generateSpatialCopyMove(image, options) {
     const sx = reverse ? x2 : x1, sy = reverse ? y2 : y1;
     const tx = reverse ? x1 : x2, ty = reverse ? y1 : y2;
     const ndx = reverse ? -dx : dx, ndy = reverse ? -dy : dy;
-    const key = ((ndy + 1024) << 12) | ndx;
+    const key = ndx * (2 * height - 1) + ndy + height - 1;
     const index = sy * width + sx;
     let group = groups.get(key);
     if (group?.matches.has(index)) return;
@@ -1716,19 +1730,19 @@ async function generateDctAnalysis(image) {
 }
 
 async function ghostCurveWorker(file) {
-  const image = await loadPixels(file, 1000);
+  const image = await loadPixels(file);
   const { canvas, width, height, data } = image;
   if (hasTransparency(data)) {
     throw new Error("JPEG quality curve scanning requires an opaque image.");
   }
   const qualities = [15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100];
-  const blobPromises = qualities.map((q) => canvas.convertToBlob({ type: "image/jpeg", quality: q / 100 }));
   const scratch = new OffscreenCanvas(width, height);
   const ctx = scratch.getContext("2d", { willReadFrequently: true });
   const invDenom = 1 / (width * height * 3);
   const curve = [];
   for (let i = 0; i < qualities.length; i++) {
-    const blob = await blobPromises[i];
+    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: qualities[i] / 100 });
+    if (blob.type !== "image/jpeg") throw new Error("The browser did not produce a JPEG for the quality sweep.");
     const bitmap = await createImageBitmap(blob);
     try {
       ctx.drawImage(bitmap, 0, 0);
@@ -1879,7 +1893,7 @@ self.addEventListener("message", async (event) => {
     if (key === "pca-preview") {
       const cacheKey = `${file.name || ""}:${file.size}:${file.lastModified || 0}`;
       if (!pcaPreviewCache || pcaPreviewCache.key !== cacheKey) {
-        const image = await loadPixels(file, 1600);
+        const image = await loadPixels(file);
         pcaPreviewCache = { key: cacheKey, image, srgb: null, linearData: null, linear: null };
       }
       const isLin = Boolean(options?.linearize);
@@ -1909,41 +1923,36 @@ self.addEventListener("message", async (event) => {
     if (key === "statistical") {
       const jpeg = metadata.format === "JPEG";
       const truecolorPng = metadata.format === "PNG" && await pngHasSupportedBitDepth(file);
-      const [image, native] = await Promise.all([
-        loadPixels(file, 1600),
-        jpeg || truecolorPng ? loadPixels(file, 1600, true) : Promise.resolve(null),
-      ]);
-      // Start async JPEG Ghost recompression first so browser codec threads overlap with CPU passes.
-      const ghostPromise = jpeg
-        ? generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality)
-        : unavailable("JPEG ghost analysis requires a JPEG source.");
+      let image = await loadPixels(file);
       const basicStats = statistics(image);
-      const [fftResult, pcaResult, bagResult, dctResult, lsbResult, ghostResult] = await Promise.all([
-        generate2DFftSpectrum(image),
-        generatePcaNoise(image),
-        jpeg ? generateBlockArtifactGrid(native) : unavailable("JPEG block grid analysis requires a JPEG source."),
-        jpeg ? generateDctAnalysis(native) : unavailable("8×8 DCT periodicity analysis requires a JPEG source."),
-        truecolorPng ? generateLsbStego(native) : unavailable("Exact RGB bit planes require an 8-bit truecolor PNG."),
-        ghostPromise,
-      ]);
+      const fftResult = await generate2DFftSpectrum(image);
+      const pcaResult = await generatePcaNoise(image);
+      image = null;
+      const native = jpeg ? await loadPixels(file, true) : null;
+      const bagResult = jpeg ? await generateBlockArtifactGrid(native) : unavailable("JPEG block grid analysis requires a JPEG source.");
+      const dctResult = jpeg ? await generateDctAnalysis(native) : unavailable("8×8 DCT periodicity analysis requires a JPEG source.");
+      const ghostResult = jpeg ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality) : unavailable("JPEG ghost analysis requires a JPEG source.");
+      const storedPng = truecolorPng ? await readHiddenPng(file, { storedSamples: true }) : null;
+      const lsbResult = storedPng ? await generateLsbStego(storedPng) : unavailable("Stored RGB bit planes require an 8-bit truecolor PNG.");
+      const lsbSample = storedPng ? nativeSampleMetrics({ ...storedPng, sourceWidth: storedPng.width, sourceHeight: storedPng.height }, metadata) : {};
       const sample = native ? nativeSampleMetrics(native, metadata) : {};
 
       const combinedMetrics = {
         ...basicStats,
-        resampled: image.width !== image.sourceWidth || image.height !== image.sourceHeight,
+        resampled: false,
         fft: fftResult.metrics,
         pca: pcaResult.metrics,
         bag: { ...sample, ...bagResult.metrics },
         dct: { ...sample, ...dctResult.metrics },
         ghost: { ...sample, ...ghostResult.metrics },
-        lsb: { ...sample, ...lsbResult.metrics },
+        lsb: { ...lsbSample, ...lsbResult.metrics },
       };
 
       const evidenceSpecs = [
         {
           name: "browser_2d_fft_spectrum.png", label: "2D FFT Frequency Spectrum",
           category: "Frequency Analysis", kind: "spectrum", comparable: false,
-          description: "Global frequency spectrum. Periodic peaks mark structure in the scene and are not by themselves evidence of manipulation.",
+          description: "Combined frequency spectrum from source-resolution tiles. Periodic peaks mark structure in the scene and are not by themselves evidence of manipulation.",
           blob: fftResult.blob, reason: fftResult.metrics?.reason,
         },
         {
@@ -1972,7 +1981,7 @@ self.addEventListener("message", async (event) => {
         },
         {
           name: "browser_lsb_bitplane0.png", label: "RGB Least-Significant Bit Planes",
-          category: "Bit-Plane Analysis", kind: "bitplane", comparable: sample.comparable,
+          category: "Bit-Plane Analysis", kind: "bitplane", comparable: lsbSample.comparable,
           description: "Least-significant-bit planes. Structure can suggest embedding, but lossy compression and resampling also alter these bits.",
           blob: lsbResult.blob, reason: lsbResult.metrics?.reason,
         },
@@ -1987,7 +1996,7 @@ self.addEventListener("message", async (event) => {
         })),
       });
     } else if (key === "keypoint") {
-      const image = await loadPixels(file, 900);
+      const image = await loadPixels(file);
       const result = await generateSpatialCopyMove(image, options);
       self.postMessage({ id, type: "result", metrics: result.metrics, evidence: result.blob });
     } else if (key === "ela") {

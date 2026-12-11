@@ -57,7 +57,11 @@ async function runCredentialRead(force = false) {
     const result = await readContentCredentials(file, await sdkPromise, anchors);
     if (requestId !== activeRequest) return;
     state.loaded = true;
-    output.textContent = result ? JSON.stringify(result, null, 2) : 'No embedded content credentials found.';
+    const trust = anchors ? 'Signer trust evaluation requested with the supplied policy. See the validation results below.' : 'Signer trust evaluation skipped. No local trust anchors supplied.';
+    const scope = 'Remote manifests and certificate revocation were not checked.';
+    output.textContent = result
+      ? `${trust} ${scope}\n\n${JSON.stringify(result, null, 2)}`
+      : `No readable embedded content credentials found. ${scope}`;
   } catch (error) {
     sdkPromise = null;
     if (requestId !== activeRequest) return;

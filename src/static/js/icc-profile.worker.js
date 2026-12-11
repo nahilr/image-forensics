@@ -15,9 +15,7 @@ self.onmessage = async ({ data: file }) => {
     ]);
     let width, height, pixels;
     try {
-      const scale = Math.min(1, 1000 / Math.max(bitmap.width, bitmap.height));
-      width = Math.max(1, Math.round(bitmap.width * scale));
-      height = Math.max(1, Math.round(bitmap.height * scale));
+      ({ width, height } = bitmap);
       const canvas = new OffscreenCanvas(width, height), ctx = canvas.getContext('2d', { willReadFrequently: true });
       ctx.drawImage(bitmap, 0, 0, width, height);
       pixels = ctx.getImageData(0, 0, width, height).data;

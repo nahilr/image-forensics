@@ -116,7 +116,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
 function initOutputInfo() {
   const explanations = {
-    '#case-suite-heading': 'Workflow: verify container metadata, JPEG quantization quality, Service heuristics, trailing bytes, C2PA, and thumbnail correlation first. Corroborate pixel anomalies across independent checks (ELA, Noise, BAG, 8×8 DCT, PCA) and compare regions with similar brightness and texture rather than skies against hair or edges.',
+    '#case-suite-heading': 'Workflow: verify container metadata, JPEG quantization quality, Service heuristics, trailing bytes, C2PA, and thumbnail correlation first. Check whether anomalies share a cause. ELA, ghost minima, block-grid changes and DCT periodicity can all reflect ordinary JPEG processing. Compare regions with similar brightness and texture.',
     '#tab-metadata .workspace-heading': 'Displays file structure, embedded metadata, service heuristics, and cryptographic hashes. Check JPEG quality, trailing bytes after EOI/IEND, C2PA manifests, and thumbnail correlation first; metadata and tables can be missing, rewritten, or shared across tools, and hashes only identify identical bytes.',
     '#hidden-pixels-heading': 'Recovers RGB stored beneath transparent PNG/WebP pixels and encoded padding beyond visible baseline, extended, and progressive JPEG frames, plus LittleCMS ICC-to-sRGB color-profile comparison. Watch out: JPEG MCU padding and browser decoding can create edge artifacts; neither result proves editing.',
     '#jpeg-details-heading': 'Lists JPEG markers, stream coding/subsampling/scan parameters, comments, Service heuristics, and quantization tables. Table matches and encoder cues describe compatible compression settings, not the identity of the editor.',
@@ -1051,7 +1051,6 @@ function selectSessionImage(item) {
   const results = state.caseResults.get(item.id);
   const missing = automaticKeys.filter((key) => !results?.[key]);
   renderAnalysisViews();
-  void runPcaPreview(item, { switchToTab: false, force: false });
   if (missing.length) void executeAnalysis(missing);
   else setSystemStatus("Local inspection complete");
 }
@@ -1359,7 +1358,7 @@ async function inspectPixelDetails(mode) {
     } else {
       const result = await new Promise((resolve, reject) => {
         const worker = new Worker(new URL("./icc-profile.worker.js", import.meta.url), { type: "module" });
-        const timeout = setTimeout(() => { worker.terminate(); reject(new Error("ICC comparison timed out.")); }, 90000);
+        const timeout = setTimeout(() => { worker.terminate(); reject(new Error("ICC comparison timed out.")); }, 300000);
         worker.onmessage = ({ data }) => { clearTimeout(timeout); worker.terminate(); data.error ? reject(new Error(data.error)) : resolve(data); };
         worker.onerror = (event) => { clearTimeout(timeout); worker.terminate(); reject(new Error(event.message || "ICC comparison failed.")); };
         worker.postMessage(item.file);
@@ -1568,14 +1567,18 @@ function setupClientCanvasTools(imageUrl) {
   sourceImgElement = image;
   image.onload = () => {
     if (image !== sourceImgElement) return;
-    const scale = Math.min(1, 1000 / Math.max(image.naturalWidth, image.naturalHeight));
     const preview = document.createElement("canvas");
-    preview.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    preview.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    const context = preview.getContext("2d", { willReadFrequently: true });
-    context.imageSmoothingQuality = "high";
-    context.drawImage(image, 0, 0, preview.width, preview.height);
-    const pixels = context.getImageData(0, 0, preview.width, preview.height);
+    preview.width = image.naturalWidth;
+    preview.height = image.naturalHeight;
+    let pixels;
+    try {
+      const context = preview.getContext("2d", { willReadFrequently: true });
+      context.drawImage(image, 0, 0);
+      pixels = context.getImageData(0, 0, preview.width, preview.height);
+    } catch {
+      showToast("The browser could not allocate the full-resolution pixel preview.");
+      return;
+    }
     canvasSource = {
       preview,
       pixels,
@@ -2085,7 +2088,6 @@ async function executeAnalysis(keys) {
 
   let completed = 0;
   let nextIndex = 0;
-  const concurrency = Math.min(keys.length, Math.max(2, Math.min(5, navigator?.hardwareConcurrency || 4)));
   updateProgress(0, keys.length);
 
   const updateStatus = () => {
@@ -2126,7 +2128,7 @@ async function executeAnalysis(keys) {
         renderAnalysisViews();
       }
     };
-    await Promise.all(Array.from({ length: concurrency }, runNext));
+    await runNext();
     if (state.analysisJob !== job) return;
     const failed = keys.filter((key) => results[key]?.status === "error").length;
     setSystemStatus(failed ? `Analysis finished with ${failed} failed tool${failed === 1 ? "" : "s"}` : "Local inspection complete");
@@ -2311,7 +2313,7 @@ const metricLabels = {
   detected_period: "DCT quantization period",
   periodicity_ratio: "DCT periodicity ratio",
   double_compression_signal: "Double-JPEG periodicity",
-  foreign_quality: "Foreign quality",
+  foreign_quality: "Browser quality at candidate minimum",
   largest_cluster: "Largest cluster",
   chi_per_dof: "χ²/dof",
   candidate_blocks: "Candidate blocks",
@@ -3495,6 +3497,6 @@ function renderExecutiveTriage(triage) {
             ${dest ? `<button type="button" class="inline-copy-btn" data-triage-goto="${dest.tab}" ${dest.mode ? `data-triage-mode="${dest.mode}"` : ""}>Inspect in module</button>` : ""}
           </li>`;
       }).join("")}
-    </ul>` : `<div class="panel-card text-xs text-zinc-400">Completed modules reported no review flags.</div>`}
+    </ul>` : `<div class="panel-card text-xs text-zinc-400">Completed modules reported no review flags. Edits can leave no signal these checks detect.</div>`}
   `;
 }

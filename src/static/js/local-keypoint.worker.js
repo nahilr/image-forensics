@@ -26,12 +26,10 @@ function imageMat(cv, imageData) {
   }
 }
 
-async function decodePixels(file, maxSide = 1200) {
+async function decodePixels(file) {
   const bitmap = await createImageBitmap(file);
   try {
-    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const { width, height } = bitmap;
     const canvas = new OffscreenCanvas(width, height);
     const context = canvas.getContext("2d", { willReadFrequently: true });
     context.drawImage(bitmap, 0, 0, width, height);
@@ -48,10 +46,11 @@ async function analyzePairwise(targetFile, referenceFile) {
     decodePixels(referenceFile),
   ]);
   const target = { ...targetDecoded, gray: imageMat(cv, targetDecoded.imageData) };
-  const reference = { ...refDecoded, gray: imageMat(cv, refDecoded.imageData) };
+  let reference;
   let keypointsTarget, keypointsReference, descriptorsTarget, descriptorsReference;
   let detector, matcher, maskTarget, maskReference, neighbors;
   try {
+    reference = { ...refDecoded, gray: imageMat(cv, refDecoded.imageData) };
     detector = new cv.ORB(2500);
     keypointsTarget = new cv.KeyPointVector();
     keypointsReference = new cv.KeyPointVector();
@@ -86,6 +85,9 @@ async function analyzePairwise(targetFile, referenceFile) {
     }
     const pairs = [...candidates.values()];
     const inliers = homographyInliers(cv, pairs);
+    const hasFit = (inliers?.length ?? 0) >= 5;
+    const shownPairs = hasFit ? inliers : pairs;
+    const overlayKind = hasFit ? "homography_inliers" : "descriptor_candidates";
     const metrics = {
       mode: "pairwise",
       analyzed_width: target.width,
@@ -97,6 +99,12 @@ async function analyzePairwise(targetFile, referenceFile) {
       matched_descriptors: pairs.length,
       geometric_inliers: inliers?.length ?? null,
       geometric_inlier_ratio: inliers ? inliers.length / pairs.length : null,
+      geometry_status: inliers === null ? "insufficient_candidates" : hasFit ? "supported" : "no_supported_fit",
+      geometry_model: "RANSAC homography",
+      target_inlier_bbox_fraction: hasFit ? inlierBoundsFraction(inliers, "target", target.width, target.height) : null,
+      reference_inlier_bbox_fraction: hasFit ? inlierBoundsFraction(inliers, "reference", reference.width, reference.height) : null,
+      overlay_kind: pairs.length ? overlayKind : null,
+      overlay_drawn_matches: Math.min(160, shownPairs.length),
       descriptor: "ORB (Hamming)",
     };
     if (!pairs.length) return { metrics, evidence: null };
@@ -108,13 +116,14 @@ async function analyzePairwise(targetFile, referenceFile) {
     context.drawImage(target.canvas, 0, 0);
     context.drawImage(reference.canvas, target.width, 0);
     context.fillStyle = "rgba(10, 10, 12, .78)";
-    context.fillRect(0, 0, target.width, 26);
+    context.fillRect(0, 0, target.width, 46);
     context.fillRect(target.width, 0, reference.width, 26);
     context.fillStyle = "#f4f4f5";
     context.font = "12px sans-serif";
     context.fillText(`Target · ${targetFile.name}`, 8, 17, Math.max(40, target.width - 16));
     context.fillText(`Reference · ${referenceFile.name}`, target.width + 8, 17, Math.max(40, reference.width - 16));
-    const shownPairs = inliers?.length ? inliers : pairs;
+    const overlayLabel = hasFit ? "Homography inliers" : "Descriptor candidates only";
+    context.fillText(`${overlayLabel} · showing ${metrics.overlay_drawn_matches} of ${shownPairs.length}`, 8, 39, Math.max(40, target.width - 16));
     for (const pair of shownPairs.slice(0, 160)) {
       context.strokeStyle = "rgba(255, 181, 71, .65)";
       context.lineWidth = 1;
@@ -140,6 +149,18 @@ async function analyzePairwise(targetFile, referenceFile) {
     descriptorsTarget?.delete(); descriptorsReference?.delete();
     detector?.delete(); matcher?.delete(); maskTarget?.delete(); maskReference?.delete(); neighbors?.delete();
   }
+}
+
+function inlierBoundsFraction(pairs, side, width, height) {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const pair of pairs) {
+    const { x, y } = pair[side];
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  return (right - left) * (bottom - top) / (width * height);
 }
 
 function homographyInliers(cv, pairs) {
@@ -209,7 +230,7 @@ function matchedFootprint(pairs, width, height) {
 }
 
 async function analyzeRepeatedRegions(file) {
-  const [cv, decoded] = await Promise.all([getCv(), decodePixels(file, 1600)]);
+  const [cv, decoded] = await Promise.all([getCv(), decodePixels(file)]);
   const { canvas, width, height, imageData } = decoded;
   const gray = imageMat(cv, imageData);
   let detector, keypoints, descriptors, mask, matcher, neighbors;

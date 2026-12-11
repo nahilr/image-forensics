@@ -94,7 +94,7 @@ function runWorker(key, image, references, signal, options, extra = {}) {
       callback(value);
     };
     const abort = () => finish(reject, signal.reason);
-    const timeout = setTimeout(() => finish(reject, new Error("The analysis timed out. Try running this tool again.")), 90_000);
+    const timeout = setTimeout(() => finish(reject, new Error("The analysis timed out. Try running this tool again.")), 300_000);
     signal.addEventListener("abort", abort, { once: true });
     worker.onmessage = ({ data }) => {
       if (data.id !== id) return;
@@ -343,9 +343,11 @@ function describeStatistics(result, output) {
   }
   if (m.dct?.available) {
     if (m.dct.double_compression_signal) {
-      const description = `8×8 DCT AC histograms show periodic quantization spacing (period ${m.dct.detected_period}, ratio ${m.dct.periodicity_ratio}×). Double saving or strong tonal periodicity can produce this pattern.`;
+      const description = `Stored JPEG AC coefficient histograms show periodic spacing (period ${m.dct.detected_period}, ratio ${m.dct.periodicity_ratio}×). Double saving or strong tonal periodicity can produce this pattern.`;
       result.findings.push(description);
       observation(result, "double_jpeg_periodicity", "DCT quantization periodicity", description);
+    } else if (m.dct.periodicity_bands_eligible < 3) {
+      result.findings.push("Too few eligible AC bands to assess multi-band periodicity.");
     } else {
       result.findings.push(`8×8 DCT coefficient scan (${m.dct.blocks_analyzed} blocks) detected no multi-band quantization periodicity.`);
     }
@@ -362,7 +364,7 @@ function describeStatistics(result, output) {
     result.findings.push("No dominant 8×8 phase met the grid test threshold in the sampled pixels.");
   }
   if (m.ghost?.foreign_cluster_detected) {
-    const description = `A ${m.ghost.largest_cluster}-block cluster minimizes at browser quality Q${m.ghost.foreign_quality}. Scene detail and codec behavior can create similar clusters.`;
+    const description = `A ${m.ghost.largest_cluster}-block cluster minimizes at browser quality Q${m.ghost.foreign_quality}. Scene detail and codec behavior can create similar clusters. The sweep tests one JPEG grid alignment.`;
     result.findings.push(description);
     observation(result, "recompression_cluster", "Recompression minimum cluster", description);
   } else if (m.ghost?.dominant_quality != null) {
@@ -403,7 +405,7 @@ function describeWorkerResult(result, output) {
   }
   if (result.key === "ela") {
     result.findings.push(
-      `Browser JPEG recompression at Q${Math.round(m.jpeg_quality * 100)}. Mean RGB difference: ${m.mean_difference.toFixed(3)}. 95th percentile: ${m.p95_difference}.`,
+      `Browser JPEG recompression at Q${Math.round(m.jpeg_quality * 100)}. Mean RGB difference: ${m.mean_difference.toFixed(3)}. 95th percentile: ${m.p95_difference.toFixed(3)}.`,
       m.resampled ? `Recompression used a downscaled ${m.analyzed_width} × ${m.analyzed_height} px image.` : "Recompression used the decoded image dimensions."
     );
     if (output.evidence) {
@@ -416,7 +418,7 @@ function describeWorkerResult(result, output) {
         },
       ));
     }
-    result.limitations.push("The browser encoder, image detail and scaling affect pixel differences. On a non-JPEG source this is a JPEG conversion preview.");
+    result.limitations.push("The browser encoder and image detail affect pixel differences. The display gain is set per image. A non-JPEG source is measured after conversion to JPEG.");
   } else if (result.key === "statistical") {
     describeStatistics(result, output);
   } else if (result.key === "keypoint") {
@@ -434,21 +436,32 @@ function describeWorkerResult(result, output) {
         unavailableReason: "No candidate cluster met the displacement and coherence thresholds for this image.",
       },
     ));
-    result.limitations.push("Block matching tests translations. Scene repetition and downscaling affect which regions match.");
+    result.limitations.push("Block matching tests translations. Scene repetition and the fixed block size affect which regions match.");
   } else if (result.key === "keypoint-pairwise") {
     result.findings.push(`Compared ${m.target_keypoints} target and ${m.reference_keypoints} reference keypoints. ORB descriptor filtering retained ${m.matched_descriptors} candidates.`);
-    if (m.geometric_inliers != null) {
-      result.findings.push(`${m.geometric_inliers} candidates fit a common homography in the analysis images.`);
-    } else {
+    const fitted = m.geometry_status === "supported";
+    if (fitted) {
+      const targetPercent = (100 * m.target_inlier_bbox_fraction).toFixed(1);
+      const referencePercent = (100 * m.reference_inlier_bbox_fraction).toFixed(1);
+      result.findings.push(
+        `${m.geometric_inliers} candidates fit a common homography in the analysis images.`,
+        `The inlier bounding rectangles cover ${targetPercent}% of the target and ${referencePercent}% of the reference. These rectangles measure the spread of the matches.`,
+      );
+    } else if (m.geometry_status === "insufficient_candidates") {
       result.findings.push("Too few unique candidates for a homography fit.");
+    } else {
+      result.findings.push("No homography had at least five inlier correspondences.");
     }
     if (output.evidence) {
       result.evidence_files.push(evidence(
-        "pairwise_orb_matches.png", output.evidence, "Pairwise ORB descriptor matches",
+        "pairwise_orb_matches.png", output.evidence,
+        fitted ? "Pairwise ORB homography inliers" : "Pairwise ORB descriptor candidates",
         false, "Feature matching",
         {
           kind: "overlay",
-          description: "Descriptor matches drawn between the target and reference. A homography is fitted but does not establish authenticity.",
+          description: fitted
+            ? `Showing ${m.overlay_drawn_matches} of ${m.geometric_inliers} homography inliers.`
+            : `Showing ${m.overlay_drawn_matches} of ${m.matched_descriptors} descriptor candidates without a supported homography.`,
         },
       ));
     }
@@ -532,7 +545,7 @@ export async function analyzeModule(key, image, references, signal, options) {
       const output = await runWorker(key, image, references, signal, options);
       signal.throwIfAborted();
       describeWorkerResult(result, output);
-      if (key === "keypoint" && result.status === "complete" && !result.metrics.coherent_candidate) {
+      if (key === "keypoint" && result.status === "complete") {
         await addRegionFeatureCheck(result, image, signal);
       }
     }
@@ -602,7 +615,7 @@ export function buildReport(image, analyses) {
     "## Review observations", "",
     `${triage.completed} completed, ${triage.unavailable} unavailable, ${triage.failed} failed.`,
     "These measurements support manual review. They do not provide an authenticity verdict.", "",
-    ...(observations.length ? observations.map(({ label, description }) => `- **${markdown(label)}**: ${markdown(description)}`) : ["- Completed tools reported no review flags."]), "",
+    ...(observations.length ? observations.map(({ label, description }) => `- **${markdown(label)}**: ${markdown(description)}`) : ["- Completed tools reported no review flags. Edits can leave no signal these checks detect."]), "",
     ...entries.flatMap((entry) => [
       `## ${entry.label} — ${statusLabels[entry.status]}`,
       ...entry.references.map(({ filename, sha256 }) => `- Reference: ${markdown(filename)} (${markdown(sha256 || "SHA-256 unavailable")})`),

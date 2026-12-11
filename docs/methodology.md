@@ -16,13 +16,17 @@ None of these is an authenticity verdict. Metadata can be forged, compression ca
 
 ```mermaid
 flowchart TD
-  A["Intake: copy the file, record source and time"] --> B["Inspect: format, structure, metadata, hashes"]
-  B --> C["Preserve identity: SHA-256 of original bytes"]
-  C --> D["Pixel review: magnifier, levels, noise, ELA"]
-  D --> E["Statistical and matching tools"]
-  E --> F["Follow review flags; seek confirming and disconfirming evidence"]
-  F --> G["Corroborate across tools and independent sources"]
-  G --> H["Export report; list limits and unresolved questions"]
+  A["Choose local files or fetch a URL"] --> B["Inspect bytes and decode in inspector worker"]
+  B --> C["Check limits; detect format and structure"]
+  C --> D["Read metadata, thumbnail, strings; hash original bytes"]
+  D --> E["Save file and inspection in local IndexedDB"]
+  E --> F["Run automatic suite: metadata, ELA, statistics, copy-move, shadow"]
+  F --> G["Review pixel tools and individual evidence maps"]
+  G --> H{"Need comparison inputs?"}
+  H -->|"Yes"| I["Run pairwise ORB or reference residuals"]
+  H -->|"No"| J["Review measurements, unavailable checks, and limits"]
+  I --> J
+  J --> K["Export Markdown, JSON, or portable HTML"]
 ```
 
 1. **Work on a copy.** Keep the original untouched. The reported SHA-256 identifies the bytes that were analysed.
@@ -32,6 +36,14 @@ flowchart TD
 5. **Look for disconfirmation.** If copy-move flags a region, check whether the scene contains a genuinely repeated object. If metadata suggests an edit, check whether a normal workflow (crop, export, messaging app) explains it.
 6. **Record unavailability.** A tool that could not run is part of the result. The report keeps those entries.
 7. **Export and store.** Download Markdown and JSON together with the original file and any evidence images that matter.
+
+### What the application runs
+
+When a target is selected, the app automatically runs metadata review, ELA, the statistical suite, spatial copy-move, and shadow/solar checks. These jobs use separate workers and run sequentially; a failure or unavailable precondition is recorded for that tool without cancelling the others. Changing the active target aborts the outstanding run. Each suite worker has a five-minute timeout.
+
+Pairwise ORB matching and reference residual comparison require separately imported comparison/noise images. Importing an eligible reference triggers the matching tool automatically. Pixel-level canvas tools (magnifier, levels, luminance gradient, noise residual, and fast ELA) are interactive previews, not entries in the automatic report. Thumbnail comparison is part of metadata review; hidden-pixel inspection, ICC conversion, detailed C2PA reading, and printable-string search are on-demand inspection views.
+
+The report contains the results currently held for that target. It records findings, observations, limitations, references, and evidence output descriptions; the portable HTML also embeds the original file and available evidence images. Evidence can be downloaded individually from the results view. Reports do not upload or publish themselves.
 
 ## Interpreting each signal
 
@@ -61,8 +73,8 @@ flowchart TD
 
 ## Evidence discipline
 
-- Prefer **two independent signals** over one strong-looking map. Copy-move plus a ghost cluster plus a thumbnail mismatch is a different claim from any one alone.
-- State the **analysis scale**. A map made from a 900 px copy cannot support claims about single pixels.
+- Check whether observations have independent causes. ELA, JPEG ghosts, block-grid shifts and DCT periodicity can all reflect the same ordinary export. Record plausible shared causes before interpreting several flags as corroboration.
+- State the **analysis scale**. Check the source dimensions and the tool’s sampling rules before drawing conclusions about fine details.
 - State the **browser and encoder** when relying on ELA or ghost results; they are codec-dependent.
 - Keep the **original hash** in every note. A finding without byte identity is hard to reproduce.
 - Do not write "authentic", "fake", "manipulated", or a percentage confidence. Write what was observed and what remains unresolved.
@@ -81,7 +93,7 @@ Both deliberately omit object URLs and never include an authenticity score. Evid
 
 ### What the automated suite covers
 
-The `npm test` suite (28 tests) asserts exact behaviour on controlled inputs:
+The `npm test` suite (56 tests across 12 files) asserts behaviour on controlled inputs:
 
 - JPEG primary-EOI handling, embedded JPEG in APP1, progressive scan markers, invalid quantization data, C2PA segment ordering, PNG chunk/CRC/IEND rules.
 - Metadata separation: source dimensions, orientation, thumbnail orientation, offset-aware UTC conversion, and GPS parsing on a generated fixture.
