@@ -946,13 +946,13 @@ if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScop
           cachedStringsBytes = new Uint8Array(await f.arrayBuffer());
           cachedStringsFileKey = key;
         }
-        self.postMessage({ type: "strings-result", ...searchStrings(cachedStringsBytes, data.query, data.page) });
+        self.postMessage({ type: "strings-result", requestId: data.requestId, ...searchStrings(cachedStringsBytes, data.query, data.page) });
         return;
       }
       const result = await inspectFile(data?.file, (percent) => self.postMessage({ type: "progress", percent }));
       self.postMessage({ type: "result", ...result });
     } catch (error) {
-      self.postMessage({ type: "error", message: error instanceof Error ? error.message : String(error) });
+      self.postMessage({ type: "error", requestId: data?.requestId, message: error instanceof Error ? error.message : String(error) });
     }
   });
 }

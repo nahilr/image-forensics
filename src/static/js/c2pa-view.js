@@ -1,3 +1,4 @@
+import { setToolBusy } from "./tool-activity.js";
 import { outputInfo } from './output-info.js';
 
 let sdkPromise;
@@ -13,6 +14,7 @@ function isC2paPanelVisible() {
 
 export function clearContentCredentials() {
   activeRequest += 1;
+  setToolBusy("metadata", false, "c2pa");
   currentState = null;
   const section = document.getElementById('content-credentials');
   if (section) section.remove();
@@ -41,6 +43,7 @@ async function runCredentialRead(force = false) {
   if (!force && (state.loaded || state.pending)) return;
   const requestId = ++activeRequest;
   state.pending = true;
+  setToolBusy("metadata", true, "c2pa", ["meta-tab-c2pa"]);
   const output = section.querySelector('pre');
   output.textContent = 'Reading embedded credentials…';
   try {
@@ -68,7 +71,10 @@ async function runCredentialRead(force = false) {
     state.loaded = true;
     output.textContent = `Could not read content credentials: ${error.message}`;
   } finally {
-    if (requestId === activeRequest) state.pending = false;
+    if (requestId === activeRequest) {
+      state.pending = false;
+      setToolBusy("metadata", false, "c2pa");
+    }
   }
 }
 

@@ -1,3 +1,4 @@
+import { setToolBusy } from "./tool-activity.js";
 import {initSteg, selectStegTarget} from "./steg-view.js";
 import { cloneSettings } from "./clone-settings.js";
 import { ForensicCanvasEngine, hasTransparency, pixelLuma, blendPixels, renderThumbnailProofOverlay } from "./forensic_canvas.js";
@@ -1014,6 +1015,7 @@ function initClearLocalCase() {
     clearContentCredentials();
     stringsWorker?.terminate();
     stringsWorker = null;
+    setToolBusy("steg", false, "strings");
     state.intakeBusy = true;
     updateCaseControls();
     try {
@@ -1132,6 +1134,7 @@ function syncPcaCardUi(imageId) {
 function clearPcaPreview(clearCache = false) {
   pcaRequestId++;
   pcaPending = false;
+  setToolBusy("statistical", false, "pca");
   if (clearCache) {
     pcaWorker?.terminate();
     pcaWorker = null;
@@ -1157,10 +1160,11 @@ async function runPcaPreview(item = state.currentImage, { switchToTab = false, f
   }
 
   const requestId = ++pcaRequestId;
-  pcaPending = true;
   if (!pcaWorker) {
     pcaWorker = new Worker(new URL("./local-analysis.worker.js", import.meta.url), { type: "module" });
   }
+  pcaPending = true;
+  setToolBusy("statistical", true, "pca", ["output-statistical-__pca__"]);
   const worker = pcaWorker;
   const status = document.getElementById("pca-preview-status");
   if (status) status.textContent = `Rendering ${statusText}…`;
@@ -1170,6 +1174,7 @@ async function runPcaPreview(item = state.currentImage, { switchToTab = false, f
   worker.onmessage = ({ data }) => {
     if (pcaWorker !== worker || data.id !== requestId) return;
     pcaPending = false;
+    setToolBusy("statistical", false, "pca");
     if (state.currentImage?.id !== item.id) return;
     if (data.type !== "result") {
       if (status) status.textContent = data.message || "PCA could not be rendered.";
@@ -1193,6 +1198,7 @@ async function runPcaPreview(item = state.currentImage, { switchToTab = false, f
     if (pcaWorker === worker) {
       pcaWorker = null;
       pcaPending = false;
+      setToolBusy("statistical", false, "pca");
       if (status) status.textContent = "PCA could not be rendered.";
       renderDeepDiveModules(state.analysisResults?.analyses);
     }
@@ -1331,6 +1337,7 @@ function resetPixelInspections() {
   iccInspection = null;
   for (const mode of ["hidden","color"]) {
     pixelInspectionGeneration[mode]++;
+    setToolBusy(mode === "hidden" ? "steg" : "metadata", false, mode);
     const {status,canvas,frame,zoomBtn} = inspectionControls(mode);
     status.textContent = mode === "hidden" ? "Inspect transparent RGB values or padding outside the visible JPEG frame."
       : "Compare embedded profile conversion with unconverted RGB.";
@@ -1361,6 +1368,8 @@ async function inspectPixelDetails(mode) {
   const item = state.currentImage;
   if (!item?.file) return;
   const generation = ++pixelInspectionGeneration[mode];
+  const tool = mode === "hidden" ? "steg" : "metadata";
+  setToolBusy(tool, true, mode, [mode === "hidden" ? "steg-tab-planes" : "meta-tab-pixels"]);
   const isCurrent = () => state.currentImage === item && generation === pixelInspectionGeneration[mode];
   const {status,canvas,frame,zoomBtn} = inspectionControls(mode);
   status.textContent = mode === "color" ? "Reading embedded ICC profile and comparing colors…" : "Inspecting image…";
@@ -1419,6 +1428,8 @@ async function inspectPixelDetails(mode) {
     zoomBtn?.classList.remove("hidden");
   } catch (error) {
     if (isCurrent()) status.textContent = error.message || "Pixel inspection failed.";
+  } finally {
+    if (isCurrent()) setToolBusy(tool, false, mode);
   }
 }
 document.getElementById("hidden-pixels-button").addEventListener("click", () => void inspectPixelDetails("hidden"));
@@ -1546,6 +1557,7 @@ function clearClientCanvasTools() {
   elaGhostCurve = null;
   ghostCurveWorker?.terminate();
   ghostCurveWorker = null;
+  setToolBusy("ela", false, "curve");
   const curveCanvas = document.getElementById("ela-curve-canvas");
   if (curveCanvas) {
     curveCanvas.classList.add("hidden");
@@ -1805,10 +1817,11 @@ async function renderFastELA() {
     status.textContent = "Rendering JPEG recompression preview…";
     const preview = { source, quality };
     elaPreview = preview;
+    setToolBusy("ela", true, preview, ["output-ela-__live__"]);
     preview.result = elaRenderQueue.then(() => {
       if (preview !== elaPreview) return null;
       return forensicCanvas.processFastELA(source.preview, source.pixels, quality);
-    });
+    }).finally(() => setToolBusy("ela", false, preview));
     elaRenderQueue = preview.result.catch(() => {});
   }
   const preview = elaPreview;
@@ -1997,10 +2010,12 @@ function initClientToolControls() {
     ghostCurveWorker?.terminate();
     const worker = new Worker(new URL("./local-analysis.worker.js", import.meta.url), { type: "module" });
     ghostCurveWorker = worker;
+    setToolBusy("ela", true, "curve", ["output-ela-__live__"]);
     worker.onmessage = ({ data }) => {
       if (ghostCurveWorker !== worker) return;
       worker.terminate();
       ghostCurveWorker = null;
+      setToolBusy("ela", false, "curve");
       btn.disabled = false;
       if (data.type !== "result" || state.currentImage !== item || canvasSource !== source) {
         if (curveStatus) curveStatus.textContent = data.message || "Quality curve scan failed.";
@@ -2016,7 +2031,9 @@ function initClientToolControls() {
     };
     worker.onerror = () => {
       worker.terminate();
-      if (ghostCurveWorker === worker) ghostCurveWorker = null;
+      if (ghostCurveWorker !== worker) return;
+      ghostCurveWorker = null;
+      setToolBusy("ela", false, "curve");
       btn.disabled = false;
       if (curveStatus) curveStatus.textContent = "Quality curve scan failed.";
     };
@@ -3277,6 +3294,7 @@ function renderStringsTab(stringsData) {
   stringsPage = 0;
   if (Array.isArray(stringsData.initial_page) && status && previous && next) {
     stringsRequestId++;
+    setToolBusy("steg", false, "strings");
     renderStringsRows(tbody, status, previous, next, stringsData.initial_page, total);
     return;
   }
@@ -3295,6 +3313,7 @@ function searchAllStrings() {
   const totalExtracted = state.currentImage?.inspection?.strings?.total_extracted || 0;
   if (stringsPage === 0 && !query.trim() && Array.isArray(initialPage)) {
     stringsRequestId++;
+    setToolBusy("steg", false, "strings");
     renderStringsRows(tbody, status, previous, next, initialPage, totalExtracted);
     return;
   }
@@ -3309,8 +3328,10 @@ function searchAllStrings() {
     stringsWorker = new Worker(new URL("./local-inspector.worker.js", import.meta.url), { type: "module" });
   }
   const worker = stringsWorker;
+  setToolBusy("steg", true, "strings", ["steg-tab-embedded"]);
   worker.onmessage = ({ data }) => {
-    if (stringsWorker !== worker || requestId !== stringsRequestId) return;
+    if (stringsWorker !== worker || data.requestId !== stringsRequestId) return;
+    setToolBusy("steg", false, "strings");
     if (data.type !== "strings-result") {
       status.textContent = data.message || "Could not search strings.";
       return;
@@ -3321,10 +3342,11 @@ function searchAllStrings() {
     worker.terminate();
     if (stringsWorker === worker) {
       stringsWorker = null;
+      setToolBusy("steg", false, "strings");
       status.textContent = "Could not search strings.";
     }
   };
-  worker.postMessage({ type: "search-strings", file, query, page: stringsPage });
+  worker.postMessage({ type: "search-strings", requestId, file, query, page: stringsPage });
 }
 
 function renderExportTab(results) {

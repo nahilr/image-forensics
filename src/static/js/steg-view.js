@@ -1,7 +1,14 @@
+import { setToolBusy } from "./tool-activity.js";
 import {hexDump} from "./steg-planes.js";
 
 const el = id => document.getElementById("steg-" + id);
-const actions = ["scan", "plane", "range", "steghide"];
+const sections = {
+  scan: ["overview", "stats", "embedded"],
+  plane: ["planes"],
+  range: ["hex"],
+  steghide: ["carrier"],
+};
+const actions = Object.keys(sections);
 let item, worker, page = 0;
 const links = ["save","save-image","image"];
 
@@ -19,6 +26,7 @@ function clearOutput() {
 function stop(message) {
   worker?.terminate();
   worker = null;
+  setToolBusy("steg", false);
   el("cancel").disabled = true;
   for (const action of actions) el(action).disabled = false;
   el("status").textContent = message;
@@ -188,6 +196,7 @@ export function initSteg(refresh) {
     el("status").textContent = "Inspecting…";
     for (const key of actions) el(key).disabled = true;
     el("cancel").disabled = false;
+    setToolBusy("steg", true, "analysis", sections[action].map(name => "steg-tab-" + name));
     try {
       const current = worker = new Worker(new URL("./steg.worker.js",import.meta.url), {type:"module"});
       current.onerror = event => { if (worker === current) stop(event.message || "Inspection worker failed."); };

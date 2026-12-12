@@ -528,6 +528,29 @@ body {
 }
 .nav-tab * { pointer-events: none; }
 
+:is(.nav-tab, .subtab-btn, .output-switcher-btn)[aria-busy="true"] {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+:is(.nav-tab, .subtab-btn, .output-switcher-btn)[aria-busy="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 10%, rgba(255, 255, 255, 0.12), transparent 90%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.nav-tab, .subtab-btn, .output-switcher-btn)[aria-busy="true"]::before {
+    animation: tool-sweep 1.8s ease-in-out infinite;
+  }
+}
+@keyframes tool-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
 .nav-tab-icon {
   width: 20px;
   height: 20px;
