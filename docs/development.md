@@ -78,6 +78,10 @@ node scripts/check-inspection.mjs /tmp/image-forensics-browser/node_modules/play
 
 The check uses a disposable profile per engine, the small JPEG fixture, desktop and phone viewport sizes, and the built app. It checks control placement, actual pixel size, comparison alignment, keyboard split adjustment, the lens, panning and zoom after reload. Supply only the engines installed locally.
 
+### Suite scheduling regression
+
+Run `node scripts/check-suite.mjs /tmp/image-forensics-browser/node_modules/playwright/index.mjs chromium firefox` after building. The check holds the statistics request, verifies that the other four checks and a manual shadow rerun finish, then releases statistics and checks sweep progress and completion.
+
 ## Extending the analysis engine
 
 A new analysis tool touches four places.

@@ -82,7 +82,7 @@ sequenceDiagram
 1. **Intake.** `importImages` de-duplicates by filename and role within the case and rejects files that fail inspection. Files over 50 MiB or 40 megapixels are refused.
 2. **Inspection.** The inspector reads the whole file into memory, identifies the format from bytes (not the extension), parses structure, extracts metadata from the primary image region, then hashes the original bytes in 1 MiB chunks with progress events.
 3. **Persistence.** Records keep the `File`, inspection result, role, order, and timestamps. If the stored inspection version differs from `INSPECTION_VERSION`, the file is re-inspected on restore.
-4. **Analysis.** Each tool runs in isolation. The orchestrator converts raw metrics into `findings`, `limitations`, `observations`, and `evidence_files`. Every evidence output carries an `id`, `name`, `label`, `category`, `kind`, `description`, and `comparable` flag; unavailable checks stay in the list with an `unavailableReason` so the UI can explain what was skipped.
+4. **Analysis.** The [analysis queue](../src/static/js/analysis-queue.js) starts independent tools as slots open. It reserves a logical core when possible and estimates 64 bytes per source pixel per active tool against a 128, 320 or 640 MiB scheduling budget depending on device memory. This estimate limits overlap, not the memory needed by any single tool. With only one slot, statistics runs last so its JPEG sweep cannot delay the other automatic checks. Each tool runs in isolation. The orchestrator converts raw metrics into `findings`, `limitations`, `observations`, and `evidence_files`. Every evidence output carries an `id`, `name`, `label`, `category`, `kind`, `description`, and `comparable` flag; unavailable checks stay in the list with an `unavailableReason` so the UI can explain what was skipped.
 5. **Presentation.** `groupEvidenceFiles` orders outputs into canonical categories. The workspace renders one summary strip and one labelled gallery per category, the findings sidebar reuses the same grouping in compact form, and `state.outputFilters` drives the statistical output switcher.
 6. **Reporting.** `buildReport` strips object URLs, groups outputs by category and description, summarises completed/unavailable/failed tools, and emits Markdown and JSON. The optional portable HTML export embeds the original image, available evidence, and those reports into one local file.
 
@@ -131,7 +131,7 @@ flowchart LR
 | Pixel count | Rejected above 40 MP, checked from stored dimensions when available and again after decode. |
 | Analysis scale | Source dimensions. FFT combines 512×512 transforms across the image. Thumbnail matching uses a shared preview scale. |
 | Native-pixel tools | Block grid, JPEG ghost, and LSB use an unscaled, orientation-neutral decode and report `comparable: false` when display orientation differs. |
-| Time | Suite jobs run sequentially, with a five-minute inactivity timeout per worker and termination on abort. The JPEG ghost sweep refreshes the timeout after each processed quality. |
+| Time | Up to three tools run concurrently. Each worker has its own five-minute inactivity timeout. The JPEG sweep reports completed recompressions twice per second during active processing. |
 | Target switch | The running analysis is aborted; the unfinished result is discarded. |
 | Worker error | Recorded as a failed result for that tool; other tools are unaffected. |
 | Missing codec | Inspection fails with a browser-decoding message; no partial record is kept. |

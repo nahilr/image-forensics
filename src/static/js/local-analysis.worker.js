@@ -1,3 +1,4 @@
+import { statisticalOutputs } from "./statistical-outputs.js";
 import GhostWorker from "./jpeg-ghost.worker.js?worker";
 import { ghostLaneCount, scanGhostLane, strongestGhost } from "./jpeg-ghost.js";
 import { readBaselineCoefficients } from "./jpeg-coefficients.js";
@@ -1100,6 +1101,9 @@ async function generateJpegGhost(image, sourceQuality, onProgress = () => {}) {
 }
 
 async function runGhostScan(canvas, params, count, onProgress) {
+  const total = 64 * (params.levels?.length ?? 0);
+  let done = 0;
+  const tick = () => onProgress(++done, total);
   if (count > 1 && typeof Worker === "function") {
     const workers = [];
     try {
@@ -1112,7 +1116,7 @@ async function runGhostScan(canvas, params, count, onProgress) {
         };
         worker.onmessageerror = reject;
         worker.onmessage = ({ data }) => {
-          if (data.progress) onProgress();
+          if (data.progress) tick();
           else if (data.error) reject(new Error(data.error));
           else resolve(data.largest);
         };
@@ -1126,7 +1130,8 @@ async function runGhostScan(canvas, params, count, onProgress) {
       for (const worker of workers) worker.terminate();
     }
   }
-  return scanGhostLane({ ...params, canvas, lane: 0, count: 1 }, onProgress);
+  done = 0;
+  return scanGhostLane({ ...params, canvas, lane: 0, count: 1 }, tick);
 }
 
 // ---------------------------------------------------------------------------
@@ -1848,77 +1853,49 @@ self.addEventListener("message", async (event) => {
       const truecolorPng = metadata.format === "PNG" && await pngHasSupportedBitDepth(file);
       let image = await loadPixels(file);
       const basicStats = statistics(image);
-      const fftResult = await generate2DFftSpectrum(image);
-      const pcaResult = await generatePcaNoise(image);
-      image = null;
-      const jpegBytes = jpeg ? new Uint8Array(await file.arrayBuffer()) : null;
-      const native = jpeg ? await loadPixels(jpegWithoutExif(jpegBytes), true) : null;
-      const bagResult = jpeg ? await generateBlockArtifactGrid(native) : unavailable("JPEG block grid analysis requires a JPEG source.");
-      const dctResult = jpeg ? await generateDctAnalysis(jpegBytes) : unavailable("8×8 DCT periodicity analysis requires a JPEG source.");
-      const ghostResult = jpeg ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, () => self.postMessage({ id, type: "progress" })).catch((error) => unavailable(error.message)) : unavailable("JPEG ghost analysis requires a JPEG source.");
-      const storedPng = truecolorPng ? await readHiddenPng(file, { storedSamples: true }) : null;
-      const lsbResult = storedPng ? await generateLsbStego(storedPng) : unavailable("Stored RGB bit planes require an 8-bit truecolor PNG.");
-      const lsbSample = storedPng ? nativeSampleMetrics({ ...storedPng, sourceWidth: storedPng.width, sourceHeight: storedPng.height }, metadata) : {};
-      const sample = native ? nativeSampleMetrics(native, metadata) : {};
-
-      const combinedMetrics = {
-        ...basicStats,
-        resampled: false,
-        fft: fftResult.metrics,
-        pca: pcaResult.metrics,
-        bag: { ...sample, ...bagResult.metrics },
-        dct: { ...sample, ...dctResult.metrics },
-        ghost: { ...sample, ...ghostResult.metrics },
-        lsb: { ...lsbSample, ...lsbResult.metrics },
+      const metrics = { ...basicStats, resampled: false };
+      const files = [];
+      const startOutput = stage => self.postMessage({ id, type: "progress", output: statisticalOutputs[stage].name });
+      const finishOutput = (stage, result, sample = {}) => {
+        metrics[stage] = { ...sample, ...result.metrics };
+        const spec = statisticalOutputs[stage];
+        const file = {
+          ...spec, blob: result.blob, comparable: spec.comparable ?? sample.comparable,
+          unavailableReason: result.blob ? undefined : (result.metrics?.reason || "This check did not produce an output for the selected source."),
+        };
+        files.push(file);
+        self.postMessage({ id, type: "progress", file, metrics });
       };
 
-      const evidenceSpecs = [
-        {
-          name: "browser_2d_fft_spectrum.png", label: "2D FFT Frequency Spectrum",
-          category: "Frequency Analysis", kind: "spectrum", comparable: false,
-          description: "Combined frequency spectrum from source-resolution tiles. Periodic peaks mark structure in the scene and are not by themselves evidence of manipulation.",
-          blob: fftResult.blob, reason: fftResult.metrics?.reason,
-        },
-        {
-          name: "browser_pca_pc3.png", label: "Third Principal Color Component (PC3)",
-          category: "Color Decomposition", kind: "map", comparable: true,
-          description: "Third principal color component, isolating weaker color variation and noise that the first two components hide.",
-          blob: pcaResult.blob, reason: pcaResult.metrics?.reason,
-        },
-        {
-          name: "browser_block_grid_map.png", label: "JPEG 8×8 Block Grid",
-          category: "Compression Grid", kind: "map", comparable: sample.comparable,
-          description: "Block-phase mismatch map. Deviations can indicate recompression or splicing, but textured scene regions can also vary.",
-          blob: bagResult.blob, reason: bagResult.metrics?.reason,
-        },
-        {
-          name: "browser_dct_energy_map.png", label: "8×8 DCT Coefficient Energy",
-          category: "Compression Grid", kind: "map", comparable: sample.comparable,
-          description: "Dequantized AC energy map from the first JPEG component and a periodicity scan of its stored quantized AC coefficients.",
-          blob: dctResult.blob, reason: dctResult.metrics?.reason,
-        },
-        {
-          name: "browser_jpeg_ghost_map.png", label: "Lower-Quality JPEG Recompression Minima",
-          category: "Recompression Analysis", kind: "map", comparable: sample.comparable,
-          description: "Largest lower-quality minimum cluster across 64 JPEG grid offsets. Scene detail can produce similar minima.",
-          blob: ghostResult.blob, reason: ghostResult.metrics?.reason,
-        },
-        {
-          name: "browser_lsb_bitplane0.png", label: "RGB Least-Significant Bit Planes",
-          category: "Bit-Plane Analysis", kind: "bitplane", comparable: lsbSample.comparable,
-          description: "Least-significant-bit planes. Structure can suggest embedding, but lossy compression and resampling also alter these bits.",
-          blob: lsbResult.blob, reason: lsbResult.metrics?.reason,
-        },
-      ];
-      self.postMessage({
-        id,
-        type: "result",
-        metrics: combinedMetrics,
-        evidence_files: evidenceSpecs.map(({ reason, ...file }) => ({
-          ...file,
-          unavailableReason: file.blob ? undefined : (reason || "This check did not produce an output for the selected source."),
-        })),
-      });
+      startOutput("fft");
+      finishOutput("fft", await generate2DFftSpectrum(image));
+      startOutput("pca");
+      finishOutput("pca", await generatePcaNoise(image));
+      image = null;
+
+      if (jpeg) startOutput("bag");
+      const jpegBytes = jpeg ? new Uint8Array(await file.arrayBuffer()) : null;
+      const native = jpeg ? await loadPixels(jpegWithoutExif(jpegBytes), true) : null;
+      const sample = native ? nativeSampleMetrics(native, metadata) : {};
+      finishOutput("bag", jpeg ? await generateBlockArtifactGrid(native) : unavailable("JPEG block grid analysis requires a JPEG source."), sample);
+      if (jpeg) startOutput("dct");
+      finishOutput("dct", jpeg ? await generateDctAnalysis(jpegBytes) : unavailable("8×8 DCT periodicity analysis requires a JPEG source."), sample);
+      if (jpeg) startOutput("ghost");
+      let lastUpdate = 0;
+      const reportSweep = (done, total) => {
+        const now = performance.now();
+        if (done !== 1 && done !== total && now - lastUpdate < 500) return;
+        lastUpdate = now;
+        self.postMessage({ id, type: "progress", sweep: { done, total } });
+      };
+      const ghost = jpeg ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, reportSweep).catch((error) => unavailable(error.message)) : unavailable("JPEG ghost analysis requires a JPEG source.");
+      finishOutput("ghost", ghost, sample);
+
+      if (truecolorPng) startOutput("lsb");
+      const storedPng = truecolorPng ? await readHiddenPng(file, { storedSamples: true }) : null;
+      const lsbSample = storedPng ? nativeSampleMetrics({ ...storedPng, sourceWidth: storedPng.width, sourceHeight: storedPng.height }, metadata) : {};
+      finishOutput("lsb", storedPng ? await generateLsbStego(storedPng) : unavailable("Stored RGB bit planes require an 8-bit truecolor PNG."), lsbSample);
+      self.postMessage({ id, type: "result", metrics, evidence_files: files });
     } else if (key === "keypoint") {
       const image = await loadPixels(file);
       const result = await generateSpatialCopyMove(image, options);

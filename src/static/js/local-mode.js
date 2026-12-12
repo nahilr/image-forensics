@@ -79,7 +79,7 @@ function imageBytes(image) {
   return mime ? image.file.slice(0, image.file.size, mime) : image.file;
 }
 
-function runWorker(key, image, references, signal, options, extra = {}) {
+function runWorker(key, image, references, signal, options, extra = {}, onProgress) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const id = crypto.randomUUID();
@@ -100,6 +100,7 @@ function runWorker(key, image, references, signal, options, extra = {}) {
     worker.onmessage = ({ data }) => {
       if (data.id !== id) return;
       if (data.type === "progress") {
+        if (data.output || data.file || data.sweep) onProgress?.(data);
         clearTimeout(timeout);
         timeout = startTimeout();
       }
@@ -109,11 +110,16 @@ function runWorker(key, image, references, signal, options, extra = {}) {
     worker.onerror = (event) => finish(reject, new Error(event.message || "The analysis worker could not run."));
     worker.onmessageerror = () => finish(reject, new Error("The analysis worker returned unreadable data."));
     try {
+      // Avoid cloning full EXIF, XMP, ICC and container records per worker.
+      const { format, dimensions, orientation, jpeg_structure, gps, capture_time_utc } = image.inspection?.metadata || {};
       worker.postMessage({
         id,
         key: pairwise ? "keypoint" : key,
         file: imageBytes(image),
-        metadata: image.inspection?.metadata || {},
+        metadata: {
+          format, dimensions, orientation, gps, capture_time_utc,
+          jpeg_structure: { estimated_quality: jpeg_structure?.estimated_quality },
+        },
         options,
         references: pairwise ? [] : references.map(imageBytes),
         referenceFile: pairwise ? imageBytes(references[0]) : null,
@@ -382,6 +388,8 @@ function describeStatistics(result, output) {
     result.findings.push(`LSB pairs-of-values statistic: χ²/dof ${m.lsb.chi_per_dof.toFixed(2)}.`);
   }
   for (const item of output.evidence_files || []) {
+    // Keep streamed object URLs alive for open viewers when the final report arrives.
+    if (result.evidence_files.some(file => file.name === item.name)) continue;
     result.evidence_files.push(evidence(item.name, item.blob, item.label, item.comparable === true, item.category, {
       kind: item.kind,
       description: item.description,
@@ -527,7 +535,7 @@ async function addRegionFeatureCheck(result, image, signal) {
   }
 }
 
-export async function analyzeModule(key, image, references, signal, options) {
+export async function analyzeModule(key, image, references, signal, options, onOutput, onSweep) {
   const start = performance.now();
   const result = {
     key,
@@ -550,10 +558,20 @@ export async function analyzeModule(key, image, references, signal, options) {
       result.status = "unavailable";
       result.findings.push("Select an eligible reference image to run this tool.");
     } else {
-      const output = await runWorker(key, image, references, signal, options);
+      if (key === "keypoint") onOutput?.("spatial_copy_move_candidates.png");
+      if (key === "ela") onOutput?.("jpeg_recompression_difference.png");
+      const output = await runWorker(key, image, references, signal, options, {}, (progress) => {
+        if (progress.sweep) return onSweep?.(progress.sweep);
+        if (!onOutput) return;
+        if (progress.output) return onOutput(progress.output);
+        const partial = { ...result, metrics: progress.metrics, findings: [], limitations: [], observations: [] };
+        describeStatistics(partial, { metrics: progress.metrics, evidence_files: [progress.file] });
+        onOutput(null, partial);
+      });
       signal.throwIfAborted();
       describeWorkerResult(result, output);
       if (key === "keypoint" && result.status === "complete") {
+        onOutput?.("repeated_region_feature_matches.png", result);
         await addRegionFeatureCheck(result, image, signal);
       }
     }
@@ -569,7 +587,9 @@ export async function analyzeModule(key, image, references, signal, options) {
 }
 
 export function buildReport(image, analyses) {
-  const entries = Object.values(analyses);
+  // Worker completion order must not change the ordering of findings or exports.
+  const order = Object.keys(moduleLabels);
+  const entries = Object.values(analyses).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
   const format = image.inspection?.metadata?.format;
   const hashes = image.inspection?.metadata?.hashes || {};
   const generatedAt = new Date().toISOString();

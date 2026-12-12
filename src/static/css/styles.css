@@ -1210,6 +1210,8 @@ body.no-target #workspace-empty-state:not(.hidden) { display: flex; }
   cursor: pointer;
   transition: color 130ms ease, background-color 130ms ease;
 }
+.output-switcher-btn.is-pending { color: var(--text-muted); }
+.output-switcher-btn[aria-busy="true"] { color: var(--text-primary); }
 .subtab-btn:hover,
 .output-switcher-btn:hover {
   color: var(--text-primary);

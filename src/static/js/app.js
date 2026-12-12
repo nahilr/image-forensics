@@ -1,4 +1,6 @@
-import { setToolBusy } from "./tool-activity.js";
+import { AnalysisQueue, analysisSlots } from "./analysis-queue.js";
+import { statisticalOutputs } from "./statistical-outputs.js";
+import { setToolBusy, syncTabBusy } from "./tool-activity.js";
 import {initSteg, selectStegTarget} from "./steg-view.js";
 import { cloneSettings } from "./clone-settings.js";
 import { ForensicCanvasEngine, hasTransparency, pixelLuma, blendPixels, renderThumbnailProofOverlay } from "./forensic_canvas.js";
@@ -716,7 +718,7 @@ function switchTab(targetId) {
 }
 
 function maybeAutoRunComparisonTool(targetId = state.activeTab) {
-  if (!state.currentImage || state.intakeBusy || state.analysisJob) return;
+  if (!state.currentImage || state.intakeBusy) return;
   if (targetId === "tab-keypoint" && activeKeypointKey() === "keypoint-pairwise" && state.keypointReferenceId) {
     if (!getDisplayedAnalysis("keypoint-pairwise")) void runAnalysisSuite("keypoint-pairwise");
   } else if (targetId === "tab-prnu") {
@@ -749,7 +751,7 @@ function initRibbonUploads() {
   const triggerCloneSearch = () => {
     clearTimeout(cloneSettingsTimer);
     if (!state.currentImage || state.intakeBusy) return;
-    if (state.analysisJob?.runningKeys?.has("keypoint")) cancelAnalysis();
+    if (state.analysisJob?.runningKeys.has("keypoint")) return state.analysisJob.restart("keypoint");
     void runAnalysisSuite("keypoint");
   };
   const cloneForm = document.getElementById("clone-settings");
@@ -856,7 +858,7 @@ async function importImages(files, role) {
     if (role === "suspect" && accepted.length) document.getElementById("btn-upload-suspect")?.focus();
     renderDeepDiveModules(state.analysisResults?.analyses);
     renderExecutiveTriage(state.analysisResults?.triage);
-    if (accepted.length && !state.analysisJob) {
+    if (accepted.length) {
       if (role === "compare" && state.keypointReferenceId && !getDisplayedAnalysis("keypoint-pairwise")) {
         void runAnalysisSuite("keypoint-pairwise");
       } else if (role === "prnu" && matchingResidualReferences(state.currentImage, state.sessionImages).length > 0 && !getDisplayedAnalysis("prnu")) {
@@ -1003,7 +1005,7 @@ function updateCaseControls() {
   disable("btn-clear-local", state.intakeBusy || !state.sessionImages.length);
   disable("btn-run-all", state.intakeBusy || !state.currentImage || Boolean(state.analysisJob));
   for (const btn of document.querySelectorAll("[data-run-module]")) {
-    btn.disabled = state.intakeBusy || !state.currentImage || Boolean(state.analysisJob);
+    btn.disabled = state.intakeBusy || !state.currentImage || Boolean(state.analysisJob?.has(btn.dataset.runModule));
   }
   refreshAdvancedInputControls();
 }
@@ -1065,6 +1067,7 @@ function selectSessionImage(item) {
   for (const tool of state.comparingTools) setToolComparison(tool, null);
   setInspectionTarget(item.id);
   state.currentImage = item;
+  if (state.outputFilters.statistical === "__pca__" && !pcaCache.has(item.id)) delete state.outputFilters.statistical;
   selectStegTarget(item);
   clearPcaPreview();
   state.analysisResults = null;
@@ -1473,7 +1476,7 @@ function activeKeypointKey() {
 }
 
 function getDisplayedAnalysis(key, analyses = state.analysisResults?.analyses) {
-  const result = analyses?.[key];
+  const result = state.analysisJob?.drafts.get(key) ?? analyses?.[key];
   if (key === "keypoint-pairwise" && result?.references[0]?.id !== state.keypointReferenceId) return null;
   if (key === "prnu" && result) {
     const ids = matchingResidualReferences(state.currentImage, state.sessionImages).map(({ id }) => id);
@@ -2083,113 +2086,137 @@ function setSystemStatus(message) {
   announceStatus(message);
 }
 
-function updateProgress(completed, total) {
+function updateProgress(completed, total, detail = "") {
   const progress = document.getElementById("ribbon-progress-container");
   progress?.classList.toggle("hidden", !total);
   const percent = document.getElementById("ribbon-progress-pct");
-  if (percent && total) percent.textContent = `${Math.round(completed / total * 100)}%`;
+  if (progress) progress.title = detail;
+  if (percent && total) percent.textContent = `${Math.min(99, Math.floor(completed / total * 100))}%`;
 }
 
 function cancelAnalysis() {
   const job = state.analysisJob;
   state.analysisJob = null;
-  job?.controller.abort();
+  if (job) {
+    for (const key of job.runningKeys.keys()) setToolBusy(key, false);
+    job.cancel();
+  }
   updateProgress(0, 0);
 }
 
-function runAnalysisSuite(key = "all") {
-  if (!state.currentImage || state.analysisJob || state.intakeBusy) return;
-  const keys = key === "all" ? automaticKeys : [key];
-  return executeAnalysis(keys);
-}
-
-async function executeAnalysis(keys) {
-  const image = state.currentImage;
-  if (!image) return;
-  const controller = new AbortController();
-  const runningKeys = new Set();
-  const job = { controller, runningKeys };
-  state.analysisJob = job;
-  const results = state.caseResults.get(image.id) || {};
-  state.caseResults.set(image.id, results);
-  const pairwiseReference = state.sessionImages.find((item) => item.id === state.keypointReferenceId);
-  const residualReferences = matchingResidualReferences(image, state.sessionImages);
-  const cloneOptions = keys.includes("keypoint")
-    ? {
-      ...cloneSettings(Object.fromEntries(new FormData(document.getElementById("clone-settings")))),
-      showLines: document.getElementById("clone-show-lines")?.checked ?? true,
-    }
-    : undefined;
-  updateCaseControls();
-
-  let completed = 0;
-  let nextIndex = 0;
-  updateProgress(0, keys.length);
-
-  const updateStatus = () => {
-    if (state.analysisJob !== job) return;
-    if (runningKeys.size === 1) {
-      const [onlyKey] = runningKeys;
-      setSystemStatus(`Running ${moduleLabels[onlyKey]} (${completed + 1}/${keys.length})`);
-    } else if (runningKeys.size > 1) {
-      setSystemStatus(`Running ${runningKeys.size} checks (${completed}/${keys.length} done)`);
-    }
-  };
-
-  try {
-    const runNext = async () => {
-      while (nextIndex < keys.length) {
-        if (state.analysisJob !== job || controller.signal.aborted) return;
-        const key = keys[nextIndex++];
-        runningKeys.add(key);
-        updateStatus();
-        if (state.activeTab === "tab-case") renderCaseWorkspace();
-        const references = key === "prnu" ? residualReferences
-          : key === "keypoint-pairwise" && pairwiseReference ? [pairwiseReference]
-          : [];
-        const settings = key === "keypoint" ? cloneOptions : undefined;
-        const result = await analyzeModule(key, image, references, controller.signal, settings);
-        runningKeys.delete(key);
-        if (state.analysisJob !== job) {
-          releaseEvidence(result);
-          return;
-        }
-        if (state.comparingTools.has(key) && !state.canvasComparisonTools.has(key)) setToolComparison(key, null);
-        if (results[key]) closeLightbox(results[key].evidence_files);
-        releaseEvidence(results[key]);
-        results[key] = result;
-        completed++;
-        updateProgress(completed, keys.length);
-        updateStatus();
-        renderAnalysisViews();
-      }
-    };
-    await runNext();
-    if (state.analysisJob !== job) return;
-    const failed = keys.filter((key) => results[key]?.status === "error").length;
-    setSystemStatus(failed ? `Analysis finished with ${failed} failed tool${failed === 1 ? "" : "s"}` : "Local inspection complete");
-  } catch (error) {
-    if (!controller.signal.aborted) {
-      setSystemStatus("Analysis interrupted");
-      showToast(`Analysis error: ${error.message}`);
-    }
-  } finally {
-    if (state.analysisJob === job) {
-      state.analysisJob = null;
-      updateProgress(0, 0);
-      updateCaseControls();
-      if (state.activeTab === "tab-case") renderCaseWorkspace();
-      maybeAutoRunComparisonTool();
-    }
+function queueAnalysis(job, keys) {
+  job.enqueue(keys);
+  // Show queued tabs even when memory limits delay the start of their worker.
+  for (const key of job.pending) {
+    if (job.drafts.has(key) || !plannedOutputs(key).length) continue;
+    job.drafts.set(key, { key, evidence_files: [] });
+    renderDeepDiveModules(state.analysisResults?.analyses, key);
   }
 }
 
-function renderAnalysisViews() {
+function runAnalysisSuite(key = "all") {
+  if (!state.currentImage || state.intakeBusy) return;
+  if (state.analysisJob) {
+    if (key !== "all") queueAnalysis(state.analysisJob, [key]);
+    updateCaseControls();
+    return;
+  }
+  executeAnalysis(key === "all" ? automaticKeys : [key]);
+}
+
+function executeAnalysis(keys) {
+  const image = state.currentImage;
+  if (!image) return;
+  const results = state.caseResults.get(image.id) || {};
+  state.caseResults.set(image.id, results);
+  const slots = analysisSlots(image.inspection?.metadata?.dimensions, navigator);
+  const job = new AnalysisQueue(slots, run, settle);
+  // Only tool views consume drafts. Reports and triage use settled results.
+  const drafts = job.drafts = new Map();
+  let sweep = null;
+  state.analysisJob = job;
+  queueAnalysis(job, keys);
+  updateCaseControls();
+
+  function updateStatus(announce = true) {
+    if (state.analysisJob !== job) return;
+    const done = job.completed.size;
+    const count = job.runningKeys.size;
+    const detail = sweep ? `JPEG sweep ${sweep.done}/${sweep.total}` : "";
+    updateProgress(done + (sweep ? sweep.done / sweep.total : 0), job.total, detail);
+    if (count) {
+      const label = count === 1 ? moduleLabels[job.runningKeys.keys().next().value] : `${count} checks`;
+      const message = `Running ${label} (${done}/${job.total} done)${detail ? " · " + detail : ""}`;
+      if (announce) setSystemStatus(message);
+      else document.getElementById("system-status-text").textContent = message;
+    }
+  }
+
+  async function run(key, signal) {
+    const outputs = plannedOutputs(key);
+    if (outputs.length) drafts.set(key, { key, evidence_files: [] });
+    const sections = key === "metadata" && outputs.length
+      ? ["meta-tab-structure", ...outputs.map(file => `output-metadata-${file.name}`)] : [];
+    setToolBusy(key, true, "analysis", sections);
+    if (outputs.length) renderDeepDiveModules(state.analysisResults?.analyses, key);
+    updateStatus();
+    if (state.activeTab === "tab-case") renderCaseWorkspace();
+    const references = key === "prnu" ? matchingResidualReferences(image, state.sessionImages)
+      : key === "keypoint-pairwise" ? state.sessionImages.filter(item => item.id === state.keypointReferenceId)
+      : [];
+    const settings = key === "keypoint" ? {
+      ...cloneSettings(Object.fromEntries(new FormData(document.getElementById("clone-settings")))),
+      showLines: document.getElementById("clone-show-lines")?.checked ?? true,
+    } : undefined;
+    const result = await analyzeModule(key, image, references, signal, settings, (name, partial) => {
+      if (signal.aborted || state.analysisJob !== job) return;
+      if (partial) drafts.set(key, partial);
+      setToolBusy(key, true, "analysis", name ? [`output-${key}-${name}`] : []);
+      renderDeepDiveModules(state.analysisResults?.analyses, key);
+    }, progress => {
+      if (signal.aborted || state.analysisJob !== job) return;
+      sweep = progress;
+      updateStatus(false);
+    });
+    if (signal.aborted || state.analysisJob !== job) {
+      releaseEvidence(result);
+      return;
+    }
+    if (!outputs.length && state.comparingTools.has(key) && !state.canvasComparisonTools.has(key)) setToolComparison(key, null);
+    if (results[key]) closeLightbox(results[key].evidence_files);
+    releaseEvidence(results[key]);
+    results[key] = result;
+  }
+
+  function settle(key, error, restarting) {
+    if (state.analysisJob !== job) return;
+    setToolBusy(key, false);
+    drafts.delete(key);
+    if (key === "statistical") sweep = null;
+    if (restarting) return;
+    if (error) {
+      releaseEvidence(results[key]);
+      results[key] = { key, label: moduleLabels[key], status: "error", findings: [error.message || String(error)],
+        limitations: [], observations: [], evidence_files: [], references: [] };
+    }
+    const finished = !job.runningKeys.size && !job.pending.size;
+    if (finished) {
+      state.analysisJob = null;
+      updateProgress(0, 0);
+      const failed = [...job.completed].filter(k => results[k]?.status === "error").length;
+      setSystemStatus(failed ? `Analysis finished with ${failed} failed tool${failed === 1 ? "" : "s"}` : "Local inspection complete");
+    } else updateStatus();
+    renderAnalysisViews(key === "keypoint-pairwise" ? "keypoint" : key);
+    if (finished) maybeAutoRunComparisonTool();
+  }
+}
+
+function renderAnalysisViews(onlyTool) {
   const results = state.caseResults.get(state.currentImage?.id);
   state.analysisResults = (state.currentImage?.stego || (results && Object.keys(results).length)) ? buildReport(state.currentImage, results ?? {}) : null;
   const analyses = state.analysisResults?.analyses;
   updateLeftSidebarAlerts(analyses);
-  renderDeepDiveModules(analyses);
+  renderDeepDiveModules(analyses, onlyTool);
   renderExecutiveTriage(state.analysisResults?.triage);
   renderExportTab(state.analysisResults);
   if (state.activeTab === "tab-case") renderCaseWorkspace();
@@ -2231,14 +2258,19 @@ function outputItemKey(file) {
   return file?.id || file?.name || file?.label || "";
 }
 
-const statisticalTabOrder = [
-  "Interactive PCA",
-  "Color Decomposition",
-  "Compression Grid",
-  "Recompression Analysis",
-  "Bit-Plane Analysis",
-  "Frequency Analysis",
-];
+function plannedOutputs(key) {
+  if (key === "statistical") return Object.values(statisticalOutputs);
+  if (key === "metadata" && state.currentImage?.inspection?.thumbnailBlob) return [
+    { name: "thumbnail_vs_primary.png", category: "Metadata comparison" },
+    { name: "thumbnail_difference.png", category: "Metadata comparison" },
+  ];
+  if (key === "ela") return [{ name: "jpeg_recompression_difference.png", category: "Recompression" }];
+  if (key === "keypoint") return [
+    { name: "spatial_copy_move_candidates.png", category: "Copy-move", label: "Spatial copy-move" },
+    { name: "repeated_region_feature_matches.png", category: "Feature matching", label: "Feature matching" },
+  ];
+  return [];
+}
 
 const compactTabLabels = {
   "thumbnail_vs_primary.png": "Thumbnail vs primary",
@@ -2259,44 +2291,23 @@ function outputTabLabel(file, fallback = "") {
 
 function buildOutputTabs(groups, tool = "") {
   const flatFiles = groups.flatMap(({ category, files }) => files.map((file) => ({ category, file })));
-  if (tool === "ela") {
-    if (!flatFiles.length) return [];
-    return [
-      { id: "__live__", label: "Live preview", isLive: true },
-      ...flatFiles.map(({ category, file }) => ({
-        id: outputItemKey(file),
-        label: outputTabLabel(file),
-        category,
-        fileName: outputItemKey(file),
-      })),
-    ];
-  }
-  if (tool === "statistical") {
-    const hasPca = Boolean(pcaCache.has(state.currentImage?.id) || pcaPending);
-    if (!flatFiles.length && !hasPca) return [];
-    const batchTabs = flatFiles.length && groups.every(({ files }) => files.length === 1)
-      ? groups.map(({ category, files }) => ({
-        id: category,
-        label: outputTabLabel(files[0], category),
-        category,
-        fileName: outputItemKey(files[0]),
-        available: Boolean(files[0]?.url),
-      }))
-      : flatFiles.map(({ category, file }) => ({
-        id: outputItemKey(file),
-        label: outputTabLabel(file),
-        category,
-        fileName: outputItemKey(file),
-        available: Boolean(file?.url),
-      }));
-    const tabs = hasPca
-      ? [{ id: "__pca__", label: "Interactive PCA", isPca: true, available: true }, ...batchTabs]
-      : batchTabs;
-    const rank = (tab) => {
-      const idx = statisticalTabOrder.indexOf(tab.category || tab.label);
-      return idx === -1 ? statisticalTabOrder.length : idx;
-    };
-    return tabs.sort((a, b) => Number(b.available) - Number(a.available) || rank(a) - rank(b));
+  const draft = state.analysisJob?.drafts.has(tool);
+  const planned = plannedOutputs(tool);
+  if (planned.length && (draft || flatFiles.length || tool === "statistical" && state.currentImage)) {
+    const tabs = planned.map(spec => {
+      const file = flatFiles.find(item => item.file.name === spec.name)?.file;
+      return {
+        id: tool === "keypoint" ? spec.category : spec.name,
+        label: outputTabLabel(spec),
+        category: spec.category,
+        fileName: spec.name,
+        pending: draft && !file,
+        unavailable: !draft && !file,
+      };
+    });
+    if (tool === "ela") tabs.unshift({ id: "__live__", label: "Live preview", isLive: true });
+    if (tool === "statistical") tabs.push({ id: "__pca__", label: "Interactive PCA", isPca: true });
+    return tabs;
   }
   if (flatFiles.length <= 1) return [];
   if (groups.every(({ files }) => files.length === 1)) {
@@ -2319,7 +2330,7 @@ function findActiveOutputTab(filterKey, groups) {
   const tabs = buildOutputTabs(groups, filterKey);
   if (!tabs.length) return { tabs, activeTab: null };
   const currentId = state.outputFilters[filterKey];
-  const activeTab = tabs.find((tab) => tab.id === currentId || tab.fileName === currentId) || tabs[0];
+  const activeTab = tabs.find((tab) => tab.id === currentId || (tab.fileName && tab.fileName === currentId)) || tabs[0];
   return { tabs, activeTab };
 }
 
@@ -2499,8 +2510,9 @@ function syncToolDockContext(tool, key, activeTab) {
   }
 }
 
-function renderDeepDiveModules(analyses) {
+function renderDeepDiveModules(analyses, onlyTool) {
   for (const [tool, display] of Object.entries(evidenceDisplays)) {
+    if (onlyTool && onlyTool !== tool) continue;
     const gallery = document.getElementById(display.id);
     if (!gallery) continue;
     const key = tool === "keypoint" ? activeKeypointKey() : tool;
@@ -2513,8 +2525,30 @@ function renderDeepDiveModules(analyses) {
 
     const { tabs, activeTab } = findActiveOutputTab(key, groups);
     syncToolDockContext(tool, key, activeTab);
+    if (activeTab?.pending || activeTab?.unavailable) {
+      state.outputFilters[key] = activeTab.id;
+      wrapper?.classList.remove("hidden");
+      gallery.classList.remove("hidden");
+      if (tool === "ela") document.getElementById("ela-live-panel").classList.add("hidden");
+      if (tool === "statistical") document.getElementById("pca-preview-card").classList.add("hidden");
+      if (tool === "metadata") renderThumbnailOverlay(null);
+      if (display.outputMount) renderToolOutputs(display.outputMount, null);
+      renderOutputSwitcher(switcher, tabs, activeTab.id, key);
+      const message = galleryEmptyMessage(null, key);
+      message.setAttribute("role", "status");
+      const busy = document.getElementById(`output-${key}-${activeTab.fileName}`)?.ariaBusy === "true";
+      message.textContent = activeTab.pending
+        ? (busy ? `Processing ${activeTab.label}…` : `Waiting to process ${activeTab.label}…`)
+        : entry?.status === "error" ? entry.findings[0]
+        : key === "keypoint" && activeTab.category === "Feature matching"
+          ? entry?.findings?.find(text => /No candidate region|ORB region check/.test(text)) || "No feature match image was produced."
+          : "No output was produced for this image.";
+      gallery.replaceChildren(message);
+      if (state.comparingTools.has(tool)) setToolComparison(tool, null);
+      continue;
+    }
     if (display.outputMount) {
-      const scopedEntry = scopeToolEntryForTab(tool, key, entry, activeTab);
+      const scopedEntry = entry?.status ? scopeToolEntryForTab(tool, key, entry, activeTab) : null;
       renderToolOutputs(display.outputMount, scopedEntry, {
         containerId: display.id,
         groups,
@@ -2624,38 +2658,51 @@ document.getElementById("thumbnail-overlay-mode")?.addEventListener("change", dr
 
 function renderOutputSwitcher(mount, tabs, activeId, filterKey) {
   if (!mount) return;
-  mount.replaceChildren();
   if (!tabs || tabs.length <= 1) {
+    mount.replaceChildren();
     mount.classList.add("hidden");
     return;
   }
   mount.classList.remove("hidden");
+  // Keep focus and running animations intact when a sibling output finishes.
+  const tabId = tab => `output-${filterKey}-${tab.fileName || tab.id}`;
+  const reuse = mount.children.length === tabs.length && tabs.every((tab, i) => mount.children[i].id === tabId(tab));
+  if (!reuse) mount.replaceChildren();
+  const select = (target) => {
+    state.outputFilters[filterKey] = target.id;
+    if (target.isPca && !pcaPending && !pcaCache.has(state.currentImage?.id)) void runPcaPreview();
+    else renderDeepDiveModules(state.analysisResults?.analyses);
+  };
   tabs.forEach((tab, idx) => {
-    const button = document.createElement("button");
+    const button = reuse ? mount.children[idx] : document.createElement("button");
     button.type = "button";
     button.role = "tab";
     button.className = "output-switcher-btn";
-    button.textContent = tab.label;
+    button.id = tabId(tab);
+    syncTabBusy(button);
+    if (button.textContent !== tab.label) button.textContent = tab.label;
+    button.removeAttribute("aria-label");
+    if (tab.pending) {
+      const processing = button.ariaBusy === "true";
+      button.classList.toggle("is-pending", !processing);
+      button.setAttribute("aria-label", `${tab.label}, ${processing ? "processing" : "pending"}`);
+    }
     const selected = activeId === tab.id;
     button.classList.toggle("active", selected);
     button.setAttribute("aria-selected", String(selected));
     button.toggleAttribute("focusgroupstart", selected);
-    button.addEventListener("click", () => {
-      state.outputFilters[filterKey] = tab.id;
-      renderDeepDiveModules(state.analysisResults?.analyses);
-    });
-    button.addEventListener("keydown", (event) => {
+    button.onclick = () => select(tab);
+    button.onkeydown = (event) => {
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home" && event.key !== "End") return;
       event.preventDefault();
       const nextIdx = event.key === "Home" ? 0
         : event.key === "End" ? tabs.length - 1
         : (idx + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
       const nextTab = tabs[nextIdx];
-      state.outputFilters[filterKey] = nextTab.id;
-      renderDeepDiveModules(state.analysisResults?.analyses);
+      select(nextTab);
       mount.querySelectorAll(".output-switcher-btn")[nextIdx]?.focus();
-    });
-    mount.append(button);
+    };
+    if (!reuse) mount.append(button);
   });
 }
 
@@ -2665,7 +2712,8 @@ const renderedGroups = new WeakMap();
 function renderEvidenceGroups(container, options) {
   const { entry, groups = [], filter = "all", selectedTab = null, tool, compact = false, allowCompare = !compact } = options;
   const current = renderedGroups.get(container.firstElementChild);
-  if (current && current.entry === entry && current.tab === selectedTab?.id &&
+  const displayed = selectedTab?.fileName ? entry?.evidence_files.find(file => file.name === selectedTab.fileName) : entry;
+  if (current && current.displayed === displayed && current.tab === selectedTab?.id &&
       current.filter === filter && current.compact === compact && current.allowCompare === allowCompare) return;
   container.replaceChildren();
   container.classList.add("evidence-groups");
@@ -2714,7 +2762,7 @@ function renderEvidenceGroups(container, options) {
     }
     container.append(section);
   }
-  renderedGroups.set(container.firstElementChild, {entry,tab:selectedTab?.id,filter,compact,allowCompare});
+  renderedGroups.set(container.firstElementChild, {displayed,tab:selectedTab?.id,filter,compact,allowCompare});
 }
 
 function renderToolOutputs(mountId, entry, options = {}) {
