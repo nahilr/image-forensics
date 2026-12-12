@@ -15,7 +15,7 @@ async function walk(directory) {
 
 await walk(output);
 paths.sort();
-const revision = createHash("sha256");
+const revision = createHash("sha256").update(await readFile(new URL(import.meta.url)));
 const urls = [];
 for (const path of paths) {
   const url = path.split(/[\\/]/).map(encodeURIComponent).join("/");
@@ -56,7 +56,8 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate" && request.url.startsWith(self.registration.scope)) {
     event.respondWith(caches.open(CACHE_NAME).then(async (cache) => (await cache.match(INDEX_URL)) || fetch(request)));
   } else if (APP_URLS.has(request.url)) {
-    event.respondWith(caches.open(CACHE_NAME).then(async (cache) => (await cache.match(request)) || fetch(request)));
+    // These static assets have the same bytes for every request origin.
+    event.respondWith(caches.open(CACHE_NAME).then(async (cache) => (await cache.match(request, { ignoreVary: true })) || fetch(request)));
   }
 });
 `;
