@@ -39,7 +39,8 @@ There is no API, database, queue, or account service. Cloudflare only serves the
 | Analysis orchestration | `src/static/js/local-mode.js` | Maps tools to workers, turns metrics into findings and review flags, builds reports. | Main thread |
 | Case store | `src/static/js/local-store.js` | IndexedDB records, inspection-version refresh, active target. | Main thread |
 | Canvas engine | `src/static/js/forensic_canvas.js` | Magnifier filters, level sweep, luminance, noise, fast ELA. | Main thread |
-| Slider | `src/static/js/slider.js` | Before/after comparison divider. | Main thread |
+| Image viewport | `src/static/js/inspection-view.js` | Shared header controls, zoom memory, pan, lens and image geometry. | Main thread |
+| Slider | `src/static/js/slider.js` | Clips the original and live output within the same frame. No canvas re-encoding on slider updates. | Main thread |
 | Service worker generator | `scripts/write-service-worker.mjs` | Builds `dist/sw.js` with a content-derived cache revision. | Build step |
 
 Workers are created per run and terminated when the run completes, fails, or is aborted. OpenCV.js is only loaded by the keypoint worker, so ordinary inspection does not pay its startup cost.

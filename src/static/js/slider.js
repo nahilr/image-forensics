@@ -1,63 +1,68 @@
+// Share the displayed output's frame. Only the original needs a second layer.
 export class ComparisonSlider {
-  constructor(containerId) {
-    this.container = document.getElementById(containerId);
-    this.container.classList.add("comparison-slider-container");
-    this.container.innerHTML = `
-      <div class="slider-toolbar">
-        <div class="slider-captions">
-          <span>Original</span>
-          <span aria-hidden="true">/</span>
-          <span class="slider-caption-analysis text-zinc-200">Analysis</span>
-        </div>
-        <div class="slider-presets" role="group" aria-label="Split presets">
-          <button type="button" class="slider-preset-btn" data-split="25">25%</button>
-          <button type="button" class="slider-preset-btn" data-split="50">50%</button>
-          <button type="button" class="slider-preset-btn" data-split="75">75%</button>
-        </div>
-      </div>
-      <div class="slider-wrapper">
-        <img class="slider-img slider-img-original" alt="Original image">
-        <img class="slider-img slider-img-analysis" alt="Analysis image">
-        <div class="slider-line" aria-hidden="true"></div>
-        <div class="slider-circle" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="m9 7-5 5 5 5m6-10 5 5-5 5"></path>
-          </svg>
-        </div>
-        <input class="slider-range" type="range" min="0" max="100" step="1" value="50" aria-label="Original and analysis image split">
-      </div>
-    `;
-    this.wrapper = this.container.querySelector(".slider-wrapper");
-    this.original = this.container.querySelector(".slider-img-original");
-    this.analysis = this.container.querySelector(".slider-img-analysis");
-    this.caption = this.container.querySelector(".slider-caption-analysis");
-    this.range = this.container.querySelector(".slider-range");
-    this.original.addEventListener("load", () => this.updateSize());
-    this.range.addEventListener("input", () => this.setPosition(this.range.valueAsNumber));
-    for (const btn of this.container.querySelectorAll("[data-split]")) {
-      btn.addEventListener("click", () => this.setPosition(Number(btn.dataset.split)));
-    }
-    this.setPosition(50);
+  constructor(view, url, label, split = 50) {
+    this.view = view;
+    this.original = new Image();
+    this.original.alt = "Original";
+    this.original.className = "inspection-original";
+    this.original.draggable = false;
+    this.original.src = url;
+    this.line = document.createElement("div");
+    this.line.className = "inspection-divider";
+    this.handle = document.createElement("span");
+    this.handle.tabIndex = 0;
+    this.handle.className = "inspection-handle";
+    this.handle.textContent = "↔";
+    this.line.append(this.handle);
+    this.handle.setAttribute("role","slider");
+    this.handle.setAttribute("aria-label","Original on left, " + label + " on right");
+    this.line.title = "Drag to compare. Use arrow keys for fine adjustment.";
+    this.handle.addEventListener("keydown", event => {
+      const step = event.shiftKey ? 10 : 1;
+      const value = {ArrowLeft:this.split-step, ArrowRight:this.split+step,
+        ArrowUp:this.split+step, ArrowDown:this.split-step, Home:0, End:100}[event.key];
+      if (value == null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.setPosition(value);
+    });
+    view.frame.append(this.original);
+    this.original.addEventListener("load", () => {
+      if (view.slider === this) view.root.classList.add("original-loaded");
+    });
+    view.port.append(this.line);
+    view.activate();
+    view.slider = this;
+    this.setPosition(split);
   }
 
-  updateSize() {
-    if (!this.original.naturalWidth || !this.original.naturalHeight) return;
-    const ratio = this.original.naturalWidth / this.original.naturalHeight;
-    this.wrapper.style.setProperty("--slider-aspect", ratio);
+  setPosition(value) {
+    this.split = Math.min(100, Math.max(0, Math.round(value)));
+    this.handle.setAttribute("aria-valuenow", this.split);
+    this.handle.setAttribute("aria-valuetext", this.split + "% original, " + (100-this.split) + "% analysis");
+    this.layout();
   }
 
-  setImages(originalUrl, analysisUrl, label = "Analysis") {
-    if (this.original.getAttribute("src") !== originalUrl) this.original.src = originalUrl;
-    if (this.analysis.getAttribute("src") !== analysisUrl) this.analysis.src = analysisUrl;
-    this.analysis.alt = label;
-    this.caption.textContent = label;
-    this.updateSize();
+  layout() {
+    const {x,y,width,height,port,media} = this.view;
+    if (!width || !port.clientWidth) return;
+    // Keep the handle reachable even when the image is larger than the viewport.
+    this.start = Math.max(0,x);
+    this.span = Math.min(width,port.clientWidth);
+    this.edge = this.start + this.span * this.split / 100;
+    const cut = this.edge - x;
+    this.original.style.clipPath = "inset(0 " + (width-cut) + "px 0 0)";
+    media.style.setProperty("--analysis-cut",cut+"px");
+    this.line.style.left = this.edge + "px";
+    this.line.style.top = Math.max(0,y) + "px";
+    this.line.style.height = Math.min(height,port.clientHeight) + "px";
   }
 
-  setPosition(position) {
-    this.range.valueAsNumber = position;
-    const original = this.range.valueAsNumber;
-    this.wrapper.style.setProperty("--slider-position", `${original}%`);
-    this.range.setAttribute("aria-valuetext", `${original}% original, ${100 - original}% analysis`);
+  remove() {
+    this.view.media.style.removeProperty("--analysis-cut");
+    this.view.root.classList.remove("original-loaded");
+    this.view.slider = null;
+    this.line.remove();
+    this.original.remove();
   }
 }

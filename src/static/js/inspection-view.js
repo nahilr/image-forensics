@@ -1,0 +1,281 @@
+// Display-only geometry. Never resize the source canvas or write into image data.
+const views = new WeakMap();
+const byRoot = new WeakMap();
+
+const preferences = new Map();
+// Gallery cards may be recreated as other workers finish. Retain the focus
+// point for the current target only, never in persistent storage.
+const centers = new Map();
+export function resetInspectionCenters() {
+  centers.clear();
+}
+const clamp = (n, low, high) => Math.max(low, Math.min(high,n));
+const prefix = "studio.zoom.";
+
+function readZoom(key) {
+  if (preferences.has(key)) return preferences.get(key);
+  try {
+    const value = Number(localStorage.getItem(prefix + key));
+    if (value > 0 && value <= 64) return value;
+  } catch { /* Storage may be blocked. Keep the in-memory preference. */ }
+  return 0;
+}
+
+export function inspectionView(media, key = media.id) {
+  if (!views.has(media)) views.set(media,new InspectionView(media,key));
+  return views.get(media);
+}
+
+class InspectionView {
+  constructor(media,key) {
+    this.media = media;
+    this.key = key;
+    this.zoom = readZoom(key);
+    [this.cx,this.cy] = centers.get(key) ?? [0.5,0.5];
+    const host = media.closest(".evidence-card-preview, .canvas-wrapper") || media;
+    const root = this.root = document.createElement("div");
+    root.className = "inspection-view";
+    root.innerHTML = `
+      <div class="inspection-tools" role="group" aria-label="Image view">
+        <div class="zoom-stepper" role="group" aria-label="Zoom">
+          <button class="view-btn" type="button" data-view="out" aria-label="Zoom out" title="Zoom out">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+          </button>
+          <span class="inspection-scale" aria-live="polite"></span>
+          <button class="view-btn" type="button" data-view="in" aria-label="Zoom in" title="Zoom in">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>
+          </button>
+        </div>
+        <button class="view-btn" type="button" data-view="fit" aria-label="Fit image to viewport" title="Fit image to viewport">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/><rect x="8" y="9" width="8" height="6" rx="1"/></svg>
+          <span>Fit</span>
+        </button>
+        <button class="view-btn" type="button" data-view="actual" title="One image pixel per CSS pixel">1:1</button>
+        <div class="lens-control">
+          <button class="view-btn" type="button" data-view="lens" aria-label="Lens" aria-pressed="false" title="Magnify under the pointer">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg>
+            <span>Lens</span>
+          </button>
+          <button hidden type="button" class="lens-value" aria-label="Change lens magnification" title="Change lens magnification">
+            <span>4×</span>
+            <svg aria-hidden="true" viewBox="0 0 12 12"><path d="m2 4 4 4 4-4"/></svg>
+          </button>
+          <div popover="auto" class="lens-levels" role="group" aria-label="Lens magnification">
+            ${[2,4,8,16].map(level => `<button type="button" data-level="${level}" aria-pressed="${level === 4}">${level}×</button>`).join("")}
+          </div>
+        </div>
+      </div>
+      <div class="inspection-port" tabindex="0" role="group" aria-label="Image viewport. Plus or minus to zoom, arrows to pan.">
+        <div class="inspection-frame"></div>
+        <canvas class="inspection-lens" width="176" height="176" hidden aria-hidden="true"></canvas>
+      </div>`;
+    byRoot.set(root,this);
+    this.tools = root.querySelector(".inspection-tools");
+    this.tools.remove();
+    this.frame = root.querySelector(".inspection-frame");
+    const port = this.port = root.querySelector(".inspection-port");
+    this.lens = root.querySelector(".inspection-lens");
+    port.title = "Alt + wheel to zoom at pointer · Drag to pan";
+    this.scaleText = this.tools.querySelector(".inspection-scale");
+    host.before(root);
+    this.frame.append(host);
+    media.draggable = false;
+    const lensButton = this.tools.querySelector('[data-view="lens"]');
+    this.lensLevel = 4;
+    const value = this.tools.querySelector(".lens-value");
+    const levels = this.tools.querySelector(".lens-levels");
+    if (key === "magnifier-canvas") lensButton.parentElement.remove();
+    value.popoverTargetElement = levels;
+    levels.addEventListener("beforetoggle", event => {
+      if (event.newState !== "open") return;
+      const anchor = value.getBoundingClientRect();
+      levels.style.left = clamp(anchor.right - 184, 8, window.innerWidth - 192) + "px";
+      levels.style.top = anchor.bottom + 6 + "px";
+    });
+    levels.onclick = event => {
+      const choice = event.target.closest("[data-level]");
+      if (!choice) return;
+      this.lensLevel = Number(choice.dataset.level);
+      value.querySelector("span").textContent = choice.textContent;
+      value.setAttribute("aria-label", "Change lens magnification, " + choice.textContent);
+      for (const button of levels.children) button.setAttribute("aria-pressed", String(button === choice));
+      levels.hidePopover();
+      value.focus({preventScroll:true});
+      if (!this.lens.hidden) this.drawLens(this.lensX, this.lensY);
+    };
+    this.tools.onclick = event => {
+      const action = event.target.closest("[data-view]")?.dataset.view;
+      if (action === "lens") {
+        this.magnify = !this.magnify;
+        lensButton.setAttribute("aria-pressed",String(this.magnify));
+        value.hidden = !this.magnify;
+        if (this.magnify) levels.showPopover();
+        else levels.hidePopover();
+        this.lens.hidden = true;
+        port.classList.toggle("with-lens",this.magnify);
+      } else if (action) this.changeZoom(action);
+    };
+    port.onkeydown = event => {
+      if (event.target !== port) return;
+      const command = {"+":"in","=":"in","-":"out","0":"fit","1":"actual"}[event.key];
+      const motion = {ArrowLeft:[-48,0],ArrowRight:[48,0],ArrowUp:[0,-48],ArrowDown:[0,48]}[event.key];
+      if (!command && !motion) return;
+      event.preventDefault();
+      if (command) this.changeZoom(command);
+      else this.pan(...motion);
+    };
+    port.addEventListener("wheel",event => {
+      if (!event.altKey || !event.deltaY) return;
+      event.preventDefault();
+      const rect = port.getBoundingClientRect();
+      this.changeZoom(event.deltaY < 0 ? "in" : "out",event.clientX-rect.left,event.clientY-rect.top);
+    },{passive:false});
+    port.addEventListener("pointerenter", () => {
+      if (levels.matches(":popover-open")) levels.hidePopover();
+      this.activate();
+    });
+    port.addEventListener("focusin", () => this.activate());
+    this.bindPointer();
+    const layout = () => {
+      if (!centers.has(key)) this.cx = this.cy = 0.5;
+      root.hidden = media.hidden || host.classList.contains("hidden") ||
+        (media instanceof HTMLImageElement && !media.hasAttribute("src"));
+      this.layout();
+    };
+    const observer = new MutationObserver(layout);
+    observer.observe(media,{attributes:true,attributeFilter:["width","height","hidden","src"]});
+    if (host !== media) observer.observe(host,{attributes:true,attributeFilter:["class"]});
+    media.addEventListener("load",layout);
+    new ResizeObserver(layout).observe(port);
+    layout();
+  }
+
+  activate() {
+    const workspace = this.root.closest(".studio-view, .evidence-lightbox");
+    if (!workspace || !this.port.clientWidth) return;
+    const slot = workspace.querySelector(".inspection-slot");
+    if (slot.firstChild !== this.tools) slot.replaceChildren(this.tools);
+  }
+
+  layout() {
+    const {media,port,frame} = this;
+    const w = media.naturalWidth ?? media.width, h = media.naturalHeight ?? media.height;
+    const pw = port.clientWidth, ph = port.clientHeight;
+    if (!pw || !ph || !w || !h) {
+      // A gallery can be rebuilt while another output is already visible.
+      const workspace = this.tools.closest(".studio-view, .evidence-lightbox");
+      this.tools.remove();
+      if (workspace) {
+        const next = [...workspace.querySelectorAll(".inspection-view")]
+          .find(root => root !== this.root && root.clientWidth);
+        byRoot.get(next)?.activate();
+      }
+      return;
+    }
+    if (!this.tools.isConnected) this.activate();
+    this.fit = Math.min(pw/w,ph/h,64);
+    this.scale = this.zoom || this.fit;
+    this.width = w*this.scale;
+    this.height = h*this.scale;
+    const origin = (size,space,center) => size <= space ? (space-size)/2 : clamp(space/2-center*size,space-size,0);
+    this.x = origin(this.width,pw,this.cx);
+    this.y = origin(this.height,ph,this.cy);
+    this.cx = (pw/2-this.x)/this.width;
+    this.cy = (ph/2-this.y)/this.height;
+    centers.set(this.key,[this.cx,this.cy]);
+    Object.assign(frame.style,{width:this.width+"px",height:this.height+"px",left:this.x+"px",top:this.y+"px"});
+    frame.classList.toggle("pixelated",this.scale > 1);
+    port.classList.toggle("can-pan",this.width > pw+0.01 || this.height > ph+0.01);
+    this.scaleText.textContent = Number((this.scale*100).toFixed(1))+"%";
+    this.tools.querySelector('[data-view="actual"]').setAttribute("aria-pressed",String(this.zoom === 1));
+    this.tools.querySelector('[data-view="fit"]').setAttribute("aria-pressed",String(!this.zoom));
+    this.tools.querySelector('[data-view="in"]').disabled = this.scale >= 64;
+    this.tools.querySelector('[data-view="out"]').disabled = this.scale <= Math.min(this.fit,0.01);
+    this.slider?.layout();
+    this.lens.hidden = true;
+  }
+
+  changeZoom(action,px=this.port.clientWidth/2,py=this.port.clientHeight/2) {
+    if (!this.scale) return;
+    const next = action === "fit" ? 0 : action === "actual" ? 1 :
+      clamp(this.scale * (action === "in" ? 1.5 : 1/1.5),Math.min(this.fit,0.01),64);
+    const ratio = next/this.scale;
+    this.cx = next ? (px-this.x+(this.port.clientWidth/2-px)/ratio)/this.width : 0.5;
+    this.cy = next ? (py-this.y+(this.port.clientHeight/2-py)/ratio)/this.height : 0.5;
+    this.zoom = next;
+    preferences.set(this.key,next);
+    try { localStorage.setItem(prefix+this.key,String(next)); } catch { /* session only */ }
+    this.layout();
+  }
+
+  pan(dx,dy) {
+    if (!this.width) return;
+    this.cx += dx/this.width;
+    this.cy += dy/this.height;
+    this.layout();
+  }
+
+  bindPointer() {
+    const {port} = this;
+    let drag, moved = false;
+    port.onpointerdown = event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      moved = false;
+      const split = this.slider && (this.slider.line.contains(event.target) || (!this.magnify && !port.classList.contains("can-pan")));
+      if (!split && !port.classList.contains("can-pan") && !this.magnify) return;
+      drag = {x:event.clientX,y:event.clientY,split};
+      if (split || this.magnify) port.onpointermove(event);
+    };
+    port.onpointermove = event => {
+      if (!event.isPrimary || !this.width) return;
+      const rect = port.getBoundingClientRect();
+      const x = event.clientX-rect.left, y = event.clientY-rect.top;
+      if (drag && event.buttons) {
+        const dx = drag.x-event.clientX, dy = drag.y-event.clientY;
+        if (drag.split && this.slider) {
+          this.slider.setPosition(100*(x-this.slider.start)/this.slider.span);
+        } else if (!this.magnify && (moved || Math.hypot(dx,dy)>3)) {
+          this.pan(dx,dy);
+          drag.x = event.clientX;
+          drag.y = event.clientY;
+          moved = true;
+        }
+        if (moved || drag.split || this.magnify) port.setPointerCapture(event.pointerId);
+      }
+      if (this.magnify) this.drawLens(x,y);
+    };
+    port.onpointerup = port.onpointercancel = () => { drag = null; };
+    port.onpointerleave = () => { this.lens.hidden = true; drag = null; };
+    port.addEventListener("click",event => {
+      if (event.detail && (moved || this.magnify || this.slider)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },true);
+  }
+
+  drawLens(px,py) {
+    const {lens,port,slider} = this;
+    this.lensX = px;
+    this.lensY = py;
+    const x = px-this.x, y = py-this.y;
+    if (x<0 || x>=this.width || y<0 || y>=this.height) { lens.hidden = true; return; }
+    const source = slider && px<slider.edge ? slider.original : this.media;
+    if (source instanceof HTMLImageElement && !source.naturalWidth) { lens.hidden = true; return; }
+    const ctx = lens.getContext("2d");
+    const sx = (source.naturalWidth ?? source.width)/this.width;
+    const sy = (source.naturalHeight ?? source.height)/this.height;
+    const size = lens.width, span = size/this.lensLevel;
+    ctx.clearRect(0,0,size,size);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(source,(x-span/2)*sx,(y-span/2)*sy,span*sx,span*sy,0,0,size,size);
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(size/2-3.5,size/2-3.5,7,7);
+    ctx.strokeStyle = "#111";
+    ctx.strokeRect(size/2-4.5,size/2-4.5,9,9);
+    lens.hidden = false;
+    lens.style.left = clamp(px-size/2,0,Math.max(0,port.clientWidth-size))+"px";
+    lens.style.top = clamp(py-size/2,0,Math.max(0,port.clientHeight-size))+"px";
+  }
+}

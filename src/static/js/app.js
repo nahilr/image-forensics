@@ -1,6 +1,7 @@
 import {initSteg, selectStegTarget} from "./steg-view.js";
 import { cloneSettings } from "./clone-settings.js";
 import { ForensicCanvasEngine, hasTransparency, pixelLuma, blendPixels, renderThumbnailProofOverlay } from "./forensic_canvas.js";
+import { inspectionView, resetInspectionCenters } from "./inspection-view.js";
 import { ComparisonSlider } from "./slider.js";
 import { inspectLocalFile } from "./local-inspector.js";
 import { outputInfo } from "./output-info.js";
@@ -105,6 +106,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   initCaseWorkspace();
   initPcaPreview();
   initRibbonUploads();
+  for (const media of document.querySelectorAll(".analysis-canvas, #magnifier-canvas, #pca-preview-image, #steg-image, #lightbox-img")) {
+    inspectionView(media);
+  }
   initCompareButtons();
   initClientToolControls();
   initSearchFilters();
@@ -1020,6 +1024,7 @@ function initClearLocalCase() {
       }
       state.caseResults.clear();
       state.sessionImages = [];
+      resetInspectionCenters();
       state.currentImage = null;
       selectStegTarget(null);
       state.analysisResults = null;
@@ -1053,6 +1058,7 @@ function selectSessionImage(item) {
   cancelAnalysis();
   closeLightbox();
   for (const tool of state.comparingTools) setToolComparison(tool, null);
+  resetInspectionCenters();
   state.currentImage = item;
   selectStegTarget(item);
   clearPcaPreview();
@@ -1101,7 +1107,6 @@ function syncPcaCardUi(imageId) {
   const img = document.getElementById("pca-preview-image");
   const zoom = document.getElementById("pca-preview-zoom");
   const download = document.getElementById("pca-preview-download");
-  const compare = document.getElementById("pca-preview-compare");
   const status = document.getElementById("pca-preview-status");
   const cached = imageId ? pcaCache.get(imageId) : null;
   if (cached?.url) {
@@ -1112,13 +1117,11 @@ function syncPcaCardUi(imageId) {
       download.download = cached.filename;
       download.classList.remove("hidden");
     }
-    compare?.classList.remove("hidden");
     if (status) status.textContent = cached.statusText;
   } else {
     img?.removeAttribute("src");
     zoom?.classList.add("hidden");
     download?.classList.add("hidden");
-    compare?.classList.add("hidden");
     if (status && !pcaPending) status.textContent = "";
   }
 }
@@ -1199,13 +1202,6 @@ function initPcaPreview() {
     const cached = pcaCache.get(state.currentImage?.id);
     if (cached?.url) openLightbox(cached.url, cached.label, "Color Decomposition", cached.filename);
   });
-  document.getElementById("pca-preview-compare")?.addEventListener("click", () => {
-    const cached = pcaCache.get(state.currentImage?.id);
-    if (!cached?.url) return;
-    setToolComparison("statistical", { url: cached.url, label: cached.label, comparable: true });
-    document.querySelector('.btn-toggle-compare[data-tool="statistical"]')?.focus();
-  });
-
   const form = document.getElementById("pca-preview-form");
   form?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -1478,45 +1474,35 @@ function updateComparisonControls() {
     button.disabled = !open && !comparisonLayer(key);
     button.setAttribute("aria-pressed", String(open));
     button.classList.toggle("active", open);
-    const label = button.querySelector("span");
-    if (label) label.textContent = open ? "Exit comparison" : "Compare";
+    button.title = open ? "Exit comparison" : "Compare original and analysis";
   }
 }
 
 function setToolComparison(key, layer) {
-  const mount = document.getElementById(`compare-mount-${key}`);
+  const previous = state.activeSliders[key];
   const content = document.getElementById(`tool-content-${key}`);
-  if (!mount || !content) return;
-  mount.classList.toggle("hidden", !layer);
-  content.classList.toggle("hidden", Boolean(layer));
-  if (layer && state.currentImage) {
-    const layerUrl = layer.canvas ? layer.canvas.toDataURL("image/png") : layer.url;
-    const slider = state.activeSliders[key] ||= new ComparisonSlider(mount.id);
-    slider.setImages(state.currentImage.image_url, layerUrl, layer.label);
-    slider.setPosition(50);
+  const media = layer?.canvas || (layer?.url && [...content.querySelectorAll(".evidence-card-img")]
+    .find(image => image.getAttribute("src") === layer.url));
+  if (previous && previous.view.media === media) return;
+  previous?.remove();
+  delete state.activeSliders[key];
+  state.comparingTools.delete(key);
+  state.canvasComparisonTools.delete(key);
+  if (media && state.currentImage) {
+    const view = inspectionView(media);
+    state.activeSliders[key] = new ComparisonSlider(view, state.currentImage.image_url, layer.label, previous?.split);
     state.comparingTools.add(key);
     if (layer.canvas) state.canvasComparisonTools.add(key);
-    else state.canvasComparisonTools.delete(key);
-  } else {
-    const slider = state.activeSliders[key];
-    if (slider) {
-      for (const img of mount.querySelectorAll("img")) img.removeAttribute("src");
-    }
-    state.comparingTools.delete(key);
-    state.canvasComparisonTools.delete(key);
   }
   updateComparisonControls();
 }
 
 function refreshCanvasComparison(key, canvas) {
-  if (state.canvasComparisonTools.has(key)) {
-    if (canvas.dataset.comparable === "true") {
-      state.activeSliders[key].setImages(state.currentImage.image_url, canvas.toDataURL("image/png"), canvasComparisons[key]);
-    } else {
-      setToolComparison(key, null);
-    }
+  if (state.canvasComparisonTools.has(key) && canvas.dataset.comparable !== "true") {
+    setToolComparison(key, null);
+  } else {
+    updateComparisonControls();
   }
-  updateComparisonControls();
 }
 
 // ---------------------------------------------------------------------------
@@ -2641,8 +2627,14 @@ function renderOutputSwitcher(mount, tabs, activeId, filterKey) {
   });
 }
 
+// Keep the live viewport and pointer state when unrelated modules finish.
+// Key by the mounted group so replaceChildren automatically invalidates it.
+const renderedGroups = new WeakMap();
 function renderEvidenceGroups(container, options) {
   const { entry, groups = [], filter = "all", selectedTab = null, tool, compact = false, allowCompare = !compact } = options;
+  const current = renderedGroups.get(container.firstElementChild);
+  if (current && current.entry === entry && current.tab === selectedTab?.id &&
+      current.filter === filter && current.compact === compact && current.allowCompare === allowCompare) return;
   container.replaceChildren();
   container.classList.add("evidence-groups");
   container.classList.toggle("is-compact", compact);
@@ -2668,7 +2660,7 @@ function renderEvidenceGroups(container, options) {
     grid.replaceChildren(...files.map((file) => {
       const titleText = file.label || file.name;
       const duplicateTitle = Boolean(selectedTab && selectedTab.label === titleText);
-      return createEvidenceCard(file, category, tool, compact, allowCompare, duplicateTitle);
+      return createEvidenceCard(file, category, tool, compact, allowCompare && (visible.length > 1 || files.length > 1), duplicateTitle);
     }));
     if (visible.length > 1) {
       const heading = document.createElement("div");
@@ -2690,6 +2682,7 @@ function renderEvidenceGroups(container, options) {
     }
     container.append(section);
   }
+  renderedGroups.set(container.firstElementChild, {entry,tab:selectedTab?.id,filter,compact,allowCompare});
 }
 
 function renderToolOutputs(mountId, entry, options = {}) {
@@ -2872,14 +2865,14 @@ function createEvidenceCard(file, category, tool, compact = false, allowCompare 
 
   const actions = document.createElement("div");
   actions.className = "evidence-card-actions";
-  if (allowCompare && file.comparable && file.url && tool && document.getElementById(`compare-mount-${tool}`)) {
+  if (allowCompare && file.comparable && file.url && tool && document.querySelector(`.btn-toggle-compare[data-tool="${tool}"]`)) {
     const compare = document.createElement("button");
     compare.type = "button";
     compare.className = "evidence-action";
     compare.textContent = "Compare";
     compare.addEventListener("click", () => {
-      setToolComparison(tool, file);
-      document.querySelector(`.btn-toggle-compare[data-tool="${tool}"]`)?.focus();
+      setToolComparison(tool, state.comparingTools.has(tool) ? null : file);
+      document.querySelector(`.btn-toggle-compare[data-tool="${tool}"]`)?.focus({preventScroll:true});
     });
     actions.append(compare);
   }
@@ -2909,6 +2902,7 @@ function createEvidenceCard(file, category, tool, compact = false, allowCompare 
     open.append(img);
     open.addEventListener("click", () => openLightbox(file.url, titleText, category, file.name));
     card.append(open);
+    inspectionView(img, tool + "-" + file.name);
   } else {
     const placeholder = document.createElement("div");
     placeholder.className = "evidence-card-placeholder";
@@ -3425,12 +3419,6 @@ function enableDialogLightDismiss(dialog) {
 function openLightbox(imgUrl, title, subtitle, filename) {
   const dialog = document.getElementById("evidence-lightbox");
   if (!dialog) return;
-  dialog.classList.remove("is-zoomed");
-  const zoomBtn = document.getElementById("lightbox-zoom-btn");
-  if (zoomBtn) {
-    zoomBtn.setAttribute("aria-pressed", "false");
-    zoomBtn.textContent = "1:1 Zoom";
-  }
   const image = document.getElementById("lightbox-img");
   image.src = imgUrl;
   image.alt = title;
@@ -3452,15 +3440,7 @@ function initLightbox() {
   const dialog = document.getElementById("evidence-lightbox");
   enableDialogLightDismiss(dialog);
 
-  const zoomBtn = document.getElementById("lightbox-zoom-btn");
-  zoomBtn?.addEventListener("click", () => {
-    const zoomed = dialog?.classList.toggle("is-zoomed") || false;
-    zoomBtn.setAttribute("aria-pressed", String(zoomed));
-    zoomBtn.textContent = zoomed ? "Fit to screen" : "1:1 Zoom";
-  });
-
   dialog?.addEventListener("close", () => {
-    dialog.classList.remove("is-zoomed");
     document.getElementById("lightbox-img").removeAttribute("src");
     document.getElementById("lightbox-download-btn").removeAttribute("href");
   });

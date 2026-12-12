@@ -68,6 +68,16 @@ The fixtures are `tests/fixtures/forensic-target.jpg` (1200×900, baseline JPEG 
 
 When changing an algorithm, update or add a test that fails on the old behaviour. Parser changes need a hand-built byte stream; pixel changes need a deterministic synthetic image.
 
+### Browser inspection regression
+
+After `npm run build`, use the optional [Playwright setup](browser-benchmark.md) and run:
+
+```sh
+node scripts/check-inspection.mjs /tmp/image-forensics-browser/node_modules/playwright/index.mjs chromium firefox webkit
+```
+
+The check uses a disposable profile per engine, the small JPEG fixture, desktop and phone viewport sizes, and the built app. It checks control placement, actual pixel size, comparison alignment, keyboard split adjustment, the lens, panning and zoom after reload. Supply only the engines installed locally.
+
 ## Extending the analysis engine
 
 A new analysis tool touches four places.

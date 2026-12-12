@@ -450,8 +450,14 @@
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 class="workspace-heading">Metadata & structure</h2>
+            <button type="button" class="view-btn" data-run-module="metadata">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>
+              Re-run
+            </button>
           </div>
-          <button type="button" class="case-tool-btn" data-run-module="metadata">Re-run</button>
+          <div class="inspection-actions">
+            <div class="inspection-slot"></div>
+          </div>
         </div>
 
         <div id="metadata-content-container" class="hidden studio-body">
@@ -583,11 +589,12 @@
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 class="workspace-heading">Steganography</h2>
-          </div>
-          <div class="flex flex-wrap gap-2 items-center">
-            <span id="steg-status" role="status" class="text-xs"></span>
             <button id="steg-scan" class="case-action-btn primary">Inspect original</button>
             <button id="steg-cancel" class="case-action-btn" disabled>Cancel</button>
+            <span id="steg-status" role="status" class="text-xs"></span>
+          </div>
+          <div class="inspection-actions">
+            <div class="inspection-slot"></div>
           </div>
         </div>
         <div class="studio-body">
@@ -751,6 +758,9 @@
           <div class="studio-title-group">
             <h2 class="workspace-heading">Pixel magnifier</h2>
           </div>
+          <div class="inspection-actions">
+            <div class="inspection-slot"></div>
+          </div>
         </div>
 
         <div class="studio-body">
@@ -833,12 +843,15 @@
           <div class="studio-title-group">
             <h2 class="workspace-heading">Level sweep</h2>
           </div>
-          <button class="btn-toggle-compare" data-tool="level-sweep" type="button" aria-pressed="false" disabled>
-            <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
-            </svg>
-            <span>Compare</span>
-          </button>
+          <div class="inspection-actions">
+            <div class="inspection-slot"></div>
+            <button class="btn-toggle-compare" data-tool="level-sweep" type="button" aria-pressed="false" disabled>
+              <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+              </svg>
+              <span>Compare</span>
+            </button>
+          </div>
         </div>
 
         <div class="studio-body">
@@ -846,7 +859,6 @@
             <div id="tool-content-level-sweep" class="canvas-stage-inner">
               <canvas id="level-sweep-canvas" class="analysis-canvas" role="img" aria-label="Level sweep preview"></canvas>
             </div>
-            <div id="compare-mount-level-sweep" class="w-full hidden"></div>
           </div>
 
           <aside class="studio-dock" aria-label="Level sweep controls and description">
@@ -896,12 +908,15 @@
           <div class="studio-title-group">
             <h2 class="workspace-heading">Luminance gradient</h2>
           </div>
-          <button class="btn-toggle-compare" data-tool="luminance" type="button" aria-pressed="false" disabled>
-            <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
-            </svg>
-            <span>Compare</span>
-          </button>
+          <div class="inspection-actions">
+            <div class="inspection-slot"></div>
+            <button class="btn-toggle-compare" data-tool="luminance" type="button" aria-pressed="false" disabled>
+              <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+              </svg>
+              <span>Compare</span>
+            </button>
+          </div>
         </div>
 
         <div class="studio-body">
@@ -909,7 +924,6 @@
             <div id="tool-content-luminance" class="canvas-stage-inner">
               <canvas id="luminance-canvas" class="analysis-canvas" role="img" aria-label="Luminance gradient preview"></canvas>
             </div>
-            <div id="compare-mount-luminance" class="w-full hidden"></div>
           </div>
 
           <aside class="studio-dock" aria-label="Luminance gradient controls and description">
@@ -954,12 +968,15 @@
           <div class="studio-title-group">
             <h2 class="workspace-heading">Noise residual</h2>
           </div>
-          <button class="btn-toggle-compare" data-tool="noise" type="button" aria-pressed="false" disabled>
-            <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
-            </svg>
-            <span>Compare</span>
-          </button>
+          <div class="inspection-actions">
+            <div class="inspection-slot"></div>
+            <button class="btn-toggle-compare" data-tool="noise" type="button" aria-pressed="false" disabled>
+              <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+              </svg>
+              <span>Compare</span>
+            </button>
+          </div>
         </div>
 
         <div class="studio-body">
@@ -967,7 +984,6 @@
             <div id="tool-content-noise" class="canvas-stage-inner">
               <canvas id="noise-canvas" class="analysis-canvas" role="img" aria-label="Median-filter residual preview"></canvas>
             </div>
-            <div id="compare-mount-noise" class="w-full hidden"></div>
           </div>
 
           <aside class="studio-dock" aria-label="Noise residual controls and description">
@@ -1022,12 +1038,15 @@
           <div class="studio-title-group">
             <h2 class="workspace-heading">Error level analysis</h2>
           </div>
-          <button class="btn-toggle-compare" data-tool="ela" type="button" aria-pressed="false" disabled>
-            <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
-            </svg>
-            <span>Compare</span>
-          </button>
+          <div class="inspection-actions">
+            <div class="inspection-slot"></div>
+            <button class="btn-toggle-compare" data-tool="ela" type="button" aria-pressed="false" disabled>
+              <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+              </svg>
+              <span>Compare</span>
+            </button>
+          </div>
         </div>
 
         <div class="studio-body">
@@ -1049,7 +1068,6 @@
               </div>
             </div>
 
-            <div id="compare-mount-ela" class="w-full hidden"></div>
           </div>
 
           <aside class="studio-dock" aria-label="ELA controls, description, and outputs">
@@ -1107,15 +1125,19 @@
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 class="workspace-heading">Statistics & 2D FFT</h2>
+            <button type="button" class="view-btn" data-run-module="statistical">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>
+              Re-run
+            </button>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="inspection-actions">
+            <div class="inspection-slot"></div>
             <button class="btn-toggle-compare" data-tool="statistical" type="button" aria-pressed="false" disabled>
               <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
               </svg>
               <span>Compare</span>
             </button>
-            <button type="button" class="case-tool-btn" data-run-module="statistical">Re-run</button>
           </div>
         </div>
 
@@ -1134,7 +1156,6 @@
                     <span id="pca-preview-status" role="status" class="text-xs font-mono text-zinc-400"></span>
                   </div>
                   <div class="evidence-card-actions">
-                    <button id="pca-preview-compare" type="button" class="evidence-action hidden">Compare</button>
                     <a id="pca-preview-download" class="evidence-action hidden" download="pca_preview.png">Download</a>
                   </div>
                 </div>
@@ -1143,7 +1164,6 @@
                 </button>
               </article>
             </div>
-            <div id="compare-mount-statistical" class="w-full hidden"></div>
           </div>
 
           <aside class="studio-dock" aria-label="Statistical controls, description, and outputs">
@@ -1197,12 +1217,15 @@
           <div class="studio-title-group">
             <h2 id="keypoint-main-title" class="workspace-heading">Copy-move search</h2>
           </div>
-          <button class="btn-toggle-compare" data-tool="keypoint" type="button" aria-pressed="false" disabled>
-            <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
-            </svg>
-            <span>Compare</span>
-          </button>
+          <div class="inspection-actions">
+            <div class="inspection-slot"></div>
+            <button class="btn-toggle-compare" data-tool="keypoint" type="button" aria-pressed="false" disabled>
+              <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+              </svg>
+              <span>Compare</span>
+            </button>
+          </div>
         </div>
 
         <div class="studio-body">
@@ -1213,7 +1236,6 @@
                 <div class="evidence-empty">Copy-move results appear after the automatic image analysis completes.</div>
               </div>
             </div>
-            <div id="compare-mount-keypoint" class="w-full hidden"></div>
           </div>
 
           <aside class="studio-dock" aria-label="Keypoint controls, description, and outputs">
@@ -1274,15 +1296,19 @@
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 class="workspace-heading">Shadow & solar geometry</h2>
+            <button type="button" class="view-btn" data-run-module="shadow">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>
+              Re-run
+            </button>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="inspection-actions">
+            <div class="inspection-slot"></div>
             <button class="btn-toggle-compare" data-tool="shadow" type="button" aria-pressed="false" disabled>
               <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
               </svg>
               <span>Compare</span>
             </button>
-            <button type="button" class="case-tool-btn" data-run-module="shadow">Re-run</button>
           </div>
         </div>
 
@@ -1294,7 +1320,6 @@
                 <div class="evidence-empty">Run analysis to estimate solar position and inspect candidate shadow vectors.</div>
               </div>
             </div>
-            <div id="compare-mount-shadow" class="w-full hidden"></div>
           </div>
 
           <aside class="studio-dock" aria-label="Shadow description and outputs">
@@ -1314,12 +1339,15 @@
           <div class="studio-title-group">
             <h2 class="workspace-heading">Reference residuals</h2>
           </div>
-          <button class="btn-toggle-compare" data-tool="prnu" type="button" aria-pressed="false" disabled>
-            <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
-            </svg>
-            <span>Compare</span>
-          </button>
+          <div class="inspection-actions">
+            <div class="inspection-slot"></div>
+            <button class="btn-toggle-compare" data-tool="prnu" type="button" aria-pressed="false" disabled>
+              <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+              </svg>
+              <span>Compare</span>
+            </button>
+          </div>
         </div>
 
         <div class="studio-body">
@@ -1330,7 +1358,6 @@
                 <div class="evidence-empty">Add a target image and at least one matching reference image to run the comparison.</div>
               </div>
             </div>
-            <div id="compare-mount-prnu" class="w-full hidden"></div>
           </div>
 
           <aside class="studio-dock" aria-label="Reference residual controls, description, and outputs">
@@ -1419,8 +1446,8 @@
           <h1 id="lightbox-title" class="font-semibold text-sm text-white truncate">Evidence image</h1>
           <p id="lightbox-subtitle" class="text-xs text-zinc-400 font-mono truncate"></p>
         </div>
+        <div class="inspection-slot"></div>
         <div class="flex items-center gap-2 flex-shrink-0">
-          <button id="lightbox-zoom-btn" type="button" class="case-tool-btn" aria-pressed="false">1:1 Zoom</button>
           <a id="lightbox-download-btn" href="#" download="evidence_proof.png" class="case-tool-btn" title="Download proof image">
             <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
