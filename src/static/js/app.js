@@ -1,3 +1,4 @@
+import {initSteg, selectStegTarget} from "./steg-view.js";
 import { cloneSettings } from "./clone-settings.js";
 import { ForensicCanvasEngine, hasTransparency, pixelLuma, blendPixels, renderThumbnailProofOverlay } from "./forensic_canvas.js";
 import { ComparisonSlider } from "./slider.js";
@@ -49,7 +50,7 @@ let canvasSource = null;
 let magnifierCrop = null;
 let elaPreview = null;
 let elaRenderQueue = Promise.resolve();
-let pixelInspectionGeneration = 0;
+const pixelInspectionGeneration = {hidden:0, color:0};
 let pcaWorker = null;
 let pcaPending = false;
 let pcaRequestId = 0;
@@ -97,7 +98,9 @@ function createToastContainer() {
 document.addEventListener("DOMContentLoaded", async () => {
   initOutputInfo();
   initTabs();
-  initMetadataSubtabs();
+  initSubtabs("metadata");
+  initSubtabs("steg");
+  initSteg(renderAnalysisViews);
   initHomeNavigation();
   initCaseWorkspace();
   initPcaPreview();
@@ -118,9 +121,10 @@ function initOutputInfo() {
   const explanations = {
     '#case-suite-heading': 'Workflow: verify container metadata, JPEG quantization quality, Service heuristics, trailing bytes, C2PA, and thumbnail correlation first. Check whether anomalies share a cause. ELA, ghost minima, block-grid changes and DCT periodicity can all reflect ordinary JPEG processing. Compare regions with similar brightness and texture.',
     '#tab-metadata .workspace-heading': 'Displays file structure, embedded metadata, service heuristics, and cryptographic hashes. Check JPEG quality, trailing bytes after EOI/IEND, C2PA manifests, and thumbnail correlation first; metadata and tables can be missing, rewritten, or shared across tools, and hashes only identify identical bytes.',
-    '#hidden-pixels-heading': 'Recovers RGB stored beneath transparent PNG/WebP pixels and encoded padding beyond visible baseline, extended, and progressive JPEG frames, plus LittleCMS ICC-to-sRGB color-profile comparison. Watch out: JPEG MCU padding and browser decoding can create edge artifacts; neither result proves editing.',
+    '#hidden-pixels-heading': 'Inspect transparent RGB and JPEG frame padding. Ordinary encoder padding can create edge artifacts.',
+    '#icc-heading': 'Compare unconverted RGB with the embedded profile converted to sRGB using LittleCMS.',
     '#jpeg-details-heading': 'Lists JPEG markers, stream coding/subsampling/scan parameters, comments, Service heuristics, and quantization tables. Table matches and encoder cues describe compatible compression settings, not the identity of the editor.',
-    '#metadata-strings-heading': 'Shows printable sequences from the original file and its cryptographic digests. Strings may be unrelated binary data; matching hashes identify identical bytes.',
+    '#metadata-strings-heading': 'Printable sequences from the original file may also occur by chance in binary data.',
     '#tab-magnifier .workspace-heading': 'Enlarges source pixels and optionally enhances contrast or edges. Pixel values and visible patterns reflect the decoded image and selected enhancement.',
     '#tab-level-sweep .workspace-heading': 'Stretches a selected range of brightness values. Abrupt edges or banding can reveal hidden detail, noise differences, or prior edits, though normal shadows and compression gradients also appear.',
     '#tab-luminance .workspace-heading': 'Maps local brightness slope directions to color to help check lighting angle consistency across similar surfaces or pasted cutouts. Shadows, specular highlights, and texture also change gradients, so cross-check with Noise and ELA.',
@@ -138,27 +142,33 @@ function initOutputInfo() {
   }
 }
 
-const metadataTabDescriptions = {
+const subtabDescriptions = {
   "meta-tab-summary": "Shows file format, timestamps, camera/software declarations, structural warnings, and an interactive OpenStreetMap location preview when GPS tags exist.",
   "meta-tab-structure": "Compares the embedded EXIF preview against the decoded image and inspects JPEG marker sequences and quantization tables.",
-  "meta-tab-pixels": "Inspects padded baseline JPEG MCU edges, stored RGB under transparent pixels, and embedded ICC color-profile transforms against sRGB.",
+  "meta-tab-pixels": "Compare unconverted RGB with the embedded ICC profile converted to sRGB. The difference panel amplifies changes eightfold.",
   "meta-tab-tags": "Lists raw parsed metadata fields across container directories for keyword filtering and inspection.",
   "meta-tab-c2pa": "Reads embedded C2PA provenance manifests locally with optional offline PEM trust-anchor validation.",
-  "meta-tab-strings": "Displays full-file MD5/SHA-1/SHA-256 digests and searchable printable ASCII strings extracted from container bytes.",
+  "steg-tab-overview": "Inspect original runs a local scan in a separate worker. Switching sections preserves results. Export your report before reloading.",
+  "steg-tab-planes": "Explore stored bits on PNG and BMP images. Hidden pixel inspection also reveals transparent RGB in PNG and WebP or encoded padding in JPEG.",
+  "steg-tab-stats": "RS and sample pairs estimate random LSB replacement under specific assumptions. JPEG coefficient counts describe the stored signal. Neither establishes the presence of a payload.",
+  "steg-tab-embedded": "Check trailing data, PNG chunks and file signatures in the hex viewer. Printable strings can occur by chance in compressed bytes.",
+  "steg-tab-carrier": "Use a supplied passphrase with a compatible baseline JPEG or BMP. A successful CRC check verifies integrity but cannot establish who created the payload.",
+  "steg-tab-hex": "Enter decimal offsets and lengths. The viewer shows hexadecimal addresses. High entropy is common in compressed images.",
 };
 
-function initMetadataSubtabs() {
-  const tablist = document.getElementById("metadata-tablist");
+function initSubtabs(workspace) {
+  const tablist = document.getElementById(workspace + "-tablist");
   if (!tablist) return;
-  const tabs = [...tablist.querySelectorAll('[role="tab"], button[data-meta-panel]')];
-  const panels = tabs.map((tab) => document.getElementById(tab.dataset.metaPanel)).filter(Boolean);
+  tablist.setAttribute("role", "tablist");
+  const tabs = [...tablist.querySelectorAll("button[aria-controls]")];
+  const panels = tabs.map((tab) => document.getElementById(tab.getAttribute("aria-controls"))).filter(Boolean);
 
-  const selectMetaTab = (targetTab, focusTab = false) => {
+  const selectSubtab = (targetTab, focusTab = false) => {
     for (const tab of tabs) {
       const selected = tab === targetTab;
       tab.setAttribute("aria-selected", String(selected));
-      tab.toggleAttribute("focusgroupstart", selected);
-      const panel = document.getElementById(tab.dataset.metaPanel);
+      tab.tabIndex = selected ? 0 : -1;
+      const panel = document.getElementById(tab.getAttribute("aria-controls"));
       if (panel) {
         if (selected) {
           panel.removeAttribute("hidden");
@@ -171,8 +181,8 @@ function initMetadataSubtabs() {
     }
     if (targetTab.id === "meta-tab-c2pa") ensureContentCredentials();
     if (targetTab.id === "meta-tab-structure") drawThumbnailOverlay();
-    const about = document.getElementById("metadata-about-text");
-    if (about && metadataTabDescriptions[targetTab.id]) about.textContent = metadataTabDescriptions[targetTab.id];
+    const about = document.getElementById(workspace + "-about-text");
+    if (about && subtabDescriptions[targetTab.id]) about.textContent = subtabDescriptions[targetTab.id];
     if (focusTab) {
       targetTab.focus();
       targetTab.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -181,7 +191,7 @@ function initMetadataSubtabs() {
 
   for (const tab of tabs) {
     tab.setAttribute("role", "tab");
-    tab.addEventListener("click", () => selectMetaTab(tab));
+    tab.addEventListener("click", () => selectSubtab(tab));
     tab.addEventListener("keydown", (event) => {
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home" && event.key !== "End") return;
       event.preventDefault();
@@ -189,13 +199,14 @@ function initMetadataSubtabs() {
       const nextIdx = event.key === "Home" ? 0
         : event.key === "End" ? tabs.length - 1
         : (idx + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
-      selectMetaTab(tabs[nextIdx], true);
+      selectSubtab(tabs[nextIdx], true);
     });
   }
+  selectSubtab(tabs.find(tab => tab.getAttribute("aria-selected") === "true") || tabs[0]);
   for (const panel of panels) {
     panel.addEventListener("beforematch", () => {
-      const matchingTab = tabs.find((t) => t.dataset.metaPanel === panel.id);
-      if (matchingTab) selectMetaTab(matchingTab);
+      const matchingTab = tabs.find((t) => t.getAttribute("aria-controls") === panel.id);
+      if (matchingTab) selectSubtab(matchingTab);
     });
   }
 }
@@ -1010,6 +1021,7 @@ function initClearLocalCase() {
       state.caseResults.clear();
       state.sessionImages = [];
       state.currentImage = null;
+      selectStegTarget(null);
       state.analysisResults = null;
       state.keypointReferenceId = null;
       state.rawTags = {};
@@ -1042,6 +1054,7 @@ function selectSessionImage(item) {
   closeLightbox();
   for (const tool of state.comparingTools) setToolComparison(tool, null);
   state.currentImage = item;
+  selectStegTarget(item);
   clearPcaPreview();
   state.analysisResults = null;
   void saveActiveTarget(item.id).catch(() => {});
@@ -1301,34 +1314,41 @@ function applyLoadedImage(item) {
   state.rawTags = meta.raw_tags || {};
   renderRawMetadataTable(state.rawTags);
 
-  // Render embedded strings and original-file digests inside the metadata view.
+  // Update both file inspection workspaces for the selected target.
   renderFileDigests(meta.hashes || {});
   renderStringsTab(item.inspection?.strings || {});
 
-  pixelInspectionGeneration++;
+  for (const mode of ["hidden","color"]) {
+    pixelInspectionGeneration[mode]++;
+    const {status,canvas,frame,zoomBtn} = inspectionControls(mode);
+    status.textContent = mode === "hidden" ? "Inspect transparent RGB values or padding outside the visible JPEG frame."
+      : "Compare embedded profile conversion with unconverted RGB.";
+    canvas.hidden = true;
+    canvas.width = canvas.height = 0;
+    frame.classList.add("hidden");
+    zoomBtn.classList.add("hidden");
+  }
   lastThumbnailOverlayUrl = null;
   thumbnailOverlayImage = null;
   const thumbnailOverlay = document.getElementById("thumbnail-overlay");
   thumbnailOverlay.getContext("2d").clearRect(0, 0, thumbnailOverlay.width, thumbnailOverlay.height);
-  document.getElementById("pixel-inspection-status").textContent = 'Select "Inspect hidden pixels" to scan transparent RGB / JPEG frame padding, or "Compare ICC color" to preview LittleCMS color-profile conversion.';
-  document.getElementById("pixel-inspection-canvas").hidden = true;
-  document.getElementById("pixel-inspection-frame")?.classList.add("hidden");
-  document.getElementById("pixel-inspection-zoom-btn")?.classList.add("hidden");
-
   // Load into client canvas tools
   setupClientCanvasTools(item.image_url);
+}
+
+function inspectionControls(mode) {
+  const prefix = mode === "hidden" ? "pixel-inspection-" : "icc-inspection-";
+  const control = suffix => document.getElementById(prefix + suffix);
+  return {status:control("status"), canvas:control("canvas"), frame:control("frame"), zoomBtn:control("zoom-btn")};
 }
 
 // Run on demand so full-resolution PNG decoding does not block ordinary inspection.
 async function inspectPixelDetails(mode) {
   const item = state.currentImage;
   if (!item?.file) return;
-  const generation = ++pixelInspectionGeneration;
-  const isCurrent = () => state.currentImage === item && generation === pixelInspectionGeneration;
-  const status = document.getElementById("pixel-inspection-status");
-  const canvas = document.getElementById("pixel-inspection-canvas");
-  const frame = document.getElementById("pixel-inspection-frame");
-  const zoomBtn = document.getElementById("pixel-inspection-zoom-btn");
+  const generation = ++pixelInspectionGeneration[mode];
+  const isCurrent = () => state.currentImage === item && generation === pixelInspectionGeneration[mode];
+  const {status,canvas,frame,zoomBtn} = inspectionControls(mode);
   status.textContent = "Inspecting image…";
   canvas.hidden = true;
   frame?.classList.add("hidden");
@@ -1380,17 +1400,15 @@ async function inspectPixelDetails(mode) {
 }
 document.getElementById("hidden-pixels-button").addEventListener("click", () => void inspectPixelDetails("hidden"));
 document.getElementById("color-profile-button").addEventListener("click", () => void inspectPixelDetails("color"));
-function openPixelInspectionLightbox() {
-  const canvas = document.getElementById("pixel-inspection-canvas");
-  if (!canvas || canvas.hidden || !canvas.width || !canvas.height) return;
-  openLightbox(
-    canvas.toDataURL("image/png"),
-    canvas.getAttribute("aria-label") || "Hidden pixels & ICC inspection",
-    document.getElementById("pixel-inspection-status")?.textContent || "",
-  );
+for (const mode of ["hidden","color"]) {
+  const {canvas,status,zoomBtn} = inspectionControls(mode);
+  function openInspection() {
+    if (canvas.hidden || !canvas.width || !canvas.height) return;
+    openLightbox(canvas.toDataURL("image/png"), canvas.getAttribute("aria-label"), status.textContent);
+  }
+  zoomBtn.addEventListener("click", openInspection);
+  canvas.addEventListener("click", openInspection);
 }
-document.getElementById("pixel-inspection-zoom-btn")?.addEventListener("click", openPixelInspectionLightbox);
-document.getElementById("pixel-inspection-canvas")?.addEventListener("click", openPixelInspectionLightbox);
 
 // ---------------------------------------------------------------------------
 // 4. Universal Toggleable Comparison Slider
@@ -2150,7 +2168,7 @@ async function executeAnalysis(keys) {
 
 function renderAnalysisViews() {
   const results = state.caseResults.get(state.currentImage?.id);
-  state.analysisResults = results && Object.keys(results).length ? buildReport(state.currentImage, results) : null;
+  state.analysisResults = (state.currentImage?.stego || (results && Object.keys(results).length)) ? buildReport(state.currentImage, results ?? {}) : null;
   const analyses = state.analysisResults?.analyses;
   updateLeftSidebarAlerts(analyses);
   renderDeepDiveModules(analyses);

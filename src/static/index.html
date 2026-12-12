@@ -131,6 +131,18 @@
             </span>
             <span id="badge-nav-metadata" class="nav-tab-badge hidden"></span>
           </button>
+
+          <button class="nav-tab" data-target="tab-steg">
+            <span class="nav-tab-icon">
+              <svg aria-hidden="true" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>
+              </svg>
+            </span>
+            <span class="nav-tab-text">
+              <span class="nav-tab-label">Steganography</span>
+              <span class="nav-tab-sub">Bit planes, data, Steghide</span>
+            </span>
+          </button>
         </div>
 
         <div class="nav-group">
@@ -444,13 +456,12 @@
 
         <div id="metadata-content-container" class="hidden studio-body">
           <div class="studio-stage-scrollable space-y-4">
-            <div class="subtabs-bar" id="metadata-tablist" focusgroup="tablist nomemory" aria-label="Metadata sections">
-              <button type="button" class="subtab-btn" id="meta-tab-summary" aria-selected="true" focusgroupstart data-meta-panel="meta-panel-summary">Summary &amp; GPS</button>
-              <button type="button" class="subtab-btn" id="meta-tab-structure" aria-selected="false" data-meta-panel="meta-panel-structure">Thumbnail &amp; JPEG</button>
-              <button type="button" class="subtab-btn" id="meta-tab-pixels" aria-selected="false" data-meta-panel="meta-panel-pixels">Hidden pixels &amp; ICC</button>
-              <button type="button" class="subtab-btn" id="meta-tab-tags" aria-selected="false" data-meta-panel="meta-panel-tags">EXIF / XMP / IPTC</button>
-              <button type="button" class="subtab-btn" id="meta-tab-c2pa" aria-selected="false" data-meta-panel="meta-panel-c2pa">C2PA credentials</button>
-              <button type="button" class="subtab-btn" id="meta-tab-strings" aria-selected="false" data-meta-panel="meta-panel-strings">Strings &amp; digests</button>
+            <div class="subtabs-bar" id="metadata-tablist" aria-label="Metadata sections">
+              <button type="button" class="subtab-btn" id="meta-tab-summary" aria-selected="true" aria-controls="meta-panel-summary">Summary &amp; GPS</button>
+              <button type="button" class="subtab-btn" id="meta-tab-structure" aria-selected="false" aria-controls="meta-panel-structure">Thumbnail &amp; JPEG</button>
+              <button type="button" class="subtab-btn" id="meta-tab-pixels" aria-selected="false" aria-controls="meta-panel-pixels">ICC profile</button>
+              <button type="button" class="subtab-btn" id="meta-tab-tags" aria-selected="false" aria-controls="meta-panel-tags">EXIF / XMP / IPTC</button>
+              <button type="button" class="subtab-btn" id="meta-tab-c2pa" aria-selected="false" aria-controls="meta-panel-c2pa">C2PA credentials</button>
             </div>
 
             <!-- Panel 1: Summary & GPS -->
@@ -472,6 +483,10 @@
                   </div>
                 </div>
               </div>
+              <section class="panel-card mt-4 space-y-3">
+                <h3 class="panel-heading">File digests</h3>
+                <dl id="file-digest-list" class="metadata-digest-list" aria-label="File digests"></dl>
+              </section>
             </div>
 
             <!-- Panel 2: Raw Tags -->
@@ -534,35 +549,125 @@
 
             <!-- Panel 4: Hidden Pixels & Color Profile -->
             <div role="tabpanel" id="meta-panel-pixels" aria-labelledby="meta-tab-pixels" hidden="until-found">
+              <section class="panel-card space-y-4" aria-labelledby="icc-heading">
+                <div class="panel-toolbar">
+                  <h3 id="icc-heading" class="panel-heading">ICC color comparison</h3>
+                  <div class="flex flex-wrap gap-2">
+                    <button id="color-profile-button" type="button" class="case-action-btn">Compare ICC color</button>
+                    <button id="icc-inspection-zoom-btn" type="button" class="case-tool-btn hidden">Inspect 1:1</button>
+                  </div>
+                </div>
+                <p id="icc-inspection-status" class="text-xs text-zinc-300 font-mono" role="status">Compare embedded profile conversion with unconverted RGB.</p>
+                <div id="icc-inspection-frame" class="canvas-frame hidden">
+                  <canvas id="icc-inspection-canvas" class="analysis-canvas cursor-zoom-in" role="img" aria-label="Pixel inspection result" hidden></canvas>
+                </div>
+              </section>
+            </div>
+
+            <!-- Panel 6: C2PA Content Credentials -->
+            <div role="tabpanel" id="meta-panel-c2pa" aria-labelledby="meta-tab-c2pa" hidden="until-found">
+              <div id="meta-panel-c2pa-mount"></div>
+            </div>
+          </div>
+
+          <aside class="studio-dock" aria-label="Metadata description">
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p id="metadata-about-text" class="dock-description-text">Shows file format, timestamps, camera/software declarations, structural warnings, and an interactive OpenStreetMap location preview when GPS tags exist.</p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="tab-steg" class="tab-content hidden studio-view">
+        <div class="studio-header">
+          <div class="studio-title-group">
+            <h2 class="workspace-heading">Steganography</h2>
+          </div>
+          <div class="flex flex-wrap gap-2 items-center">
+            <span id="steg-status" role="status" class="text-xs"></span>
+            <button id="steg-scan" class="case-action-btn primary">Inspect original</button>
+            <button id="steg-cancel" class="case-action-btn" disabled>Cancel</button>
+          </div>
+        </div>
+        <div class="studio-body">
+          <div class="studio-stage-scrollable space-y-4 text-sm">
+            <div class="subtabs-bar" id="steg-tablist" aria-label="Steganography sections">
+              <button type="button" class="subtab-btn" id="steg-tab-overview" aria-selected="true" aria-controls="steg-panel-overview">Overview</button>
+              <button type="button" class="subtab-btn" id="steg-tab-planes" aria-selected="false" aria-controls="steg-panel-planes">Bit planes</button>
+              <button type="button" class="subtab-btn" id="steg-tab-stats" aria-selected="false" aria-controls="steg-panel-stats">Statistical</button>
+              <button type="button" class="subtab-btn" id="steg-tab-embedded" aria-selected="false" aria-controls="steg-panel-embedded">Embedded data</button>
+              <button type="button" class="subtab-btn" id="steg-tab-carrier" aria-selected="false" aria-controls="steg-panel-carrier">Steghide</button>
+              <button type="button" class="subtab-btn" id="steg-tab-hex" aria-selected="false" aria-controls="steg-panel-hex">Hex viewer</button>
+            </div>
+            <p id="steg-prompt" class="panel-card">Choose <strong>Inspect original</strong> to scan this file locally. Hidden pixels and printable strings are available independently.</p>
+            <p id="steg-warnings" role="status" class="text-amber-400 empty:hidden"></p>
+            <div role="tabpanel" class="space-y-4" id="steg-panel-overview" aria-labelledby="steg-tab-overview" tabindex="0">
+              <section class="panel-card space-y-3">
+                <h3 class="panel-heading" id="steg-name"></h3>
+                <p>Inspect the original file for trailing bytes, embedded signatures and unusual patterns in stored samples. A match can come from ordinary metadata. A clean scan cannot rule out hidden content.</p>
+                <div id="steg-results" class="space-y-3" hidden>
+                  <p id="steg-summary"></p>
+                  <dl id="steg-details" class="metadata-digest-list"></dl>
+                </div>
+              </section>
+            </div>
+            <div role="tabpanel" class="space-y-4" id="steg-panel-planes" aria-labelledby="steg-tab-planes" hidden="until-found">
+              <section class="panel-card space-y-3" data-steg-scan hidden>
+                <p id="steg-no-planes">Stored bit planes require an 8-bit RGB or RGBA PNG or an uncompressed 24/32-bit Windows BMP.</p>
+                <div id="steg-planes" class="space-y-2" hidden>
+                  <h4 class="font-semibold">Stored bit planes</h4>
+                  <p>Bit 0 is least significant. For combined channels the preview shows RGB in spatial order. Select A alone to see alpha. Packed output drops any incomplete final byte.</p>
+                  <div class="flex flex-wrap items-end gap-2">
+                    <label class="param-field">Channels<select id="steg-channels" class="select-input"></select></label>
+                    <label class="param-field">Bit<select id="steg-bit" class="select-input"></select></label>
+                    <label class="param-field">Traversal<select id="steg-order" class="select-input"><option value="row">Rows first</option><option value="column">Columns first</option></select></label>
+                    <label class="param-field">First bit in byte<select id="steg-packing" class="select-input"><option value="msb">Most significant</option><option value="lsb">Least significant</option></select></label>
+                    <button id="steg-plane" class="case-action-btn">Extract plane</button>
+                  </div>
+                </div>
+              </section>
               <section class="panel-card space-y-4" aria-labelledby="hidden-pixels-heading">
                 <div class="panel-toolbar">
-                  <h3 id="hidden-pixels-heading" class="panel-heading">Hidden pixels and color profile</h3>
+                  <h3 id="hidden-pixels-heading" class="panel-heading">Hidden pixels</h3>
                   <div class="flex flex-wrap gap-2">
                     <button id="hidden-pixels-button" type="button" class="case-action-btn">Inspect hidden pixels</button>
-                    <button id="color-profile-button" type="button" class="case-action-btn">Compare ICC color</button>
                     <button id="pixel-inspection-zoom-btn" type="button" class="case-tool-btn hidden">Inspect 1:1</button>
                   </div>
                 </div>
-                <p id="pixel-inspection-status" class="text-xs text-zinc-300 font-mono" role="status">Select "Inspect hidden pixels" to scan transparent RGB / JPEG frame padding, or "Compare ICC color" to preview LittleCMS color-profile conversion.</p>
+                <p id="pixel-inspection-status" class="text-xs text-zinc-300 font-mono" role="status">Inspect transparent RGB values or padding outside the visible JPEG frame.</p>
                 <div id="pixel-inspection-frame" class="canvas-frame hidden">
                   <canvas id="pixel-inspection-canvas" class="analysis-canvas cursor-zoom-in" role="img" aria-label="Pixel inspection result" hidden></canvas>
                 </div>
               </section>
             </div>
-
-            <!-- Panel 5: Strings & Digests -->
-            <div role="tabpanel" id="meta-panel-strings" aria-labelledby="meta-tab-strings" hidden="until-found">
+            <div role="tabpanel" class="space-y-4" id="steg-panel-stats" aria-labelledby="steg-tab-stats" hidden="until-found">
+              <section class="panel-card space-y-3" data-steg-scan hidden>
+                <h3 class="panel-heading">Statistical indicators</h3>
+                <p id="steg-no-stats">No supported stored samples or coefficients were available for this file.</p>
+                <div class="table-scroll-box"><table class="data-table"><tbody id="steg-stats"></tbody></table></div>
+              </section>
+            </div>
+            <div role="tabpanel" class="space-y-4" id="steg-panel-embedded" aria-labelledby="steg-tab-embedded" hidden="until-found">
+              <section class="panel-card space-y-3" data-steg-scan hidden>
+                <h3 class="panel-heading">Container ranges and signatures</h3>
+                <p id="steg-no-ranges">No additional ranges or signature candidates were identified.</p>
+                <div class="table-scroll-box">
+                  <table class="data-table" id="steg-ranges">
+                    <thead><tr><th>Candidate</th><th>Offset</th><th>Bytes</th><th>Inspect</th></tr></thead>
+                    <tbody id="steg-range-list"></tbody>
+                  </table>
+                </div>
+              </section>
               <section class="panel-card space-y-4" aria-labelledby="metadata-strings-heading">
                 <div class="panel-toolbar">
-                  <h3 id="metadata-strings-heading" class="panel-heading">Strings & file digests</h3>
+                  <h3 id="metadata-strings-heading" class="panel-heading">Printable strings</h3>
                   <div class="flex flex-wrap items-center gap-2">
                     <label class="sr-only" for="strings-search-input">Filter extracted strings</label>
                     <input type="search" id="strings-search-input" placeholder="Filter extracted strings…" class="field-input w-56">
                     <span id="strings-count-badge" class="count-pill">0 strings</span>
                   </div>
                 </div>
-
-                <dl id="file-digest-list" class="metadata-digest-list" aria-label="File digests"></dl>
 
                 <div class="table-scroll-box" tabindex="0" role="region" aria-label="Extracted strings">
                   <table class="data-table">
@@ -585,17 +690,56 @@
                 </div>
               </section>
             </div>
-
-            <!-- Panel 6: C2PA Content Credentials -->
-            <div role="tabpanel" id="meta-panel-c2pa" aria-labelledby="meta-tab-c2pa" hidden="until-found">
-              <div id="meta-panel-c2pa-mount"></div>
+            <div role="tabpanel" class="space-y-4" id="steg-panel-carrier" aria-labelledby="steg-tab-carrier" hidden="until-found">
+              <section class="panel-card space-y-3" data-steg-scan hidden>
+                <p id="steg-no-carrier">Steghide extraction requires a supported baseline JPEG or Windows BMP carrier.</p>
+                <div id="steg-carrier" class="space-y-2" hidden>
+                  <h4 class="font-semibold">Steghide extraction</h4>
+                  <p>Try one supplied passphrase. A failed attempt is inconclusive. The app keeps passphrases out of reports and case storage.</p>
+                  <div class="flex flex-wrap items-end gap-2">
+                    <label class="param-field">Passphrase (may be empty)<input type="password" autocomplete="off" class="field-input" id="steg-pass"></label>
+                    <button id="steg-steghide" class="case-action-btn">Try extraction</button>
+                  </div>
+                </div>
+              </section>
+            </div>
+            <div role="tabpanel" class="space-y-4" id="steg-panel-hex" aria-labelledby="steg-tab-hex" hidden="until-found">
+              <section class="panel-card space-y-3" data-steg-scan hidden>
+                <h4 class="font-semibold">Byte entropy · 0–8 bits per byte</h4>
+                <canvas id="steg-entropy" height="96" class="w-full h-24" aria-label="Byte entropy over successive file blocks"></canvas>
+                <p id="steg-blocks"></p>
+              </section>
+              <section class="panel-card space-y-3" data-steg-scan hidden>
+                <h4 class="font-semibold">Original bytes</h4>
+                <label class="param-field">Jump to a container range or signature
+                  <select class="select-input" id="steg-jump"></select>
+                </label>
+                <div class="flex flex-wrap items-end gap-2">
+                  <label class="param-field">Offset (decimal)<input class="field-input" type="number" min="0" id="steg-offset" value="0"></label>
+                  <label class="param-field">Length (bytes)<input class="field-input" type="number" min="1" id="steg-length"></label>
+                  <button id="steg-range" class="case-action-btn">Extract range</button>
+                </div>
+                <pre class="overflow-auto text-xs" id="steg-hex"></pre>
+                <div class="flex gap-2">
+                  <button class="case-action-btn" id="steg-prev">Previous 256</button>
+                  <button class="case-action-btn" id="steg-next">Next 256</button>
+                </div>
+              </section>
+            </div>
+            <div id="steg-output" class="panel-card space-y-2" hidden>
+              <h4 class="font-semibold">Latest extraction</h4>
+              <p id="steg-info" class="break-all"></p>
+              <pre id="steg-preview" class="overflow-auto text-xs"></pre>
+              <img alt="Selected bit plane at source resolution" id="steg-image" class="max-w-full" hidden>
+              <p>Treat extracted bytes as untrusted. Only the measurements and hashes enter the report.</p>
+              <a id="steg-save" class="case-action-btn">Save bytes</a>
+              <a id="steg-save-image" class="case-action-btn">Save plane PNG</a>
             </div>
           </div>
-
-          <aside class="studio-dock" aria-label="Metadata description">
+          <aside class="studio-dock" aria-label="Steganography description">
             <div class="dock-card dock-description-card">
               <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="metadata-about-text" class="dock-description-text">Shows file format, timestamps, camera/software declarations, structural warnings, and an interactive OpenStreetMap location preview when GPS tags exist.</p>
+              <p id="steg-about-text" class="dock-description-text"></p>
             </div>
           </aside>
         </div>

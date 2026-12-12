@@ -9,6 +9,7 @@ This directory is the reference for how the application is built, what its measu
 | [../README.md](../README.md) | Product summary, quick start, privacy model, limits. |
 | [architecture.md](architecture.md) | Runtime topology, worker boundaries, case storage, build and deploy. |
 | [algorithms.md](algorithms.md) | Exact inspection and analysis behaviour, constants, thresholds, evidence files. |
+| [steganography.md](steganography.md) | Stored bit planes, statistical models, Steghide compatibility, evidence export and validation. |
 | [methodology.md](methodology.md) | How to run a review, interpret each signal, and state limits honestly. |
 | [forensic-validation.md](forensic-validation.md) | Research comparison and validation priorities. |
 | [copy-move-benchmark.md](copy-move-benchmark.md) | Reproducible synthetic controls and measured spatial matcher results. |

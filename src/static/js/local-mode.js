@@ -586,6 +586,7 @@ export function buildReport(image, analyses) {
     image_name: image.filename,
     format,
     generated_at: generatedAt,
+    ...(image.stego ? {steganography:structuredClone(image.stego)} : {}),
     hashes,
     triage,
     analyses: Object.fromEntries(entries.map((entry) => [entry.key, {
@@ -624,6 +625,22 @@ export function buildReport(image, analyses) {
     `${triage.completed} completed, ${triage.unavailable} unavailable, ${triage.failed} failed.`,
     "These measurements support manual review. They do not provide an authenticity verdict.", "",
     ...(observations.length ? observations.map(({ label, description }) => `- **${markdown(label)}**: ${markdown(description)}`) : ["- Completed tools reported no review flags. Edits can leave no signal these checks detect."]), "",
+    ...(image.stego ? [
+      "## Steganography inspection", "",
+      "Signature matches and statistical indicators are inconclusive. Latest successful extraction per method is listed.",
+      "Container trailing bytes: " + (image.stego.structure.trailing ?? "unknown"),
+      ...image.stego.structure.warnings.map(value => "- " + markdown(value)),
+      ...image.stego.stats.map(([key,value]) => "- " + markdown(key) + ": " + markdown(value)),
+      ...Object.values(image.stego.extractions).map(record => {
+        const settings = record.settings;
+        const method = record.action === "range" ? "Original range at offset " + record.offset
+          : record.action === "plane" ? settings.channels + " bit " + settings.bit + ", " + settings.order +
+            " traversal, " + settings.packing + " first, " + record.discardedBits + " final bits omitted"
+          : "Steghide, " + record.encryption + (record.compressed ? ", compressed" : ", uncompressed") +
+            (record.checksumVerified ? ", CRC verified" : ", no checksum supplied");
+        return "- " + markdown(method) + " — " + record.size + " bytes, SHA-256 " + markdown(record.sha256);
+      }), "",
+    ] : []),
     ...entries.flatMap((entry) => [
       `## ${entry.label} — ${statusLabels[entry.status]}`,
       ...entry.references.map(({ filename, sha256 }) => `- Reference: ${markdown(filename)} (${markdown(sha256 || "SHA-256 unavailable")})`),

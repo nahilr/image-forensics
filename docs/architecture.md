@@ -34,6 +34,7 @@ There is no API, database, queue, or account service. Cloudflare only serves the
 | Inspector facade | `src/static/js/local-inspector.js` | Starts the inspector worker and forwards progress. | Main thread |
 | Inspector worker | `src/static/js/local-inspector.worker.js` | Format detection, JPEG/PNG/WebP structure, metadata extraction, strings, digests. | Dedicated worker |
 | Analysis worker | `src/static/js/local-analysis.worker.js` | ELA, statistics, FFT, PCA, block grid, JPEG ghost, LSB, copy-move, residuals, shadow and solar. | Dedicated worker |
+| [Steganography](steganography.md) | `src/static/js/steg.worker.js` | On-demand original-byte scan, native sample analysis, extraction and SHA-256. | Dedicated worker per action |
 | Keypoint worker | `src/static/js/local-keypoint.worker.js` | ORB detection, pairwise descriptor matching, affine/homography models. | Dedicated worker |
 | Analysis orchestration | `src/static/js/local-mode.js` | Maps tools to workers, turns metrics into findings and review flags, builds reports. | Main thread |
 | Case store | `src/static/js/local-store.js` | IndexedDB records, inspection-version refresh, active target. | Main thread |

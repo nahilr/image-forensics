@@ -148,3 +148,16 @@ test("a change to a same-name static asset changes the offline cache revision", 
   assert.equal(await build("<p>first</p>"), first);
   assert.notEqual(await build("<p>second</p>"), first);
 });
+
+test("steganography report preserves a snapshot of successful measurements", () => {
+  const target = image("carrier");
+  target.stego = {
+    structure: {trailing:0,warnings:[]}, stats:[["RS","indeterminate"]],
+    extractions:{steghide:{action:"steghide",encryption:"none",checksumVerified:true,size:123,sha256:"abc"}},
+  };
+  const {report,summary_md} = buildReport(target,{});
+  assert.match(summary_md,/CRC verified.*123 bytes, SHA-256 abc/);
+  assert.match(summary_md,/RS: indeterminate/);
+  target.stego.extractions.steghide.size = 0;
+  assert.equal(report.steganography.extractions.steghide.size,123);
+});

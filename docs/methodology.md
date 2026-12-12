@@ -65,6 +65,7 @@ The report contains the results currently held for that target. It records findi
 | Block grid | An 8×8 phase is present and varies spatially. | Editing. | Recompression, resizing, mixed-source composites. |
 | Ghost cluster | A block group minimises at a lower quality. | Pasted content. | Prior compression, re-saving, encoder differences. |
 | LSB statistic | Distribution shape of blue-channel pairs. | Hidden data. | Quantisation, tone curves, lossy processing. |
+| [Steganography](steganography.md) | Model estimates, byte ranges and recovered data where supported. | Authenticity, authorship or absence of hidden content. | Compression, texture, ordinary embedded previews and model mismatch. |
 | Copy-move candidates | Similar blocks share a displacement. | Intentional duplication. | Repeated objects, textures, windows, foliage, watermarks. |
 | Pairwise inliers | A geometric model relates the images. | Which image is derived. | Common source material, crops, panoramas, stock assets. |
 | Residual correlation | High-pass patterns co-vary. | Common camera. | Shared scene content, alignment, repeated processing. |
@@ -93,7 +94,7 @@ Both deliberately omit object URLs and never include an authenticity score. Evid
 
 ### What the automated suite covers
 
-The `npm test` suite (60 tests across 14 files) asserts behaviour on controlled inputs:
+The `npm test` suite asserts behaviour on controlled inputs:
 
 - JPEG primary-EOI handling, embedded JPEG in APP1, progressive scan markers, invalid quantization data, C2PA segment ordering, PNG chunk/CRC/IEND rules.
 - Metadata separation: source dimensions, orientation, thumbnail orientation, offset-aware UTC conversion, and GPS parsing on a generated fixture.
