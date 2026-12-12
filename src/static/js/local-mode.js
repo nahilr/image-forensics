@@ -94,10 +94,15 @@ function runWorker(key, image, references, signal, options, extra = {}) {
       callback(value);
     };
     const abort = () => finish(reject, signal.reason);
-    const timeout = setTimeout(() => finish(reject, new Error("The analysis timed out. Try running this tool again.")), 300_000);
+    const startTimeout = () => setTimeout(() => finish(reject, new Error("The analysis timed out. Try running this tool again.")), 300_000);
+    let timeout = startTimeout();
     signal.addEventListener("abort", abort, { once: true });
     worker.onmessage = ({ data }) => {
       if (data.id !== id) return;
+      if (data.type === "progress") {
+        clearTimeout(timeout);
+        timeout = startTimeout();
+      }
       if (data.type === "result" || data.type === "unsupported") finish(resolve, data);
       if (data.type === "error") finish(reject, new Error(data.message));
     };
@@ -363,8 +368,11 @@ function describeStatistics(result, output) {
   } else if (m.bag?.available) {
     result.findings.push("No dominant 8×8 phase met the grid test threshold in the sampled pixels.");
   }
+  if (m.ghost?.tested_grid_offsets) {
+    result.findings.push(`JPEG ghost sweep tested ${m.ghost.tested_grid_offsets.length} grid offsets and measured ${m.ghost.measured_blocks} complete blocks across those offsets.`);
+  }
   if (m.ghost?.foreign_cluster_detected) {
-    const description = `A ${m.ghost.largest_cluster}-block cluster minimizes at browser quality Q${m.ghost.foreign_quality}. Scene detail and codec behavior can create similar clusters. The sweep tests one JPEG grid alignment.`;
+    const description = `A ${m.ghost.largest_cluster}-block cluster minimizes at browser quality Q${m.ghost.foreign_quality}. The candidate crop starts at offset (${m.ghost.candidate_grid_offset.join(", ")}) in source pixels. Scene detail and codec behavior can create similar clusters.`;
     result.findings.push(description);
     observation(result, "recompression_cluster", "Recompression minimum cluster", description);
   } else if (m.ghost?.dominant_quality != null) {

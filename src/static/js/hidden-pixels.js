@@ -196,6 +196,30 @@ export function expandJpegFrame(source, { allowExtended = false } = {}) {
   throw new Error('JPEG frame or scan not found.');
 }
 
+// Work on a decode-only copy because some browsers still honor EXIF orientation.
+export function jpegWithoutExif(bytes) {
+  const parts = [];
+  let offset = 2, keepFrom = 0;
+  while (offset + 4 <= bytes.length && bytes[offset] === 255) {
+    const start = offset++;
+    while (bytes[offset] === 255) offset++;
+    const marker = bytes[offset++];
+    if (marker === 0xda || marker === 0xd9) break;
+    if (marker === 1 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    const length = bytes[offset] * 256 + bytes[offset + 1];
+    const end = offset + length;
+    if (!(length >= 2) || end > bytes.length) break;
+    if (marker === 0xe1 && length >= 8 &&
+        String.fromCharCode(...bytes.subarray(offset + 2, offset + 8)) === 'Exif\0\0') {
+      parts.push(bytes.subarray(keepFrom, start));
+      keepFrom = end;
+    }
+    offset = end;
+  }
+  parts.push(bytes.subarray(keepFrom));
+  return new Blob(parts, { type: 'image/jpeg' });
+}
+
 export async function readHiddenJpeg(file) {
   const frame = expandJpegFrame(new Uint8Array(await file.arrayBuffer()), { allowExtended: true });
   if (frame.width === frame.paddedWidth && frame.height === frame.paddedHeight) {
@@ -203,7 +227,7 @@ export async function readHiddenJpeg(file) {
     for (let i = 3; i < data.length; i += 4) data[i] = 255;
     return { kind: 'jpeg', width: frame.width, height: frame.height, count: 0, data, progressive: frame.progressive };
   }
-  const image = await createImageBitmap(new Blob([frame.bytes], { type: 'image/jpeg' }), { imageOrientation: 'none' });
+  const image = await createImageBitmap(jpegWithoutExif(frame.bytes), { imageOrientation: 'none' });
   try {
     if (image.width !== frame.paddedWidth || image.height !== frame.paddedHeight) throw new Error('Browser could not decode the expanded JPEG frame.');
     const canvas = new OffscreenCanvas(image.width, image.height), ctx = canvas.getContext('2d', { willReadFrequently: true });

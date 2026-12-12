@@ -39,7 +39,7 @@ flowchart TD
 
 ### What the application runs
 
-When a target is selected, the app automatically runs metadata review, ELA, the statistical suite, spatial copy-move, and shadow/solar checks. These jobs use separate workers and run sequentially; a failure or unavailable precondition is recorded for that tool without cancelling the others. Changing the active target aborts the outstanding run. Each suite worker has a five-minute timeout.
+When a target is selected, the app automatically runs metadata review, ELA, the statistical suite, spatial copy-move, and shadow/solar checks. These jobs use separate workers and run sequentially; a failure or unavailable precondition is recorded for that tool without cancelling the others. Changing the active target aborts the outstanding run. Each suite worker has a five-minute inactivity timeout.
 
 Pairwise ORB matching and reference residual comparison require separately imported comparison/noise images. Importing an eligible reference triggers the matching tool automatically. Pixel-level canvas tools (magnifier, levels, luminance gradient, noise residual, and fast ELA) are interactive previews, not entries in the automatic report. Thumbnail comparison is part of metadata review; hidden-pixel inspection, ICC conversion, detailed C2PA reading, and printable-string search are on-demand inspection views.
 
@@ -93,7 +93,7 @@ Both deliberately omit object URLs and never include an authenticity score. Evid
 
 ### What the automated suite covers
 
-The `npm test` suite (56 tests across 12 files) asserts behaviour on controlled inputs:
+The `npm test` suite (60 tests across 14 files) asserts behaviour on controlled inputs:
 
 - JPEG primary-EOI handling, embedded JPEG in APP1, progressive scan markers, invalid quantization data, C2PA segment ordering, PNG chunk/CRC/IEND rules.
 - Metadata separation: source dimensions, orientation, thumbnail orientation, offset-aware UTC conversion, and GPS parsing on a generated fixture.

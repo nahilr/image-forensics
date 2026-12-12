@@ -1,4 +1,5 @@
-import { readHiddenPng } from "./hidden-pixels.js";
+import { readBaselineCoefficients } from "./jpeg-coefficients.js";
+import { jpegWithoutExif, readHiddenPng } from "./hidden-pixels.js";
 import { cloneSettings } from "./clone-settings.js";
 
 const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, value) => {
@@ -1047,7 +1048,7 @@ async function generateBlockArtifactGrid(image) {
 // 4. JPEG Ghost Sweep & Discrepancy Detection
 // ---------------------------------------------------------------------------
 
-async function generateJpegGhost(image, sourceQuality) {
+async function generateJpegGhost(image, sourceQuality, onProgress = () => {}) {
   const { canvas, width, height, data } = image;
   if (width < 32 || height < 32) {
     return unavailable("JPEG quality sweeps require at least 32 × 32 pixels.");
@@ -1058,99 +1059,41 @@ async function generateJpegGhost(image, sourceQuality) {
   if (sourceQuality < 25) {
     return unavailable("The estimated save quality is below the supported lower-quality sweep range.");
   }
-  const size = 16;
-  const columns = Math.floor(width / size), rows = Math.floor(height / size);
-  const blocks = columns * rows;
   const levels = [10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100]
     .filter((quality) => quality < sourceQuality);
   levels.push(sourceQuality);
-  const errors = new Array(levels.length);
-  const recompressed = new OffscreenCanvas(width, height);
-  const rechrome = recompressed.getContext("2d", { willReadFrequently: true });
-  const invBlockDenom = 1 / (3 * size * size);
-  const rowBlockErr = new Float64Array(columns);
-  const usableWidth = columns * size;
+  const size = 16;
+  const shifted = new OffscreenCanvas(1, 1);
+  const shiftedContext = shifted.getContext("2d");
+  const recompressed = new OffscreenCanvas(1, 1);
+  const decodeContext = recompressed.getContext("2d", { willReadFrequently: true });
+  const testedOffsets = [];
+  let largest = null;
+  let measuredBlocks = 0;
 
-  for (let li = 0; li < levels.length; li++) {
-    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: levels[li] / 100 });
-    if (blob.type !== "image/jpeg") throw new Error("The browser did not produce a JPEG for the quality sweep.");
-    const bitmap = await createImageBitmap(blob);
-    try {
-      rechrome.drawImage(bitmap, 0, 0);
-    } finally {
-      bitmap.close();
-    }
-    const pixels = rechrome.getImageData(0, 0, width, height).data;
-    const byBlock = new Float32Array(blocks);
-    for (let by = 0; by < rows; by++) {
-      rowBlockErr.fill(0);
-      const yStart = by * size;
-      const yEnd = yStart + size;
-      for (let y = yStart; y < yEnd; y++) {
-        let index = (y * width) * 4;
-        for (let bx = 0; bx < columns; bx++) {
-          let err = 0;
-          for (let dx = 0; dx < size; dx++, index += 4) {
-            const dr = data[index] - pixels[index];
-            const dg = data[index + 1] - pixels[index + 1];
-            const db = data[index + 2] - pixels[index + 2];
-            err += dr * dr + dg * dg + db * db;
-          }
-          rowBlockErr[bx] += err;
-        }
-      }
-      const blockRow = by * columns;
-      for (let bx = 0; bx < columns; bx++) {
-        byBlock[blockRow + bx] = rowBlockErr[bx] * invBlockDenom;
-      }
-    }
-    errors[li] = byBlock;
-  }
-
-  // Use neighborhood minima across the sweep. Coincident minima at different
-  // quality levels must not accumulate into the same connected region.
-  const dips = new Uint8Array(blocks);
-  for (let block = 0; block < blocks; block++) {
-    let bestDepth = 0.18;
-    for (let index = 1; index < levels.length - 1 && levels[index] <= sourceQuality - 10; index++) {
-      const nearby = Math.min(errors[index - 1][block], errors[index + 1][block]);
-      if (nearby < 0.5) continue;
-      const depth = (nearby - errors[index][block]) / nearby;
-      if (depth <= bestDepth) continue;
-      bestDepth = depth;
-      dips[block] = levels[index];
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      const phaseWidth = width - x, phaseHeight = height - y;
+      const columns = Math.floor(phaseWidth / size), rows = Math.floor(phaseHeight / size);
+      shifted.width = recompressed.width = phaseWidth;
+      shifted.height = recompressed.height = phaseHeight;
+      shiftedContext.drawImage(canvas, -x, -y);
+      const phase = await ghostPhase({ shifted, decodeContext, data, width, x, y, columns, rows, size, levels, sourceQuality, onProgress });
+      testedOffsets.push([x, y]);
+      measuredBlocks += columns * rows;
+      if (phase && (!largest || phase.region.length > largest.region.length)) largest = { ...phase, x, y, columns };
     }
   }
 
-  const visited = new Uint8Array(blocks);
-  let largest = [];
-  for (let block = 0; block < blocks; block++) {
-    const quality = dips[block];
-    if (!quality || visited[block]) continue;
-    const region = [block];
-    visited[block] = 1;
-    for (let head = 0; head < region.length; head++) {
-      const at = region[head], x = at % columns, y = Math.floor(at / columns);
-      const neighbors = [x ? at - 1 : -1, x + 1 < columns ? at + 1 : -1,
-        y ? at - columns : -1, y + 1 < rows ? at + columns : -1];
-      for (const index of neighbors) {
-        if (index < 0 || visited[index] || dips[index] !== quality) continue;
-        visited[index] = 1;
-        region.push(index);
-      }
-    }
-    if (region.length > largest.length) largest = region;
-  }
-
-  const quality = dips[largest[0]] || null;
-  const suggested = largest.length >= 8;
+  const suggested = (largest?.region.length || 0) >= 8;
   let blob = null;
   if (suggested) {
     const output = new OffscreenCanvas(width, height);
     const ctx = output.getContext("2d");
     ctx.drawImage(canvas, 0, 0);
     ctx.fillStyle = "rgba(250, 155, 44, 0.6)";
-    for (const index of largest) ctx.fillRect((index % columns) * size, Math.floor(index / columns) * size, size, size);
+    const { x, y, columns, region } = largest;
+    for (const index of region) ctx.fillRect(x + (index % columns) * size, y + Math.floor(index / columns) * size, size, size);
     blob = await output.convertToBlob({ type: "image/png" });
   }
   return {
@@ -1159,13 +1102,92 @@ async function generateJpegGhost(image, sourceQuality) {
       available: true,
       dominant_quality: sourceQuality,
       browser_quality_levels: levels,
-      tested_grid_offset: [0, 0],
-      measured_blocks: blocks,
-      foreign_quality: quality,
-      largest_cluster: largest.length,
+      tested_grid_offsets: testedOffsets,
+      candidate_grid_offset: largest ? [largest.x, largest.y] : null,
+      measured_blocks: measuredBlocks,
+      foreign_quality: largest?.quality ?? null,
+      largest_cluster: largest?.region.length ?? 0,
       foreign_cluster_detected: suggested,
     },
   };
+}
+
+async function ghostPhase({ shifted, decodeContext, data, width, x, y, columns, rows, size, levels, sourceQuality, onProgress }) {
+  const blocks = columns * rows;
+  const errors = Array.from({ length: 3 }, () => new Float64Array(blocks));
+  const dips = new Uint8Array(blocks);
+  const depths = new Float64Array(blocks).fill(0.18);
+  const rowBlockErr = new Float64Array(columns);
+  const invBlockDenom = 1 / (3 * size * size);
+
+  for (let li = 0; li < levels.length; li++) {
+    const blob = await shifted.convertToBlob({ type: "image/jpeg", quality: levels[li] / 100 });
+    if (blob.type !== "image/jpeg") throw new Error("The browser did not produce a JPEG for the quality sweep.");
+    const bitmap = await createImageBitmap(blob);
+    try {
+      decodeContext.drawImage(bitmap, 0, 0);
+    } finally {
+      bitmap.close();
+    }
+    const pixels = decodeContext.getImageData(0, 0, columns * size, rows * size).data;
+    const current = errors[li % 3];
+    for (let by = 0; by < rows; by++) {
+      rowBlockErr.fill(0);
+      for (let dy = 0; dy < size; dy++) {
+        const row = by * size + dy;
+        let original = ((row + y) * width + x) * 4;
+        let encoded = row * columns * size * 4;
+        for (let bx = 0; bx < columns; bx++) {
+          let error = 0;
+          for (let dx = 0; dx < size; dx++, original += 4, encoded += 4) {
+            const dr = data[original] - pixels[encoded];
+            const dg = data[original + 1] - pixels[encoded + 1];
+            const db = data[original + 2] - pixels[encoded + 2];
+            error += dr * dr + dg * dg + db * db;
+          }
+          rowBlockErr[bx] += error;
+        }
+      }
+      for (let bx = 0; bx < columns; bx++) current[by * columns + bx] = rowBlockErr[bx] * invBlockDenom;
+    }
+    onProgress();
+
+    // Compare a quality only once both of its neighbors are available.
+    if (li < 2 || levels[li - 1] > sourceQuality - 10) continue;
+    const before = errors[(li - 2) % 3], middle = errors[(li - 1) % 3];
+    for (let block = 0; block < blocks; block++) {
+      const nearby = Math.min(before[block], current[block]);
+      if (nearby < 0.5) continue;
+      const depth = (nearby - middle[block]) / nearby;
+      if (depth <= depths[block]) continue;
+      depths[block] = depth;
+      dips[block] = levels[li - 1];
+    }
+  }
+
+  // Components are kept separate across both quality settings and grid phases.
+  const visited = new Uint8Array(blocks);
+  const queue = new Uint32Array(blocks);
+  let largest = null;
+  for (let block = 0; block < blocks; block++) {
+    const quality = dips[block];
+    if (!quality || visited[block]) continue;
+    queue[0] = block;
+    visited[block] = 1;
+    let tail = 1;
+    for (let head = 0; head < tail; head++) {
+      const at = queue[head], col = at % columns;
+      const neighbors = [col ? at - 1 : -1, col + 1 < columns ? at + 1 : -1,
+        at >= columns ? at - columns : -1, at + columns < blocks ? at + columns : -1];
+      for (const index of neighbors) {
+        if (index < 0 || visited[index] || dips[index] !== quality) continue;
+        visited[index] = 1;
+        queue[tail++] = index;
+      }
+    }
+    if (!largest || tail > largest.region.length) largest = { quality, region: queue.slice(0, tail) };
+  }
+  return largest;
 }
 
 // ---------------------------------------------------------------------------
@@ -1584,79 +1606,39 @@ async function generateSpatialCopyMove(image, options) {
   };
 }
 
-const DCT8_COS = (() => {
-  const t = new Float32Array(64);
-  for (let k = 0; k < 8; k++) {
-    const scale = k === 0 ? Math.SQRT1_2 * 0.5 : 0.5;
-    for (let n = 0; n < 8; n++) {
-      t[k * 8 + n] = scale * Math.cos(((2 * n + 1) * k * Math.PI) / 16);
-    }
-  }
-  return t;
-})();
-
-async function generateDctAnalysis(image) {
-  const { data, width, height } = image;
-  const bxCount = Math.floor(width / 8);
-  const byCount = Math.floor(height / 8);
-  if (bxCount < 4 || byCount < 4) {
-    return unavailable("8×8 DCT analysis requires at least 32 × 32 pixels.");
-  }
-  const blockW = bxCount * 8;
-  const blockH = byCount * 8;
-  const luma = new Float32Array(width * height);
-  for (let p = 0, i = 0; i < data.length; p++, i += 4) {
-    luma[p] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2] - 128;
-  }
-
-  const totalBlocks = bxCount * byCount;
-  const energies = new Float32Array(totalBlocks);
-  const tmp = new Float32Array(64);
-  const blockDct = new Float32Array(64);
-  // Track histograms in [-64, 64] for 5 low-frequency AC bands: (0,1), (1,0), (1,1), (2,0), (0,2)
-  const bandCoords = [1, 8, 9, 16, 2];
-  const bandHists = Array.from({ length: 5 }, () => new Uint32Array(129));
-  const bandNonZero = new Uint32Array(5);
-
-  for (let by = 0; by < byCount; by++) {
-    const y0 = by * 8;
-    for (let bx = 0; bx < bxCount; bx++) {
-      const x0 = bx * 8;
-      // Row 1D DCT
-      for (let r = 0; r < 8; r++) {
-        const srcRow = (y0 + r) * width + x0;
-        const dstRow = r * 8;
-        for (let k = 0; k < 8; k++) {
-          const ck = k * 8;
-          let sum = 0;
-          for (let n = 0; n < 8; n++) sum += luma[srcRow + n] * DCT8_COS[ck + n];
-          tmp[dstRow + k] = sum;
-        }
+async function generateDctAnalysis(file) {
+  let width, height, bxCount, byCount, energies;
+  // (0,1), (1,0), (1,1), (2,0), (0,2) in JPEG zigzag order.
+  const bandCoords = [1, 2, 4, 3, 5];
+  const bandHists = bandCoords.map(() => new Uint32Array(97));
+  const bandNonZero = new Uint32Array(bandCoords.length);
+  try {
+    readBaselineCoefficients(new Uint8Array(await file.arrayBuffer()), (block, quant, bx, by, w, h) => {
+      if (!energies) {
+        width = w;
+        height = h;
+        bxCount = Math.ceil(w / 8);
+        byCount = Math.ceil(h / 8);
+        energies = new Float32Array(bxCount * byCount);
       }
-      // Col 1D DCT
       let acSq = 0;
-      for (let k = 0; k < 8; k++) {
-        const ck = k * 8;
-        const dRow = k * 8;
-        for (let c = 0; c < 8; c++) {
-          let sum = 0;
-          for (let r = 0; r < 8; r++) sum += tmp[r * 8 + c] * DCT8_COS[ck + r];
-          const val = sum;
-          blockDct[dRow + c] = val;
-          if (k !== 0 || c !== 0) acSq += val * val;
-        }
-      }
+      for (let i = 1; i < 64; i++) acSq += (block[i] * quant[i]) ** 2;
       energies[by * bxCount + bx] = Math.log1p(Math.sqrt(acSq / 63));
-      for (let b = 0; b < 5; b++) {
-        const v = Math.round(blockDct[bandCoords[b]]);
-        if (v !== 0 && v >= -64 && v <= 64) {
-          bandHists[b][v + 64]++;
+      // Encoder padding influences edge blocks, so omit those from the histogram.
+      if ((bx + 1) * 8 > width || (by + 1) * 8 > height) return;
+      for (let b = 0; b < bandCoords.length; b++) {
+        const value = block[bandCoords[b]];
+        if (value && Math.abs(value) <= 48) {
+          bandHists[b][value + 48]++;
           bandNonZero[b]++;
         }
       }
-    }
+    });
+  } catch (error) {
+    return unavailable(error.message);
   }
 
+  const totalBlocks = bxCount * byCount;
   // Test candidate quantization periods q = 2..16 across low-frequency AC bands
   let bestPeriod = null;
   let bestScore = 0;
@@ -1669,7 +1651,7 @@ async function generateDctAnalysis(image) {
       let onGrid = 0, onCount = 0, offGrid = 0, offCount = 0;
       for (let v = -48; v <= 48; v++) {
         if (v === 0) continue;
-        const count = hist[v + 64];
+        const count = hist[v + 48];
         if (v % q === 0) { onGrid += count; onCount++; }
         else { offGrid += count; offCount++; }
       }
@@ -1695,9 +1677,9 @@ async function generateDctAnalysis(image) {
   const pHigh = sorted[Math.floor(totalBlocks * 0.99)] || sorted[totalBlocks - 1];
   const scale = pHigh > pLow ? 255 / (pHigh - pLow) : 0;
 
-  const outCanvas = new OffscreenCanvas(blockW, blockH);
+  const outCanvas = new OffscreenCanvas(width, height);
   const ctx = outCanvas.getContext("2d");
-  const imgData = ctx.createImageData(blockW, blockH);
+  const imgData = ctx.createImageData(width, height);
   const px = imgData.data;
 
   for (let by = 0; by < byCount; by++) {
@@ -1707,9 +1689,9 @@ async function generateDctAnalysis(image) {
       if (val < 0) val = 0;
       else if (val > 255) val = 255;
       const r = FFT_COLOR_R[val], g = FFT_COLOR_G[val], b = FFT_COLOR_B[val];
-      for (let dy = 0; dy < 8; dy++) {
-        let off = ((by * 8 + dy) * blockW + bx * 8) * 4;
-        for (let dx = 0; dx < 8; dx++, off += 4) {
+      for (let dy = 0; dy < 8 && by * 8 + dy < height; dy++) {
+        let off = ((by * 8 + dy) * width + bx * 8) * 4;
+        for (let dx = 0; dx < 8 && bx * 8 + dx < width; dx++, off += 4) {
           px[off] = r; px[off + 1] = g; px[off + 2] = b; px[off + 3] = 255;
         }
       }
@@ -1722,6 +1704,8 @@ async function generateDctAnalysis(image) {
     metrics: {
       available: true,
       blocks_analyzed: totalBlocks,
+      coefficient_source: "stored_quantized_ac",
+      periodicity_bands_eligible: bandNonZero.filter((count) => count >= 300).length,
       detected_period: bestPeriod,
       periodicity_ratio: bestPeriod ? +bestScore.toFixed(2) : null,
       double_compression_signal: Boolean(bestPeriod),
@@ -1928,10 +1912,10 @@ self.addEventListener("message", async (event) => {
       const fftResult = await generate2DFftSpectrum(image);
       const pcaResult = await generatePcaNoise(image);
       image = null;
-      const native = jpeg ? await loadPixels(file, true) : null;
+      const native = jpeg ? await loadPixels(jpegWithoutExif(new Uint8Array(await file.arrayBuffer())), true) : null;
       const bagResult = jpeg ? await generateBlockArtifactGrid(native) : unavailable("JPEG block grid analysis requires a JPEG source.");
-      const dctResult = jpeg ? await generateDctAnalysis(native) : unavailable("8×8 DCT periodicity analysis requires a JPEG source.");
-      const ghostResult = jpeg ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality) : unavailable("JPEG ghost analysis requires a JPEG source.");
+      const dctResult = jpeg ? await generateDctAnalysis(file) : unavailable("8×8 DCT periodicity analysis requires a JPEG source.");
+      const ghostResult = jpeg ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, () => self.postMessage({ id, type: "progress" })).catch((error) => unavailable(error.message)) : unavailable("JPEG ghost analysis requires a JPEG source.");
       const storedPng = truecolorPng ? await readHiddenPng(file, { storedSamples: true }) : null;
       const lsbResult = storedPng ? await generateLsbStego(storedPng) : unavailable("Stored RGB bit planes require an 8-bit truecolor PNG.");
       const lsbSample = storedPng ? nativeSampleMetrics({ ...storedPng, sourceWidth: storedPng.width, sourceHeight: storedPng.height }, metadata) : {};
@@ -1970,13 +1954,13 @@ self.addEventListener("message", async (event) => {
         {
           name: "browser_dct_energy_map.png", label: "8×8 DCT Coefficient Energy",
           category: "Compression Grid", kind: "map", comparable: sample.comparable,
-          description: "8×8 block AC coefficient energy map and quantization-periodicity scan for double-compression signals.",
+          description: "Dequantized AC energy map from the first JPEG component and a periodicity scan of its stored quantized AC coefficients.",
           blob: dctResult.blob, reason: dctResult.metrics?.reason,
         },
         {
           name: "browser_jpeg_ghost_map.png", label: "Lower-Quality JPEG Recompression Minima",
           category: "Recompression Analysis", kind: "map", comparable: sample.comparable,
-          description: "Regions minimizing at a different JPEG quality than the source tables. Scene detail can produce similar minima.",
+          description: "Largest lower-quality minimum cluster across 64 JPEG grid offsets. Scene detail can produce similar minima.",
           blob: ghostResult.blob, reason: ghostResult.metrics?.reason,
         },
         {

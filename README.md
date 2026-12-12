@@ -23,7 +23,7 @@ Requires Node.js `^20.19.0` or `>=22.12.0` (the Vite 8 requirement).
 ```sh
 npm ci
 npm run dev        # local development server
-npm test           # regression suite, 56 tests
+npm test           # regression suite, 60 tests
 npm run build      # static build + generated service worker
 npm run preview    # serve the production build locally
 ```
@@ -50,7 +50,7 @@ Configuration lives in [`wrangler.jsonc`](wrangler.jsonc); the deploy publishes 
 
 - 50 MiB maximum file size and 40 megapixels maximum decoded image.
 - Pixel tools use source dimensions. The FFT combines native-resolution tiles, and thumbnail matching uses the embedded preview’s scale. Hashes cover the complete original file.
-- Each suite worker has a five-minute timeout and is aborted when the active target changes.
+- Each suite worker has a five-minute inactivity timeout and is aborted when the active target changes.
 - The OpenCV.js worker is about 15.6 MB and the C2PA WebAssembly module about 9 MB uncompressed, so the first offline install needs bandwidth and storage.
 
 ## Documentation

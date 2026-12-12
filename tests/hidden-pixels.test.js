@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
-import { expandJpegFrame, readHiddenPng, readHiddenWebp } from '../src/static/js/hidden-pixels.js';
+import { expandJpegFrame, jpegWithoutExif, readHiddenPng, readHiddenWebp } from '../src/static/js/hidden-pixels.js';
 
 function chunk(type, data) {
   const out = Buffer.alloc(data.length + 12);
@@ -71,4 +71,15 @@ test('preserves stored RGB for bit-plane analysis regardless of alpha', async ()
   const source = png([0, 11, 22, 33, 0, 44, 55, 66, 128, 77, 88, 99, 255], 3, 1);
   const result = await readHiddenPng(source, { storedSamples: true });
   assert.deepEqual([...result.data], [11, 22, 33, 255, 44, 55, 66, 255, 77, 88, 99, 255]);
+});
+
+test('JPEG decode copy removes EXIF without modifying the original or compressed scan', async () => {
+  const source = await readFile(new URL('./fixtures/forensic-target.jpg', import.meta.url));
+  const copy = Buffer.from(await jpegWithoutExif(source).arrayBuffer());
+  const exif = Buffer.from('Exif\0\0');
+  assert.ok(source.includes(exif));
+  assert.ok(!copy.includes(exif));
+  const scan = Buffer.from([0xff, 0xda, 0, 12, 3]);
+  assert.deepEqual(copy.subarray(copy.lastIndexOf(scan)), source.subarray(source.lastIndexOf(scan)));
+  assert.ok(source.lastIndexOf(scan) > 0);
 });

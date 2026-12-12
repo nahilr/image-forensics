@@ -149,15 +149,16 @@ The engine uses the full decoded dimensions. For JPEG and 8-bit truecolour PNG i
 - A global phase is accepted at strength **≥1.25**. The image is then tiled in 32 px squares (15 px margin), each local phase is tested at **≥1.55**, and a tile is "mismatched" when a measured axis uses a different phase from the global one.
 - More than **15%** mismatched tiles raises `grid_variation`; the overlay draws red for mismatched, green for matching, and white grid lines where a global phase was found.
 - Requires at least 32×32 px and a JPEG source.
-- **8×8 DCT analysis** (`generateDctAnalysis`) computes a forward 2D-DCT over all complete 8×8 blocks, visualizes normalized AC coefficient energy (`browser_dct_energy_map.png`), and scans integer comb periods `p ∈ [2, 16]` on non-zero AC coefficients to report `detected_period`, `periodicity_ratio`, and `double_jpeg_periodicity`.
+- **8×8 DCT analysis** reads quantized AC coefficients from the first full-resolution component of a baseline Huffman JPEG with one scan. Progressive and other unsupported streams report why the check is unavailable.
+- The energy map uses dequantized AC coefficients. The periodicity check excludes padded edge blocks and evaluates five low-frequency AC bands over nonzero coefficients from −48 to 48. A band needs at least 300 eligible samples. A candidate period between 2 and 16 needs at least three bands to meet the comb criterion. This is an uncalibrated compression-history signal.
 
 ### 4.5 JPEG ghost sweep
 
-- Requires a JPEG source with an estimated quality ≥25.
+- Requires a JPEG source with an estimated quality ≥25. The sweep tests all 64 JPEG grid origins by cropping zero to seven source pixels from the left and top before encoding. It records the offsets, browser quality settings, and total complete block measurements across phases. The total counts overlapping samples more than once.
 - Re-encodes at every quality 10…95 in steps of 5 below the estimated source quality, plus the source quality itself.
 - Error per 16×16 block is the mean squared RGB difference divided by `3 × 16 × 16`.
 - A block is a "dip" when its error is lower than both neighbours in the sweep by more than **18%**, ignoring levels within 10 of the source quality and skipping flat blocks (neighbour error <0.5).
-- Dips are grouped into 4-connected regions of equal quality. A region of **at least 8 blocks** raises `recompression_cluster`; the largest region is highlighted.
+- Dips are grouped into 4-connected regions of equal quality. A region of **at least 8 blocks** raises `recompression_cluster`. The largest region over all offsets is highlighted in source coordinates. Testing more offsets creates more chances for an incidental cluster. The threshold has not been calibrated for the larger search.
 
 ### 4.6 LSB pairs-of-values
 
@@ -230,7 +231,7 @@ This is reported as `repeated_features`; the code does not claim which copy, if 
 | File limit | 50 MiB | Intake |
 | Pixel limit | 40 MP | Intake |
 | Analysis long side | Source dimensions | Pixel analysis |
-| Worker timeout | 300 s | Suite workers |
+| Worker timeout | 300 s of inactivity | Suite workers |
 | Thumbnail flag | correlation < 0.75 | Metadata |
 | FFT spike | > 1.55 × radial baseline + 1.2 | Statistics |
 | BAG global / local phase | 1.25 / 1.55 | Statistics |

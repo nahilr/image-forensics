@@ -122,7 +122,7 @@ flowchart LR
 | Pixel count | Rejected above 40 MP, checked from stored dimensions when available and again after decode. |
 | Analysis scale | Source dimensions. FFT combines 512×512 transforms across the image. Thumbnail matching uses a shared preview scale. |
 | Native-pixel tools | Block grid, JPEG ghost, and LSB use an unscaled, orientation-neutral decode and report `comparable: false` when display orientation differs. |
-| Time | Suite jobs run sequentially, with a five-minute timeout per worker and termination on abort. |
+| Time | Suite jobs run sequentially, with a five-minute inactivity timeout per worker and termination on abort. The JPEG ghost sweep refreshes the timeout after each processed quality. |
 | Target switch | The running analysis is aborted; the unfinished result is discarded. |
 | Worker error | Recorded as a failed result for that tool; other tools are unaffected. |
 | Missing codec | Inspection fails with a browser-decoding message; no partial record is kept. |

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import cvModule from "@techstark/opencv-js";
+import { readBaselineCoefficients } from "../src/static/js/jpeg-coefficients.js";
 import { cloneSettings } from "../src/static/js/clone-settings.js";
 
 class TestCanvas {
@@ -20,7 +21,7 @@ function loadWorker(name, helpers) {
   const url = new URL(`../src/static/js/${name}.worker.js`, import.meta.url);
   const source = readFileSync(url, "utf8").replace(/^import .*\n/gm, "");
   return runInNewContext(`${source}\n({ ${helpers.join(", ")} })`, {
-    self: { addEventListener() {} }, OffscreenCanvas: TestCanvas, cloneSettings,
+    self: { addEventListener() {} }, OffscreenCanvas: TestCanvas, cloneSettings, readBaselineCoefficients, Uint8Array,
   }, { filename: url.pathname });
 }
 
@@ -141,9 +142,30 @@ test("copy-move keypoint footprint counts matched regions without counting the g
   assert.equal(nearbyDisplacements([...matches, { dx: 250, dy: 250 }])[0].pairs.length, matches.length);
 });
 
-test("8x8 DCT analysis computes block count and remains clean for a flat field", async () => {
-  const flat = await generateDctAnalysis(image(64, 64, () => 120));
-  assert.equal(flat.metrics.blocks_analyzed, 64);
-  assert.equal(flat.metrics.double_compression_signal, false);
-  assert.equal(flat.metrics.detected_period, null);
+test("DCT analysis reads stored coefficients from a baseline JPEG", async () => {
+  const fixture = new URL("./fixtures/forensic-target.jpg", import.meta.url);
+  const result = await generateDctAnalysis(new Blob([readFileSync(fixture)]));
+  assert.equal(result.metrics.blocks_analyzed, 150 * 113);
+  assert.equal(result.metrics.coefficient_source, "stored_quantized_ac");
+});
+
+test("coefficient reader preserves signed AC values and handles restart markers", () => {
+  const segment = (marker, payload) => [255, marker, 0, payload.length + 2, ...payload];
+  const jpeg = Uint8Array.from([
+    255, 216,
+    ...segment(219, [0, ...Array(64).fill(3)]),
+    ...segment(192, [8, 0, 8, 0, 16, 1, 1, 0x11, 0]),
+    ...segment(196, [0, 1, ...Array(15).fill(0), 0, 16, 1, 1, ...Array(14).fill(0), 1, 0]),
+    ...segment(221, [0, 1]),
+    ...segment(218, [1, 1, 0, 0, 63, 0]),
+    // DC category zero (0), AC size one (0), sign bit, EOB (10), padding.
+    0x37, 255, 208, 0x17, 255, 217,
+  ]);
+  const values = [];
+  readBaselineCoefficients(jpeg, (block, quant, x, y) => values.push([block[1], quant[1], x, y]));
+  assert.deepEqual(values, [[1, 3, 0, 0], [-1, 3, 1, 0]]);
+  const progressive = jpeg.slice();
+  progressive[progressive.indexOf(192)] = 194;
+  assert.throws(() => readBaselineCoefficients(progressive, () => {}), /baseline Huffman/);
+  assert.throws(() => readBaselineCoefficients(jpeg.subarray(0, -2), () => {}), /Malformed/);
 });
