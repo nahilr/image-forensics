@@ -71,6 +71,8 @@ test('preserves stored RGB for bit-plane analysis regardless of alpha', async ()
   const source = png([0, 11, 22, 33, 0, 44, 55, 66, 128, 77, 88, 99, 255], 3, 1);
   const result = await readHiddenPng(source, { storedSamples: true });
   assert.deepEqual([...result.data], [11, 22, 33, 255, 44, 55, 66, 255, 77, 88, 99, 255]);
+  const raw = await readHiddenPng(source, { storedSamples: true, preserveAlpha: true });
+  assert.deepEqual([...raw.data], [11, 22, 33, 0, 44, 55, 66, 128, 77, 88, 99, 255]);
 });
 
 test('JPEG decode copy removes EXIF without modifying the original or compressed scan', async () => {

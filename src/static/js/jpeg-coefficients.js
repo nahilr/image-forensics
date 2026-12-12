@@ -1,5 +1,5 @@
 // Read quantized coefficients in entropy scan order (JPEG zigzag order).
-export function readBaselineCoefficients(bytes, visit) {
+export function readBaselineCoefficients(bytes, visit, visitComponent) {
   const fail = (reason) => { throw new Error(reason); };
   const invalid = () => fail("Malformed JPEG coefficient stream.");
   if (bytes[0] !== 255 || bytes[1] !== 216) invalid();
@@ -55,7 +55,7 @@ export function readBaselineCoefficients(bytes, visit) {
       for (let i = at + 6; i < end; i += 3) {
         const id = bytes[i], h = bytes[i + 1] >> 4, v = bytes[i + 1] & 15;
         if (channels.has(id) || h < 1 || h > 4 || v < 1 || v > 4) invalid();
-        channels.set(id, { id, h, v, quant: bytes[i + 2] });
+        channels.set(id, { id, h, v, index: channels.size, quant: bytes[i + 2] });
       }
       frame = { width, height, channels };
     } else if (code === 0xdd) {
@@ -81,6 +81,11 @@ export function readBaselineCoefficients(bytes, visit) {
       const maxV = Math.max(...scan.map(({ v }) => v));
       if (first.h !== maxH || first.v !== maxV) fail("Stored coefficient analysis requires the first JPEG component at full resolution.");
       if (count === 1) scan[0].h = scan[0].v = 1;
+      for (const channel of scan) {
+        channel.predictor = 0;
+        channel.cols = Math.ceil(frame.width * channel.h / (count === 1 ? 8 : maxH * 8));
+        channel.rows = Math.ceil(frame.height * channel.v / (count === 1 ? 8 : maxV * 8));
+      }
       const cols = Math.ceil(frame.width / (count === 1 ? 8 : maxH * 8));
       const rows = Math.ceil(frame.height / (count === 1 ? 8 : maxV * 8));
       const blockWidth = Math.ceil(frame.width / 8), blockHeight = Math.ceil(frame.height / 8);
@@ -108,6 +113,7 @@ export function readBaselineCoefficients(bytes, visit) {
         for (let x = 0; x < cols; x++, unit++) {
           if (restartInterval && unit && unit % restartInterval === 0) {
             bits = 0;
+            for (const channel of scan) channel.predictor = 0;
             if (marker() !== 0xd0 + (restart++ & 7)) invalid();
           }
           for (const channel of scan) {
@@ -115,7 +121,10 @@ export function readBaselineCoefficients(bytes, visit) {
               for (let h = 0; h < channel.h; h++) {
                 const dcSize = symbol(channel.dc);
                 if (dcSize > 11) invalid();
-                for (let i = 0; i < dcSize; i++) bit();
+                let delta = 0;
+                for (let i = 0; i < dcSize; i++) delta = 2 * delta + bit();
+                if (dcSize && delta < (1 << (dcSize - 1))) delta -= (1 << dcSize) - 1;
+                channel.predictor += delta;
                 block.fill(0);
                 for (let k = 1; k < 64;) {
                   const ac = symbol(channel.ac), run = ac >> 4, size = ac & 15;
@@ -132,7 +141,12 @@ export function readBaselineCoefficients(bytes, visit) {
                   block[k++] = magnitude < (1 << (size - 1)) ? magnitude - (1 << size) + 1 : magnitude;
                 }
                 const bx = x * channel.h + h, by = y * channel.v + v;
-                if (channel.id === first.id && bx < blockWidth && by < blockHeight) {
+                if (visitComponent && bx < channel.cols && by < channel.rows) {
+                  block[0] = channel.predictor;
+                  visitComponent(block, channel.index, bx, by, channel.cols, channel.rows);
+                  block[0] = 0;
+                }
+                if (visit && channel.id === first.id && bx < blockWidth && by < blockHeight) {
                   visit(block, channel.quant, bx, by, frame.width, frame.height);
                 }
               }
