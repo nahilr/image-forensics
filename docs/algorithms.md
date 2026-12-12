@@ -51,6 +51,8 @@ The separate on-demand C2PA reader displays embedded claims using the Content Au
 
 `exifr` is called with `ifd1`, `interop`, `icc`, `iptc`, `jfif`, and `ihdr` enabled, no value translation, and no merged output, so tags remain separated by group (`EXIF.*`, `XMP.*`, `IPTC.*`, `ICC.*`, `IFD1.*`). For JPEG and PNG only the bytes up to the primary terminator are handed to the parser, so appended payloads are not misread as metadata.
 
+The **EXIF / XMP / IPTC** view groups fields by the outermost source in their parsed path. Primary image, thumbnail, EXIF, GPS and interoperability directories have separate sections. All XMP namespaces stay under XMP, including properties named after other standards. Each section has a source explanation and a matching tag count. Filtering searches source titles, full paths and displayed values without changing the original records.
+
 Derived fields:
 
 | Field | Source / rule |

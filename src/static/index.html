@@ -472,8 +472,8 @@
 
             <!-- Panel 1: Summary & GPS -->
             <div role="tabpanel" id="meta-panel-summary" aria-labelledby="meta-tab-summary" tabindex="0">
-              <div class="grid grid-cols-1 xl:grid-cols-12 gap-4">
-                <div class="xl:col-span-7 panel-card">
+              <div class="metadata-summary-grid">
+                <div class="panel-card">
                   <h3 class="panel-heading mb-3">File and metadata summary</h3>
                   <div class="overflow-x-auto">
                     <table class="data-table">
@@ -482,12 +482,26 @@
                   </div>
                 </div>
 
-                <div class="xl:col-span-5 panel-card flex flex-col">
-                  <h3 class="panel-heading mb-3">Embedded GPS coordinates</h3>
-                  <div id="leaflet-map" class="gps-box flex-1">
-                    No embedded GPS coordinates.
+                <section id="gps-card" class="panel-card gps-card" aria-labelledby="gps-heading" hidden>
+                  <div class="gps-card-header">
+                    <h3 id="gps-heading" class="panel-heading">
+                      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+                      Embedded GPS
+                    </h3>
+                    <a id="gps-open" class="gps-ext-link" target="_blank" rel="noopener noreferrer" aria-label="Open coordinates in OpenStreetMap in a new tab">
+                      OpenStreetMap
+                      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></svg>
+                    </a>
                   </div>
-                </div>
+                  <div id="leaflet-map" class="gps-map-stage"></div>
+                  <div class="gps-map-footer">
+                    <code id="gps-coordinates"></code>
+                    <button id="gps-copy" type="button" class="view-btn" aria-label="Copy GPS coordinates">
+                      <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></svg>
+                      Copy
+                    </button>
+                  </div>
+                </section>
               </div>
               <section class="panel-card mt-4 space-y-3">
                 <h3 class="panel-heading">File digests</h3>
@@ -498,19 +512,15 @@
             <!-- Panel 2: Raw Tags -->
             <div role="tabpanel" id="meta-panel-tags" aria-labelledby="meta-tab-tags" hidden="until-found">
               <div class="panel-card">
-                <div class="panel-toolbar mb-3">
+                <div class="panel-toolbar">
                   <div>
-                    <h3 class="panel-heading">EXIF, XMP and IPTC tags</h3>
-                    <span id="exif-tag-count" class="text-xs text-zinc-400 font-mono"></span>
+                    <h3 class="panel-heading">Metadata by source</h3>
+                    <span id="exif-tag-count" role="status" class="text-xs text-zinc-400 font-mono"></span>
                   </div>
-                  <input type="search" id="exif-search-input" aria-label="Filter metadata tags" placeholder="Filter by tag or value…" class="field-input w-full sm:w-72">
-                </div>
-                <div class="table-scroll-box" tabindex="0" role="region" aria-label="Metadata tags">
-                  <table class="data-table">
-                    <tbody id="raw-metadata-tbody"></tbody>
-                  </table>
+                  <input type="search" id="exif-search-input" aria-label="Filter metadata tags" placeholder="Filter by source, tag or value…" class="field-input w-full sm:w-72">
                 </div>
               </div>
+              <div id="metadata-sources" class="mt-4 space-y-4"></div>
             </div>
 
             <!-- Panel 3: Thumbnail & JPEG Structure -->
@@ -553,15 +563,12 @@
               </div>
             </div>
 
-            <!-- Panel 4: Hidden Pixels & Color Profile -->
+            <!-- Panel 4: ICC Profile -->
             <div role="tabpanel" id="meta-panel-pixels" aria-labelledby="meta-tab-pixels" hidden="until-found">
               <section class="panel-card space-y-4" aria-labelledby="icc-heading">
                 <div class="panel-toolbar">
                   <h3 id="icc-heading" class="panel-heading">ICC color comparison</h3>
-                  <div class="flex flex-wrap gap-2">
-                    <button id="color-profile-button" type="button" class="case-action-btn">Compare ICC color</button>
-                    <button id="icc-inspection-zoom-btn" type="button" class="case-tool-btn hidden">Inspect 1:1</button>
-                  </div>
+                  <button id="icc-inspection-zoom-btn" type="button" class="case-tool-btn hidden">Inspect 1:1</button>
                 </div>
                 <p id="icc-inspection-status" class="text-xs text-zinc-300 font-mono" role="status">Compare embedded profile conversion with unconverted RGB.</p>
                 <div id="icc-inspection-frame" class="canvas-frame hidden">

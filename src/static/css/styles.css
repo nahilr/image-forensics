@@ -1241,100 +1241,80 @@ body.no-target #workspace-empty-state:not(.hidden) { display: flex; }
 .data-table tbody tr:last-child th,
 .data-table tbody tr:last-child td { border-bottom: 0; }
 
-.gps-box {
-  min-height: 220px;
-  border-radius: 8px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-input);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  color: var(--text-muted);
-  font-size: 12.5px;
-  font-family: var(--font-mono);
-  text-align: center;
+#meta-panel-summary { container-type: inline-size; }
+.metadata-summary-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
 }
-.gps-box.has-map {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
+@container (min-width: 820px) {
+  .metadata-summary-grid:has(.gps-card:not([hidden])) {
+    grid-template-columns: minmax(0, 7fr) minmax(340px, 5fr);
+  }
+}
+.gps-card {
+  display: grid;
+  grid-template-rows: auto minmax(300px, 1fr) auto;
   padding: 0;
   overflow: hidden;
-  min-height: 290px;
-  text-align: left;
 }
-.gps-map-stage {
-  position: relative;
-  flex: 1;
-  min-height: 230px;
-  background: var(--bg-void);
-}
-.gps-map-frame {
-  display: block;
-  width: 100%;
-  height: 240px;
-  border: 0;
-  background: var(--bg-void);
-}
-.gps-map-offline {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  height: 240px;
-  padding: 16px;
-  color: var(--text-muted);
-  text-align: center;
-}
-.gps-map-footer {
+.gps-card-header, .gps-map-footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-}
-.gps-coord-group {
-  display: flex;
-  align-items: center;
   gap: 8px;
-  min-width: 0;
+  padding: 12px 16px;
 }
-.gps-coord-badge {
-  padding: 2px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--status-success-border);
-  background: var(--status-success-bg);
-  color: var(--status-success-text);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.gps-coord-value {
-  color: var(--text-primary);
-  font-size: 12px;
-  font-family: var(--font-mono);
-  user-select: all;
-}
-.gps-map-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.gps-card-header { border-bottom: 1px solid var(--border-default); }
+.gps-card-header svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .gps-ext-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   color: var(--text-secondary);
-  font-size: 11.5px;
-  font-family: var(--font-sans);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  font-size: 12px;
 }
-.gps-ext-link:hover { color: var(--text-primary); }
+.gps-ext-link:hover { color: var(--text-primary); text-decoration: underline; }
+.gps-map-stage {
+  position: relative;
+  display: grid;
+  background: var(--bg-input);
+}
+.gps-map-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.gps-map-offline {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 16px;
+  color: var(--text-secondary);
+  text-align: center;
+  font-size: 13px;
+}
+.gps-map-footer {
+  border-top: 1px solid var(--border-default);
+  padding-block: 10px;
+}
+#gps-coordinates {
+  font: 12.5px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}
 
 .inline-range-control {
   display: inline-flex;
@@ -2444,6 +2424,9 @@ input[type="range"]:not(.slider-range):focus-visible {
   letter-spacing: normal;
   overflow-wrap: anywhere;
 }
+#metadata-sources .panel-toolbar { position: relative; }
+#metadata-sources .output-info { position: static; }
+#metadata-sources .output-info-panel { width: min(100%, 22rem); }
 .evidence-card .output-info-panel { left: 0; right: auto; }
 
 /* Export & Shared Dialog */

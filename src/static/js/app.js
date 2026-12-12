@@ -4,6 +4,7 @@ import { ForensicCanvasEngine, hasTransparency, pixelLuma, blendPixels, renderTh
 import { inspectionView, resetInspectionCenters } from "./inspection-view.js";
 import { ComparisonSlider } from "./slider.js";
 import { inspectLocalFile } from "./local-inspector.js";
+import { metadataGroups } from "./metadata-sources.js";
 import { outputInfo } from "./output-info.js";
 import { collectPortableEvidence, imageDataUrl, portableReport } from "./portable-report.js";
 import { clearContentCredentials, ensureContentCredentials, showContentCredentials } from "./c2pa-view.js";
@@ -41,7 +42,6 @@ const state = {
   elaQuality: 90,
   elaScale: 20,
   elaDisplayMode: "ela",
-  rawTags: {},
   outputFilters: {},         // toolKey -> category filter for grouped evidence ("all" by default)
 };
 
@@ -51,6 +51,7 @@ let canvasSource = null;
 let magnifierCrop = null;
 let elaPreview = null;
 let elaRenderQueue = Promise.resolve();
+let iccInspection = null;
 const pixelInspectionGeneration = {hidden:0, color:0};
 let pcaWorker = null;
 let pcaPending = false;
@@ -60,7 +61,6 @@ let stringsWorker = null;
 let stringsTimer = null;
 let stringsPage = 0;
 let stringsRequestId = 0;
-let rawMetadataSearchIndex = [];
 let lastThumbnailOverlayUrl = null;
 let elaGhostCurve = null;
 let ghostCurveWorker = null;
@@ -150,7 +150,7 @@ const subtabDescriptions = {
   "meta-tab-summary": "Shows file format, timestamps, camera/software declarations, structural warnings, and an interactive OpenStreetMap location preview when GPS tags exist.",
   "meta-tab-structure": "Compares the embedded EXIF preview against the decoded image and inspects JPEG marker sequences and quantization tables.",
   "meta-tab-pixels": "Compare unconverted RGB with the embedded ICC profile converted to sRGB. The difference panel amplifies changes eightfold.",
-  "meta-tab-tags": "Lists raw parsed metadata fields across container directories for keyword filtering and inspection.",
+  "meta-tab-tags": "Each section shows fields from one metadata source. Use its info button to learn what the source records. Search across sources, tag paths and values.",
   "meta-tab-c2pa": "Reads embedded C2PA provenance manifests locally with optional offline PEM trust-anchor validation.",
   "steg-tab-overview": "Inspect original runs a local scan in a separate worker. Switching sections preserves results. Export your report before reloading.",
   "steg-tab-planes": "Explore stored bits on PNG and BMP images. Hidden pixel inspection also reveals transparent RGB in PNG and WebP or encoded padding in JPEG.",
@@ -183,6 +183,7 @@ function initSubtabs(workspace) {
         }
       }
     }
+    if (targetTab.id === "meta-tab-pixels") ensureIccInspection();
     if (targetTab.id === "meta-tab-c2pa") ensureContentCredentials();
     if (targetTab.id === "meta-tab-structure") drawThumbnailOverlay();
     const about = document.getElementById(workspace + "-about-text");
@@ -692,7 +693,9 @@ function switchTab(targetId) {
     c.classList.toggle("hidden", c.id !== targetId);
   });
 
-  if (targetId === "tab-case") {
+  if (targetId === "tab-metadata") {
+    ensureIccInspection();
+  } else if (targetId === "tab-case") {
     renderCaseWorkspace();
   } else if (targetId === "tab-magnifier" && state.currentImage && state.magnifierLockPos) {
     renderMagnifierLens(state.magnifierLockPos.mx, state.magnifierLockPos.my);
@@ -1026,15 +1029,15 @@ function initClearLocalCase() {
       state.sessionImages = [];
       resetInspectionCenters();
       state.currentImage = null;
+      resetPixelInspections();
       selectStegTarget(null);
       state.analysisResults = null;
       state.keypointReferenceId = null;
-      state.rawTags = {};
       document.getElementById("keypoint-mode").value = "copy-move";
       clearClientCanvasTools();
       renderRibbon();
       document.getElementById("quick-metadata-tbody")?.replaceChildren();
-      document.getElementById("raw-metadata-tbody")?.replaceChildren();
+      renderRawMetadataTable({});
       clearGPSMap();
       renderFileDigests({});
       renderStringsTab({});
@@ -1301,19 +1304,31 @@ function applyLoadedImage(item) {
   if (meta.has_gps) {
     renderGPSMap(meta.gps);
   } else {
-    clearGPSMap(`No GPS geotags embedded in ${item.filename}`);
+    clearGPSMap();
   }
 
   // Render raw EXIF tag dump
   document.getElementById("exif-search-input").value = "";
   document.getElementById("strings-search-input").value = "";
-  state.rawTags = meta.raw_tags || {};
-  renderRawMetadataTable(state.rawTags);
+  renderRawMetadataTable(meta.raw_tags || {});
 
   // Update both file inspection workspaces for the selected target.
   renderFileDigests(meta.hashes || {});
   renderStringsTab(item.inspection?.strings || {});
 
+  resetPixelInspections();
+  ensureIccInspection();
+  lastThumbnailOverlayUrl = null;
+  thumbnailOverlayImage = null;
+  const thumbnailOverlay = document.getElementById("thumbnail-overlay");
+  thumbnailOverlay.getContext("2d").clearRect(0, 0, thumbnailOverlay.width, thumbnailOverlay.height);
+  // Load into client canvas tools
+  setupClientCanvasTools(item.image_url);
+}
+
+function resetPixelInspections() {
+  iccInspection?.cancel?.();
+  iccInspection = null;
   for (const mode of ["hidden","color"]) {
     pixelInspectionGeneration[mode]++;
     const {status,canvas,frame,zoomBtn} = inspectionControls(mode);
@@ -1324,12 +1339,15 @@ function applyLoadedImage(item) {
     frame.classList.add("hidden");
     zoomBtn.classList.add("hidden");
   }
-  lastThumbnailOverlayUrl = null;
-  thumbnailOverlayImage = null;
-  const thumbnailOverlay = document.getElementById("thumbnail-overlay");
-  thumbnailOverlay.getContext("2d").clearRect(0, 0, thumbnailOverlay.width, thumbnailOverlay.height);
-  // Load into client canvas tools
-  setupClientCanvasTools(item.image_url);
+}
+
+// Start only when the ICC panel is active. Keep its canvas or unavailable
+// message for this target without retaining full-size results for other files.
+function ensureIccInspection() {
+  if (iccInspection || !state.currentImage?.file || state.activeTab !== "tab-metadata" ||
+      document.getElementById("meta-panel-pixels").hidden) return;
+  iccInspection = {};
+  void inspectPixelDetails("color");
 }
 
 function inspectionControls(mode) {
@@ -1345,7 +1363,7 @@ async function inspectPixelDetails(mode) {
   const generation = ++pixelInspectionGeneration[mode];
   const isCurrent = () => state.currentImage === item && generation === pixelInspectionGeneration[mode];
   const {status,canvas,frame,zoomBtn} = inspectionControls(mode);
-  status.textContent = "Inspecting image…";
+  status.textContent = mode === "color" ? "Reading embedded ICC profile and comparing colors…" : "Inspecting image…";
   canvas.hidden = true;
   frame?.classList.add("hidden");
   zoomBtn?.classList.add("hidden");
@@ -1374,10 +1392,19 @@ async function inspectPixelDetails(mode) {
     } else {
       const result = await new Promise((resolve, reject) => {
         const worker = new Worker(new URL("./icc-profile.worker.js", import.meta.url), { type: "module" });
-        const timeout = setTimeout(() => { worker.terminate(); reject(new Error("ICC comparison timed out.")); }, 300000);
-        worker.onmessage = ({ data }) => { clearTimeout(timeout); worker.terminate(); data.error ? reject(new Error(data.error)) : resolve(data); };
-        worker.onerror = (event) => { clearTimeout(timeout); worker.terminate(); reject(new Error(event.message || "ICC comparison failed.")); };
-        worker.postMessage(item.file);
+        const job = iccInspection;
+        const finish = (error, data) => {
+          clearTimeout(timeout);
+          worker.terminate();
+          job.cancel = null;
+          if (error) reject(error);
+          else resolve(data);
+        };
+        const timeout = setTimeout(() => finish(new Error("ICC comparison timed out.")), 300000);
+        job.cancel = () => finish(new DOMException("Target changed", "AbortError"));
+        worker.onmessage = ({data}) => finish(data.error ? new Error(data.error) : null, data);
+        worker.onerror = event => finish(new Error(event.message || "ICC comparison failed."));
+        try { worker.postMessage(item.file); } catch (error) { finish(error); }
       });
       if (!isCurrent()) return;
       canvas.width = result.width; canvas.height = result.height;
@@ -1395,7 +1422,6 @@ async function inspectPixelDetails(mode) {
   }
 }
 document.getElementById("hidden-pixels-button").addEventListener("click", () => void inspectPixelDetails("hidden"));
-document.getElementById("color-profile-button").addEventListener("click", () => void inspectPixelDetails("color"));
 for (const mode of ["hidden","color"]) {
   const {canvas,status,zoomBtn} = inspectionControls(mode);
   function openInspection() {
@@ -2018,17 +2044,6 @@ function initClientToolControls() {
 // ---------------------------------------------------------------------------
 
 function initSearchFilters() {
-  const exifSearch = document.getElementById("exif-search-input");
-  if (exifSearch) {
-    exifSearch.addEventListener("input", (e) => {
-      const q = e.target.value.toLowerCase().trim();
-      for (let i = 0; i < rawMetadataSearchIndex.length; i++) {
-        const [row, text] = rawMetadataSearchIndex[i];
-        row.style.display = !q || text.includes(q) ? "" : "none";
-      }
-    });
-  }
-
   const stringsSearch = document.getElementById("strings-search-input");
   if (stringsSearch) {
     stringsSearch.addEventListener("input", () => {
@@ -3070,53 +3085,87 @@ function renderJpegDetails(jpeg, meta = null) {
 }
 
 function renderRawMetadataTable(rawTags) {
-  const rawContainer = document.getElementById("raw-metadata-tbody");
-  if (!rawContainer) return;
+  const container = document.getElementById("metadata-sources");
+  const count = document.getElementById("exif-tag-count");
+  const search = document.getElementById("exif-search-input");
+  container.replaceChildren();
+  const groups = metadataGroups(rawTags).map(({title,info,entries}) => {
+    const section = document.createElement("section");
+    section.className = "panel-card";
+    section.innerHTML = `
+      <div class="panel-toolbar mb-3">
+        <h4 class="panel-heading"></h4>
+        <span class="count-pill"></span>
+      </div>
+      <div class="table-scroll-box" tabindex="0" role="region">
+        <table class="data-table table-fixed"><tbody></tbody></table>
+      </div>`;
+    section.querySelector("h4").append(title, outputInfo(title,info));
+    section.querySelector('[role="region"]').setAttribute("aria-label",title + " tags");
+    const body = section.querySelector("tbody");
+    const rows = entries.map(([path,value]) => {
+      const row = body.insertRow();
+      row.className = "text-xs font-mono";
+      const name = document.createElement("th");
+      name.scope = "row";
+      name.className = "text-zinc-400 font-medium w-2/5 break-all";
+      name.textContent = path;
+      row.append(name);
+      const cell = row.insertCell();
+      cell.className = "text-zinc-200 break-all";
+      cell.textContent = value;
+      return {row, text:(path + " " + value).toLowerCase()};
+    });
+    container.append(section);
+    return {section, rows, title:title.toLowerCase(), badge:section.querySelector(".count-pill")};
+  });
 
-  const entries = Object.entries(rawTags);
-  const countEl = document.getElementById("exif-tag-count");
-  if (countEl) countEl.textContent = `${entries.length} tag${entries.length === 1 ? "" : "s"}`;
+  search.oninput = () => {
+    const query = search.value.trim().toLowerCase();
+    let total = 0, visible = 0;
+    for (const {section, rows, title, badge} of groups) {
+      const sourceMatch = title.includes(query);
+      let matches = 0;
+      for (const {row,text} of rows) {
+        row.hidden = !sourceMatch && !text.includes(query);
+        if (!row.hidden) matches++;
+      }
+      section.hidden = matches === 0;
+      badge.textContent = matches + (matches === 1 ? " tag" : " tags");
+      total += rows.length;
+      visible += matches;
+    }
+    count.textContent = !total ? "No metadata tags found" : !visible ? "No matching tags"
+      : (query ? visible + " of " : "") + total + (total === 1 ? " tag" : " tags");
+  };
+  search.oninput();
+}
 
-  const searchKeys = new Array(entries.length);
-  const rowsHtml = new Array(entries.length);
-  for (let i = 0; i < entries.length; i++) {
-    const [k, v] = entries[i];
-    const strVal = typeof v === "object" ? JSON.stringify(v) : String(v);
-    searchKeys[i] = `${k} ${strVal}`.toLowerCase();
-    rowsHtml[i] = `<tr class="text-xs font-mono"><td class="text-zinc-400 font-medium w-1/3">${escapeHtml(k)}</td><td class="text-zinc-200 break-all">${escapeHtml(strVal)}</td></tr>`;
+function clearGPSMap() {
+  document.getElementById("gps-card").hidden = true;
+  document.getElementById("leaflet-map").replaceChildren();
+  document.getElementById("gps-open").removeAttribute("href");
+  document.getElementById("gps-coordinates").textContent = "";
+}
+
+document.getElementById("gps-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(document.getElementById("gps-coordinates").textContent);
+    showToast("GPS coordinates copied.", "success", 2000);
+  } catch {
+    showToast("Could not copy GPS coordinates.", "warning");
   }
-  rawContainer.innerHTML = rowsHtml.join("");
-  const children = rawContainer.children;
-  rawMetadataSearchIndex = Array.from({ length: children.length }, (_, i) => [children[i], searchKeys[i]]);
-}
-
-function clearGPSMap(message = "") {
-  const mapContainer = document.getElementById("leaflet-map");
-  if (!mapContainer) return;
-  mapContainer.classList.remove("has-map");
-  mapContainer.replaceChildren();
-  if (!message) return;
-  const note = document.createElement("span");
-  note.className = "text-zinc-500 font-mono text-xs";
-  note.textContent = message;
-  mapContainer.append(note);
-}
+});
 
 function renderGPSMap(gpsData, forceEmbed = false) {
-  const preview = openStreetMapUrls(gpsData || state.currentImage?.inspection?.metadata?.gps);
-  if (!preview) {
-    clearGPSMap("GPS coordinates are unavailable or out of range.");
-    return;
-  }
+  const preview = openStreetMapUrls(gpsData);
+  if (!preview) return clearGPSMap();
 
-  const mapContainer = document.getElementById("leaflet-map");
-  if (!mapContainer) return;
-
-  mapContainer.classList.add("has-map");
-  mapContainer.replaceChildren();
-
-  const stage = document.createElement("div");
-  stage.className = "gps-map-stage";
+  const stage = document.getElementById("leaflet-map");
+  stage.replaceChildren();
+  document.getElementById("gps-open").href = preview.externalUrl;
+  document.getElementById("gps-coordinates").textContent = preview.formatted;
+  document.getElementById("gps-card").hidden = false;
 
   if (!forceEmbed && typeof navigator !== "undefined" && navigator.onLine === false) {
     const offline = document.createElement("div");
@@ -3125,7 +3174,7 @@ function renderGPSMap(gpsData, forceEmbed = false) {
     text.textContent = "Offline — OpenStreetMap preview needs network access.";
     const retryBtn = document.createElement("button");
     retryBtn.type = "button";
-    retryBtn.className = "inline-copy-btn";
+    retryBtn.className = "view-btn";
     retryBtn.textContent = "Load preview";
     retryBtn.addEventListener("click", () => renderGPSMap(preview, true));
     offline.append(text, retryBtn);
@@ -3140,44 +3189,6 @@ function renderGPSMap(gpsData, forceEmbed = false) {
     iframe.src = preview.embedUrl;
     stage.append(iframe);
   }
-
-  const footer = document.createElement("div");
-  footer.className = "gps-map-footer";
-
-  const coordGroup = document.createElement("div");
-  coordGroup.className = "gps-coord-group";
-  const badge = document.createElement("span");
-  badge.className = "gps-coord-badge";
-  badge.textContent = "GPS";
-  const coordValue = document.createElement("code");
-  coordValue.className = "gps-coord-value";
-  coordValue.textContent = preview.formatted;
-  coordGroup.append(badge, coordValue);
-
-  const actions = document.createElement("div");
-  actions.className = "gps-map-actions";
-  const copyBtn = document.createElement("button");
-  copyBtn.type = "button";
-  copyBtn.className = "inline-copy-btn";
-  copyBtn.textContent = "Copy";
-  copyBtn.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(preview.formatted);
-      showToast("GPS coordinates copied.", "success", 2000);
-    } catch {
-      showToast("Could not copy GPS coordinates.", "warning");
-    }
-  });
-  const extLink = document.createElement("a");
-  extLink.className = "gps-ext-link";
-  extLink.href = preview.externalUrl;
-  extLink.target = "_blank";
-  extLink.rel = "noopener noreferrer";
-  extLink.textContent = "Open in OpenStreetMap";
-  actions.append(copyBtn, extLink);
-
-  footer.append(coordGroup, actions);
-  mapContainer.append(stage, footer);
 }
 
 function renderFileDigests(hashes = {}) {
