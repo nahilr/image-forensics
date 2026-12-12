@@ -6,11 +6,35 @@ const preferences = new Map();
 // Gallery cards may be recreated as other workers finish. Retain the focus
 // point for the current target only, never in persistent storage.
 const centers = new Map();
-export function resetInspectionCenters() {
+let targetId = null;
+let zoom = 0; // Fit is recalculated for each viewport.
+
+function layoutVisibleViews() {
+  for (const root of document.querySelectorAll(".inspection-view")) {
+    if (root.clientWidth) byRoot.get(root)?.layout();
+  }
+}
+
+export function setInspectionTarget(id) {
+  targetId = id;
+  zoom = id ? readZoom(id) : 0;
   centers.clear();
+  for (const root of document.querySelectorAll(".inspection-view")) {
+    const view = byRoot.get(root);
+    if (view) view.cx = view.cy = 0.5;
+  }
+  layoutVisibleViews();
+}
+
+export function clearInspectionTargets(images) {
+  setInspectionTarget(null);
+  preferences.clear();
+  for (const { id } of images) {
+    try { localStorage.removeItem(prefix + id); } catch { /* Storage may be blocked. */ }
+  }
 }
 const clamp = (n, low, high) => Math.max(low, Math.min(high,n));
-const prefix = "studio.zoom.";
+const prefix = "studio.zoom.image.";
 
 function readZoom(key) {
   if (preferences.has(key)) return preferences.get(key);
@@ -30,7 +54,6 @@ class InspectionView {
   constructor(media,key) {
     this.media = media;
     this.key = key;
-    this.zoom = readZoom(key);
     [this.cx,this.cy] = centers.get(key) ?? [0.5,0.5];
     const host = media.closest(".evidence-card-preview, .canvas-wrapper") || media;
     const root = this.root = document.createElement("div");
@@ -174,7 +197,7 @@ class InspectionView {
     }
     if (!this.tools.isConnected) this.activate();
     this.fit = Math.min(pw/w,ph/h,64);
-    this.scale = this.zoom || this.fit;
+    this.scale = zoom || this.fit;
     this.width = w*this.scale;
     this.height = h*this.scale;
     const origin = (size,space,center) => size <= space ? (space-size)/2 : clamp(space/2-center*size,space-size,0);
@@ -187,8 +210,8 @@ class InspectionView {
     frame.classList.toggle("pixelated",this.scale > 1);
     port.classList.toggle("can-pan",this.width > pw+0.01 || this.height > ph+0.01);
     this.scaleText.textContent = Number((this.scale*100).toFixed(1))+"%";
-    this.tools.querySelector('[data-view="actual"]').setAttribute("aria-pressed",String(this.zoom === 1));
-    this.tools.querySelector('[data-view="fit"]').setAttribute("aria-pressed",String(!this.zoom));
+    this.tools.querySelector('[data-view="actual"]').setAttribute("aria-pressed",String(zoom === 1));
+    this.tools.querySelector('[data-view="fit"]').setAttribute("aria-pressed",String(!zoom));
     this.tools.querySelector('[data-view="in"]').disabled = this.scale >= 64;
     this.tools.querySelector('[data-view="out"]').disabled = this.scale <= Math.min(this.fit,0.01);
     this.slider?.layout();
@@ -202,10 +225,12 @@ class InspectionView {
     const ratio = next/this.scale;
     this.cx = next ? (px-this.x+(this.port.clientWidth/2-px)/ratio)/this.width : 0.5;
     this.cy = next ? (py-this.y+(this.port.clientHeight/2-py)/ratio)/this.height : 0.5;
-    this.zoom = next;
-    preferences.set(this.key,next);
-    try { localStorage.setItem(prefix+this.key,String(next)); } catch { /* session only */ }
-    this.layout();
+    zoom = next;
+    if (targetId) {
+      preferences.set(targetId,next);
+      try { localStorage.setItem(prefix+targetId,String(next)); } catch { /* session only */ }
+    }
+    layoutVisibleViews();
   }
 
   pan(dx,dy) {

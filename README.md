@@ -19,7 +19,7 @@ Every result is descriptive. The application reports measurements and candidate 
 
 ## Inspecting images
 
-Run controls sit beside the tool title. Use the right side of the header for **− / +**, **Fit**, **1:1**, **Lens** and **Compare** where available. With **Lens** active, select **2×, 4×, 8× or 16×** relative to the displayed image. The default is 4×. The controls follow the focused or hovered preview. Zoom is remembered per tool or output in this browser. Only the numeric zoom preference is stored by the viewer.
+Run controls sit beside the tool title. Use the right side of the header for **− / +**, **Fit**, **1:1**, **Lens** and **Compare** where available. With **Lens** active, select **2×, 4×, 8× or 16×** relative to the displayed image. The default is 4×. The controls follow the focused or hovered preview. Each working image remembers its zoom across tools, evidence previews and reloads. Fit adapts to each viewport. Clearing the case removes its saved zoom settings.
 
 Drag a zoomed image to pan, or hold Alt and scroll to zoom around the pointer. With the viewport focused, use **+ / −**, **0** for Fit, **1** for actual pixels and the arrow keys to pan. Compare overlays the original on the left and the analysis on the right without changing the viewport. Drag the divider or focus it and use arrow keys to adjust the split. Fit and zoom affect display only.
 

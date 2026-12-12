@@ -111,6 +111,22 @@ try {
       await switchTool("noise");
       await noise.locator(".inspection-scale").filter({hasText:scale}).waitFor();
       assert.equal((await frame.boundingBox()).width,before.width);
+      await switchTool("luminance");
+      await page.locator("#tab-luminance .inspection-scale").filter({hasText:scale}).waitFor();
+      await page.locator('#tab-luminance [data-view="actual"]').click();
+      await switchTool("noise");
+      await noise.locator('[data-view="actual"][aria-pressed="true"]').waitFor();
+      const second = fileURLToPath(new URL("../tests/fixtures/steghide/small-steg.bmp", import.meta.url));
+      await page.setInputFiles("#file-input", second);
+      await page.waitForFunction(() => document.getElementById("steg-name").textContent === "small-steg.bmp");
+      await switchTool("noise");
+      await noise.locator('[data-view="fit"][aria-pressed="true"]').waitFor();
+      await noise.locator('[data-view="actual"]').click();
+      await noise.locator('[data-view="in"]').click();
+      await page.locator(".ribbon-card").filter({hasText:"default.jpg"}).click();
+      await noise.locator('[data-view="actual"][aria-pressed="true"]').waitFor();
+      await page.locator(".ribbon-card").filter({hasText:"small-steg.bmp"}).click();
+      await noise.locator(".inspection-scale").filter({hasText:"150%"}).waitFor();
       assert.deepEqual(errors,[]);
       console.log(engine,"pan and persisted zoom passed");
     } finally {

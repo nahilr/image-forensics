@@ -1,7 +1,7 @@
 import {initSteg, selectStegTarget} from "./steg-view.js";
 import { cloneSettings } from "./clone-settings.js";
 import { ForensicCanvasEngine, hasTransparency, pixelLuma, blendPixels, renderThumbnailProofOverlay } from "./forensic_canvas.js";
-import { inspectionView, resetInspectionCenters } from "./inspection-view.js";
+import { inspectionView, setInspectionTarget, clearInspectionTargets } from "./inspection-view.js";
 import { ComparisonSlider } from "./slider.js";
 import { inspectLocalFile } from "./local-inspector.js";
 import { metadataGroups } from "./metadata-sources.js";
@@ -1026,8 +1026,8 @@ function initClearLocalCase() {
         for (const entry of Object.values(results)) releaseEvidence(entry);
       }
       state.caseResults.clear();
+      clearInspectionTargets(state.sessionImages);
       state.sessionImages = [];
-      resetInspectionCenters();
       state.currentImage = null;
       resetPixelInspections();
       selectStegTarget(null);
@@ -1061,7 +1061,7 @@ function selectSessionImage(item) {
   cancelAnalysis();
   closeLightbox();
   for (const tool of state.comparingTools) setToolComparison(tool, null);
-  resetInspectionCenters();
+  setInspectionTarget(item.id);
   state.currentImage = item;
   selectStegTarget(item);
   clearPcaPreview();
