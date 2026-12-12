@@ -10,11 +10,13 @@ flowchart LR
     UI["Main thread UI<br/>app.js + canvases"]
     IW["Inspector worker<br/>bytes, metadata, hashes"]
     AW["Analysis worker<br/>pixels, statistics, maps"]
+    GW["JPEG ghost workers<br/>independent grid offsets"]
     KW["Keypoint worker<br/>OpenCV.js ORB"]
     DB[("IndexedDB<br/>case + images")]
     SW["Service worker<br/>offline cache"]
     UI --> IW
     UI --> AW
+    AW -. optional .-> GW
     UI --> KW
     UI <--> DB
     SW -. precaches .-> UI
@@ -34,6 +36,7 @@ There is no API, database, queue, or account service. Cloudflare only serves the
 | Inspector facade | `src/static/js/local-inspector.js` | Starts the inspector worker and forwards progress. | Main thread |
 | Inspector worker | `src/static/js/local-inspector.worker.js` | Format detection, JPEG/PNG/WebP structure, metadata extraction, strings, digests. | Dedicated worker |
 | Analysis worker | `src/static/js/local-analysis.worker.js` | ELA, statistics, FFT, PCA, block grid, JPEG ghost, LSB, copy-move, residuals, shadow and solar. | Dedicated worker |
+| JPEG ghost sweep | `src/static/js/jpeg-ghost.js`, `jpeg-ghost.worker.js` | Tests all 64 grid offsets at native resolution. | Analysis worker or up to four nested workers |
 | [Steganography](steganography.md) | `src/static/js/steg.worker.js` | On-demand original-byte scan, native sample analysis, extraction and SHA-256. | Dedicated worker per action |
 | Keypoint worker | `src/static/js/local-keypoint.worker.js` | ORB detection, pairwise descriptor matching, affine/homography models. | Dedicated worker |
 | Analysis orchestration | `src/static/js/local-mode.js` | Maps tools to workers, turns metrics into findings and review flags, builds reports. | Main thread |
@@ -42,6 +45,10 @@ There is no API, database, queue, or account service. Cloudflare only serves the
 | Image viewport | `src/static/js/inspection-view.js` | Shared header controls, zoom memory, pan, lens and image geometry. | Main thread |
 | Slider | `src/static/js/slider.js` | Clips the original and live output within the same frame. No canvas re-encoding on slider updates. | Main thread |
 | Service worker generator | `scripts/write-service-worker.mjs` | Builds `dist/sw.js` with a content-derived cache revision. | Build step |
+
+The JPEG ghost sweep assigns whole grid offsets to workers. Each worker receives the same opaque RGBA samples from one native JPEG decode. It processes its quality levels in order and retains its largest cluster. Equal-sized clusters are resolved by the earliest row-major grid offset, regardless of completion order. If a nested worker fails, the analysis worker discards partial results and repeats the entire sweep locally.
+
+The worker count leaves one logical CPU free and caps concurrency at four. The estimate allows 32 bytes per pixel per worker and a combined budget of 32 MiB on devices reporting up to 2 GiB of memory, 160 MiB at 8 GiB or more, and 96 MiB otherwise. These estimates guide scheduling, not total browser memory usage. Images below 65,536 pixels, large images that cannot fit two workers in the budget, and devices without available concurrency use the serial path.
 
 Workers are created per run and terminated when the run completes, fails, or is aborted. OpenCV.js is only loaded by the keypoint worker, so ordinary inspection does not pay its startup cost.
 

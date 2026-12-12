@@ -1,3 +1,5 @@
+import GhostWorker from "./jpeg-ghost.worker.js?worker";
+import { ghostLaneCount, scanGhostLane, strongestGhost } from "./jpeg-ghost.js";
 import { readBaselineCoefficients } from "./jpeg-coefficients.js";
 import { jpegWithoutExif, readHiddenPng } from "./hidden-pixels.js";
 import { cloneSettings } from "./clone-settings.js";
@@ -1063,27 +1065,12 @@ async function generateJpegGhost(image, sourceQuality, onProgress = () => {}) {
     .filter((quality) => quality < sourceQuality);
   levels.push(sourceQuality);
   const size = 16;
-  const shifted = new OffscreenCanvas(1, 1);
-  const shiftedContext = shifted.getContext("2d");
-  const recompressed = new OffscreenCanvas(1, 1);
-  const decodeContext = recompressed.getContext("2d", { willReadFrequently: true });
-  const testedOffsets = [];
-  let largest = null;
-  let measuredBlocks = 0;
-
-  for (let y = 0; y < 8; y++) {
-    for (let x = 0; x < 8; x++) {
-      const phaseWidth = width - x, phaseHeight = height - y;
-      const columns = Math.floor(phaseWidth / size), rows = Math.floor(phaseHeight / size);
-      shifted.width = recompressed.width = phaseWidth;
-      shifted.height = recompressed.height = phaseHeight;
-      shiftedContext.drawImage(canvas, -x, -y);
-      const phase = await ghostPhase({ shifted, decodeContext, data, width, x, y, columns, rows, size, levels, sourceQuality, onProgress });
-      testedOffsets.push([x, y]);
-      measuredBlocks += columns * rows;
-      if (phase && (!largest || phase.region.length > largest.region.length)) largest = { ...phase, x, y, columns };
-    }
-  }
+  const testedOffsets = Array.from({ length: 64 }, (_, i) => [i % 8, Math.floor(i / 8)]);
+  const measuredBlocks = testedOffsets.reduce((sum, [x, y]) =>
+    sum + Math.floor((width - x) / size) * Math.floor((height - y) / size), 0);
+  const params = { data, width, height, levels, sourceQuality, size };
+  const count = ghostLaneCount(width * height, globalThis.navigator);
+  const largest = await runGhostScan(canvas, params, count, onProgress);
 
   const suggested = (largest?.region.length || 0) >= 8;
   let blob = null;
@@ -1112,82 +1099,34 @@ async function generateJpegGhost(image, sourceQuality, onProgress = () => {}) {
   };
 }
 
-async function ghostPhase({ shifted, decodeContext, data, width, x, y, columns, rows, size, levels, sourceQuality, onProgress }) {
-  const blocks = columns * rows;
-  const errors = Array.from({ length: 3 }, () => new Float64Array(blocks));
-  const dips = new Uint8Array(blocks);
-  const depths = new Float64Array(blocks).fill(0.18);
-  const rowBlockErr = new Float64Array(columns);
-  const invBlockDenom = 1 / (3 * size * size);
-
-  for (let li = 0; li < levels.length; li++) {
-    const blob = await shifted.convertToBlob({ type: "image/jpeg", quality: levels[li] / 100 });
-    if (blob.type !== "image/jpeg") throw new Error("The browser did not produce a JPEG for the quality sweep.");
-    const bitmap = await createImageBitmap(blob);
+async function runGhostScan(canvas, params, count, onProgress) {
+  if (count > 1 && typeof Worker === "function") {
+    const workers = [];
     try {
-      decodeContext.drawImage(bitmap, 0, 0);
+      const lanes = Array.from({ length: count }, (_, lane) => new Promise((resolve, reject) => {
+        const worker = new GhostWorker();
+        workers.push(worker);
+        worker.onerror = (event) => {
+          event.preventDefault();
+          reject(event);
+        };
+        worker.onmessageerror = reject;
+        worker.onmessage = ({ data }) => {
+          if (data.progress) onProgress();
+          else if (data.error) reject(new Error(data.error));
+          else resolve(data.largest);
+        };
+        worker.postMessage({ ...params, lane, count });
+      }));
+      return (await Promise.all(lanes)).reduce(strongestGhost, null);
+    } catch {
+      // Nested workers can be blocked by browser policy. Discard partial
+      // candidates and retry the complete scan on the analysis worker.
     } finally {
-      bitmap.close();
-    }
-    const pixels = decodeContext.getImageData(0, 0, columns * size, rows * size).data;
-    const current = errors[li % 3];
-    for (let by = 0; by < rows; by++) {
-      rowBlockErr.fill(0);
-      for (let dy = 0; dy < size; dy++) {
-        const row = by * size + dy;
-        let original = ((row + y) * width + x) * 4;
-        let encoded = row * columns * size * 4;
-        for (let bx = 0; bx < columns; bx++) {
-          let error = 0;
-          for (let dx = 0; dx < size; dx++, original += 4, encoded += 4) {
-            const dr = data[original] - pixels[encoded];
-            const dg = data[original + 1] - pixels[encoded + 1];
-            const db = data[original + 2] - pixels[encoded + 2];
-            error += dr * dr + dg * dg + db * db;
-          }
-          rowBlockErr[bx] += error;
-        }
-      }
-      for (let bx = 0; bx < columns; bx++) current[by * columns + bx] = rowBlockErr[bx] * invBlockDenom;
-    }
-    onProgress();
-
-    // Compare a quality only once both of its neighbors are available.
-    if (li < 2 || levels[li - 1] > sourceQuality - 10) continue;
-    const before = errors[(li - 2) % 3], middle = errors[(li - 1) % 3];
-    for (let block = 0; block < blocks; block++) {
-      const nearby = Math.min(before[block], current[block]);
-      if (nearby < 0.5) continue;
-      const depth = (nearby - middle[block]) / nearby;
-      if (depth <= depths[block]) continue;
-      depths[block] = depth;
-      dips[block] = levels[li - 1];
+      for (const worker of workers) worker.terminate();
     }
   }
-
-  // Components are kept separate across both quality settings and grid phases.
-  const visited = new Uint8Array(blocks);
-  const queue = new Uint32Array(blocks);
-  let largest = null;
-  for (let block = 0; block < blocks; block++) {
-    const quality = dips[block];
-    if (!quality || visited[block]) continue;
-    queue[0] = block;
-    visited[block] = 1;
-    let tail = 1;
-    for (let head = 0; head < tail; head++) {
-      const at = queue[head], col = at % columns;
-      const neighbors = [col ? at - 1 : -1, col + 1 < columns ? at + 1 : -1,
-        at >= columns ? at - columns : -1, at + columns < blocks ? at + columns : -1];
-      for (const index of neighbors) {
-        if (index < 0 || visited[index] || dips[index] !== quality) continue;
-        visited[index] = 1;
-        queue[tail++] = index;
-      }
-    }
-    if (!largest || tail > largest.region.length) largest = { quality, region: queue.slice(0, tail) };
-  }
-  return largest;
+  return scanGhostLane({ ...params, canvas, lane: 0, count: 1 }, onProgress);
 }
 
 // ---------------------------------------------------------------------------
@@ -1606,14 +1545,14 @@ async function generateSpatialCopyMove(image, options) {
   };
 }
 
-async function generateDctAnalysis(file) {
+async function generateDctAnalysis(jpegBytes) {
   let width, height, bxCount, byCount, energies;
   // (0,1), (1,0), (1,1), (2,0), (0,2) in JPEG zigzag order.
   const bandCoords = [1, 2, 4, 3, 5];
   const bandHists = bandCoords.map(() => new Uint32Array(97));
   const bandNonZero = new Uint32Array(bandCoords.length);
   try {
-    readBaselineCoefficients(new Uint8Array(await file.arrayBuffer()), (block, quant, bx, by, w, h) => {
+    readBaselineCoefficients(jpegBytes, (block, quant, bx, by, w, h) => {
       if (!energies) {
         width = w;
         height = h;
@@ -1912,9 +1851,10 @@ self.addEventListener("message", async (event) => {
       const fftResult = await generate2DFftSpectrum(image);
       const pcaResult = await generatePcaNoise(image);
       image = null;
-      const native = jpeg ? await loadPixels(jpegWithoutExif(new Uint8Array(await file.arrayBuffer())), true) : null;
+      const jpegBytes = jpeg ? new Uint8Array(await file.arrayBuffer()) : null;
+      const native = jpeg ? await loadPixels(jpegWithoutExif(jpegBytes), true) : null;
       const bagResult = jpeg ? await generateBlockArtifactGrid(native) : unavailable("JPEG block grid analysis requires a JPEG source.");
-      const dctResult = jpeg ? await generateDctAnalysis(file) : unavailable("8×8 DCT periodicity analysis requires a JPEG source.");
+      const dctResult = jpeg ? await generateDctAnalysis(jpegBytes) : unavailable("8×8 DCT periodicity analysis requires a JPEG source.");
       const ghostResult = jpeg ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, () => self.postMessage({ id, type: "progress" })).catch((error) => unavailable(error.message)) : unavailable("JPEG ghost analysis requires a JPEG source.");
       const storedPng = truecolorPng ? await readHiddenPng(file, { storedSamples: true }) : null;
       const lsbResult = storedPng ? await generateLsbStego(storedPng) : unavailable("Stored RGB bit planes require an 8-bit truecolor PNG.");

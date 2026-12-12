@@ -1,6 +1,6 @@
 # Cross-browser JPEG checks
 
-The benchmark runs the application's inspector and analysis workers against the same repository JPEG fixture in Playwright Chromium, Firefox, and WebKit. It records the source hash, decoded dimensions, ELA measurements and display gain, the full JPEG quality curve, stored DCT results, ghost search coverage and candidate, and elapsed time. These measurements characterize one fixture. They do not establish detector accuracy or cross-browser agreement on other images.
+The benchmark runs the application's inspector and analysis workers against the same repository JPEG fixture in Playwright Chromium, Firefox, and WebKit. It records the source hash, decoded dimensions, ELA measurements and display gain, the full JPEG quality curve, stored DCT results, ghost search coverage and candidate, SHA-256 hashes of the statistical evidence PNGs, and elapsed time. Hashing runs after timing stops. Compare hashes within the same engine and version because PNG encoders may differ across browsers. These measurements characterize one fixture. They do not establish detector accuracy or cross-browser agreement on other images.
 
 Install the optional benchmark tools and run from the repository root:
 

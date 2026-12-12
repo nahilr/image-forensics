@@ -47,6 +47,15 @@ try {
               : key === "statistical" ? { dct: result.metrics.dct, ghost: result.metrics.ghost }
               : key === "ela" ? result.metrics : result.curve;
             checks[key] = { elapsed_ms: Math.round(performance.now() - start), measurement };
+            if (result.evidence_files) {
+              const hashes = {};
+              for (const { name, blob } of result.evidence_files) {
+                if (!blob) continue;
+                const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+                hashes[name] = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+              }
+              checks[key].evidence_sha256 = hashes;
+            }
           } catch (error) {
             checks[key] = { error: error.message };
           } finally {

@@ -144,7 +144,7 @@ test("copy-move keypoint footprint counts matched regions without counting the g
 
 test("DCT analysis reads stored coefficients from a baseline JPEG", async () => {
   const fixture = new URL("./fixtures/forensic-target.jpg", import.meta.url);
-  const result = await generateDctAnalysis(new Blob([readFileSync(fixture)]));
+  const result = await generateDctAnalysis(readFileSync(fixture));
   assert.equal(result.metrics.blocks_analyzed, 150 * 113);
   assert.equal(result.metrics.coefficient_source, "stored_quantized_ac");
 });
