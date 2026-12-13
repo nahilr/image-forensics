@@ -535,7 +535,8 @@ export function renderThumbnailProofOverlay(canvas, image, opacityPct = 50, mode
     return true;
   }
 
-  if (mode === "diff" && typeof ctx.getImageData === "function") {
+  if ((mode === "diff" || mode === "diff-raw") && typeof ctx.getImageData === "function") {
+    const gain = mode === "diff" ? 6 : 1;
     ctx.drawImage(image, width + 8, 0, width, height, 0, 0, width, height);
     const primaryData = ctx.getImageData(0, 0, width, height);
     ctx.clearRect(0, 0, width, height);
@@ -545,9 +546,9 @@ export function renderThumbnailProofOverlay(canvas, image, opacityPct = 50, mode
     const t = thumbData.data;
     const inv = 1 - alpha;
     for (let i = 0; i < p.length; i += 4) {
-      const dR = Math.min(255, Math.abs(t[i] - p[i]) * 6);
-      const dG = Math.min(255, Math.abs(t[i + 1] - p[i + 1]) * 6);
-      const dB = Math.min(255, Math.abs(t[i + 2] - p[i + 2]) * 6);
+      const dR = Math.min(255, Math.abs(t[i] - p[i]) * gain);
+      const dG = Math.min(255, Math.abs(t[i + 1] - p[i + 1]) * gain);
+      const dB = Math.min(255, Math.abs(t[i + 2] - p[i + 2]) * gain);
       p[i] = Math.round(p[i] * inv + dR * alpha);
       p[i + 1] = Math.round(p[i + 1] * inv + dG * alpha);
       p[i + 2] = Math.round(p[i + 2] * inv + dB * alpha);

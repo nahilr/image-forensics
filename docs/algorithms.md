@@ -93,7 +93,7 @@ When IFD1 contains a thumbnail, it is compared with the decoded primary image:
 3. Both images are drawn to the same canvas no larger than 256 px on the long side.
 4. Luminance correlation and mean absolute difference are computed over all pixels. Correlation is `null` when either variance is below 4 (low-contrast content).
 
-The viewer blends the aligned thumbnail over the primary image with adjustable opacity (`Blend overlay`), horizontal `Split wipe`, and 6× amplified `Diff ×6 overlay` modes, and also presents a separate `thumbnail_difference.png` RGB difference output. Alignment tests only rotations and mirroring; it does not compensate for cropping. A correlation below **0.75** raises the `thumbnail_difference` observation. Cropping, camera preview pipelines, and edited metadata can all lower it.
+The viewer offers `Blend overlay`, a horizontal `Split wipe`, and raw or 6× amplified RGB difference modes. Alignment tests only rotations and mirroring; it does not compensate for cropping. A correlation below **0.75** raises the `thumbnail_difference` observation. Cropping, camera preview pipelines, and edited metadata can all lower it.
 
 ## 3. Interactive pixel tools
 
@@ -164,8 +164,8 @@ The engine uses the full decoded dimensions. For JPEG and 8-bit truecolour PNG i
 
 ### 4.6 LSB pairs-of-values
 
-- Requires an 8-bit truecolour PNG. The bit-plane test reads stored RGB directly from PNG scanlines, including samples beneath transparency, before browser color conversion or alpha premultiplication.
-- Renders the RGB least-significant bit planes (black/white).
+- Requires an 8-bit truecolour PNG. The pairs-of-values test reads stored RGB directly from opaque PNG scanlines before browser color conversion.
+- Blue-channel statistics appear under Steganography → Statistical indicators. RGB bit-plane rendering is available under Stored bit planes.
 - On the blue channel, for each pair `(2k, 2k+1)` with at least 10 samples:
   `χ² += (a − b)² / (a + b)`, `dof++`.
 - Reports `χ²/dof`, one-bit ratio over blue values, and its distance from 0.5.
@@ -255,14 +255,10 @@ This is reported as `repeated_features`; the code does not claim which copy, if 
 | File | Tool | Content |
 | --- | --- | --- |
 | `thumbnail_vs_primary.png` | Metadata | Embedded thumbnail beside the decoded primary image. |
-| `thumbnail_difference.png` | Metadata | Absolute RGB difference between thumbnail and primary image. |
-| `jpeg_recompression_difference.png` | ELA | Scaled absolute difference after re-encoding. |
 | `browser_2d_fft_spectrum.png` | Statistics | Shifted log-magnitude spectrum. |
-| `browser_pca_pc3.png` | Statistics | PC3 greyscale rendering. |
-| `browser_block_grid_map.png` | Statistics | Per-tile phase agreement overlay. |
-| `browser_dct_energy_map.png` | Statistics | 8×8 DCT AC coefficient energy heatmap. |
-| `browser_jpeg_ghost_map.png` | Statistics | Largest lower-quality ghost cluster. |
-| `browser_lsb_bitplane0.png` | Statistics | RGB LSB planes. |
+| `browser_block_grid_map.png` | JPEG compression analysis | Per-tile phase agreement overlay. |
+| `browser_dct_energy_map.png` | JPEG compression analysis | 8×8 DCT AC coefficient energy heatmap. |
+| `browser_jpeg_ghost_map.png` | JPEG compression analysis | Largest lower-quality ghost cluster. |
 | `spatial_copy_move_candidates.png` | Copy-move | Cluster overlay. |
 | `repeated_region_feature_matches.png` | Copy-move ORB | ORB affine inliers. |
 | `pairwise_orb_matches.png` | Pairwise | Side-by-side correspondences. |

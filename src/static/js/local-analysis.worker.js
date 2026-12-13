@@ -151,12 +151,10 @@ async function ela(file, metadata = {}) {
   recompressed.close();
   const changed = context.getImageData(0, 0, width, height).data;
   const count = width * height;
-  const values = new Uint16Array(count);
   const histogram = new Uint32Array(766);
   let total = 0;
   for (let i = 0, p = 0; p < count; i += 4, p++) {
     const sum = Math.abs(original[i] - changed[i]) + Math.abs(original[i + 1] - changed[i + 1]) + Math.abs(original[i + 2] - changed[i + 2]);
-    values[p] = sum;
     histogram[sum]++;
     total += sum;
   }
@@ -166,19 +164,7 @@ async function ela(file, metadata = {}) {
     cumulative += histogram[index];
     if (cumulative >= p95Rank) { p95 = index; break; }
   }
-  const scale = p95 > 0 ? 255 / p95 : 1 / 3;
-  const proof = context.createImageData(width, height);
-  const deltas = proof.data;
-  for (let p = 0, i = 0; p < count; p++, i += 4) {
-    let shade = Math.round(values[p] * scale);
-    if (shade > 255) shade = 255;
-    deltas[i] = shade; deltas[i + 1] = shade; deltas[i + 2] = shade; deltas[i + 3] = 255;
-  }
-  context.putImageData(proof, 0, 0);
-  return {
-    metrics: { ...metrics, mean_difference: total / (count * 3), p95_difference: p95 / 3, display_gain: scale * 3 },
-    evidence: await second.convertToBlob({ type: "image/png" }),
-  };
+  return { metrics: { ...metrics, mean_difference: total / (count * 3), p95_difference: p95 / 3 } };
 }
 
 function grayResidual(image) {
@@ -825,7 +811,7 @@ function generatePcaNoise(image, options = {}, cachedStats = null) {
   const n = width * height;
   const data = options.linearize ? (cachedStats?.linearData || linearizePixels(image.data)) : image.data;
   const stats = cachedStats?.stats || solvePcaStats(data, n);
-  const { eig, mr, mg, mb, varPct } = stats;
+  const { eig, mr, mg, mb } = stats;
 
   const [vr, vg, vb] = eig[Math.max(0, Math.min(2, (options.component || 3) - 1))].vector;
   const pc3Vals = new Float32Array(n);
@@ -914,13 +900,17 @@ function generatePcaNoise(image, options = {}, cachedStats = null) {
 
   return outCanvas.convertToBlob({ type: "image/png" }).then(blob => ({
     blob,
-    metrics: {
-      eigenvalues: eig.map(e => +Math.max(0, e.value).toFixed(2)),
-      variance_pct: varPct,
-      eigenvectors: eig.map(e => e.vector.map(v => +v.toFixed(4))),
-      mean_rgb: [mr, mg, mb].map(v => +v.toFixed(1)),
-    }
+    metrics: pcaMetrics(stats),
   }));
+}
+
+function pcaMetrics({ eig, varPct, mr, mg, mb }) {
+  return {
+    eigenvalues: eig.map(e => +Math.max(0, e.value).toFixed(2)),
+    variance_pct: varPct,
+    eigenvectors: eig.map(e => e.vector.map(v => +v.toFixed(4))),
+    mean_rgb: [mr, mg, mb].map(v => +v.toFixed(1)),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1138,35 +1128,20 @@ async function runGhostScan(canvas, params, count, onProgress) {
 // 5. LSB Bit-Plane Extraction & Chi-Square (χ²/dof) Stego Analysis
 // ---------------------------------------------------------------------------
 
-async function generateLsbStego(image) {
+function generateLsbStego(image) {
   const { data, width, height } = image;
   if (hasTransparency(data)) {
     return unavailable("Decoded pixels with transparency can change during canvas processing, so their original RGB bit planes are unavailable.");
   }
   const n = width * height;
-  const outCanvas = new OffscreenCanvas(width, height);
-  const ctx = outCanvas.getContext("2d");
-  const imgData = ctx.createImageData(width, height);
-  const px = imgData.data;
-
   const hist = new Uint32Array(256);
   let blueOnes = 0;
 
   for (let i = 0, o = 0; i < n; i++, o += 4) {
-    const rLsb = (data[o] & 1) * 255;
-    const gLsb = (data[o + 1] & 1) * 255;
-    const bLsb = (data[o + 2] & 1) * 255;
-
-    px[o] = rLsb;
-    px[o + 1] = gLsb;
-    px[o + 2] = bLsb;
-    px[o + 3] = 255;
-
     const bVal = data[o + 2];
     hist[bVal]++;
     blueOnes += bVal & 1;
   }
-  ctx.putImageData(imgData, 0, 0);
 
   // Conditional Pearson statistic for equal counts within adjacent blue values.
   let chi = 0, dof = 0;
@@ -1184,7 +1159,6 @@ async function generateLsbStego(image) {
   const lsbBias = Math.abs(lsbOneRatio - 0.5);
 
   return {
-    blob: await outCanvas.convertToBlob({ type: "image/png" }),
     metrics: {
       available: true,
       chi_per_dof: chiPerDof === null ? null : +chiPerDof.toFixed(3),
@@ -1779,8 +1753,6 @@ async function compareThumbnailWorker(file, thumbnailBlob) {
           best = {
             thumbnail: thumb,
             primary: mainEntry.main,
-            thumbImg,
-            primaryPixels: mainEntry.pixels,
             metrics: { ...metrics, rotation_degrees: angle, mirrored },
           };
         }
@@ -1792,21 +1764,7 @@ async function compareThumbnailWorker(file, thumbnailBlob) {
     const ctx = proof.getContext("2d");
     ctx.drawImage(best.thumbnail, 0, 0);
     ctx.drawImage(best.primary, width + 8, 0);
-    const tp = best.thumbImg.data;
-    const pp = best.primaryPixels;
-    for (let i = 0; i < tp.length; i += 4) {
-      tp[i] = Math.abs(tp[i] - pp[i]);
-      tp[i + 1] = Math.abs(tp[i + 1] - pp[i + 1]);
-      tp[i + 2] = Math.abs(tp[i + 2] - pp[i + 2]);
-      tp[i + 3] = 255;
-    }
-    const difference = new OffscreenCanvas(width, height);
-    difference.getContext("2d").putImageData(best.thumbImg, 0, 0);
-    const [blob, diffBlob] = await Promise.all([
-      proof.convertToBlob({ type: "image/png" }),
-      difference.convertToBlob({ type: "image/png" }),
-    ]);
-    return { metrics: best.metrics, blob, difference: diffBlob };
+    return { metrics: best.metrics, blob: await proof.convertToBlob({ type: "image/png" }) };
   } finally {
     thumbnail.close();
     primary.close();
@@ -1869,8 +1827,7 @@ self.addEventListener("message", async (event) => {
 
       startOutput("fft");
       finishOutput("fft", await generate2DFftSpectrum(image));
-      startOutput("pca");
-      finishOutput("pca", await generatePcaNoise(image));
+      metrics.pca = pcaMetrics(solvePcaStats(image.data, image.width * image.height));
       image = null;
 
       if (jpeg) startOutput("bag");
@@ -1891,10 +1848,10 @@ self.addEventListener("message", async (event) => {
       const ghost = jpeg ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, reportSweep).catch((error) => unavailable(error.message)) : unavailable("JPEG ghost analysis requires a JPEG source.");
       finishOutput("ghost", ghost, sample);
 
-      if (truecolorPng) startOutput("lsb");
       const storedPng = truecolorPng ? await readHiddenPng(file, { storedSamples: true }) : null;
       const lsbSample = storedPng ? nativeSampleMetrics({ ...storedPng, sourceWidth: storedPng.width, sourceHeight: storedPng.height }, metadata) : {};
-      finishOutput("lsb", storedPng ? await generateLsbStego(storedPng) : unavailable("Stored RGB bit planes require an 8-bit truecolor PNG."), lsbSample);
+      const lsb = storedPng ? generateLsbStego(storedPng) : unavailable("LSB statistics require an 8-bit truecolor PNG.");
+      metrics.lsb = { ...lsbSample, ...lsb.metrics };
       self.postMessage({ id, type: "result", metrics, evidence_files: files });
     } else if (key === "keypoint") {
       const image = await loadPixels(file);
@@ -1902,7 +1859,7 @@ self.addEventListener("message", async (event) => {
       self.postMessage({ id, type: "result", metrics: result.metrics, evidence: result.blob });
     } else if (key === "ela") {
       const result = await ela(file, metadata);
-      self.postMessage({ id, type: "result", metrics: result.metrics, evidence: result.evidence });
+      self.postMessage({ id, type: "result", metrics: result.metrics });
     } else if (key === "prnu") {
       const result = await prnu(file, references);
       self.postMessage({ id, type: "result", metrics: result.metrics, evidence: result.evidence });

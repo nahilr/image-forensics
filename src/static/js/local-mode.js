@@ -230,8 +230,6 @@ async function compareThumbnail(image, signal) {
           best = {
             thumbnail: thumb,
             primary: mainEntry.main,
-            thumbImg,
-            primaryPixels: mainEntry.pixels,
             metrics: { ...metrics, rotation_degrees: angle, mirrored },
           };
         }
@@ -243,21 +241,7 @@ async function compareThumbnail(image, signal) {
     const ctx = proof.getContext("2d");
     ctx.drawImage(best.thumbnail, 0, 0);
     ctx.drawImage(best.primary, width + 8, 0);
-    const tp = best.thumbImg.data;
-    const pp = best.primaryPixels;
-    for (let i = 0; i < tp.length; i += 4) {
-      tp[i] = Math.abs(tp[i] - pp[i]);
-      tp[i + 1] = Math.abs(tp[i + 1] - pp[i + 1]);
-      tp[i + 2] = Math.abs(tp[i + 2] - pp[i + 2]);
-      tp[i + 3] = 255;
-    }
-    const difference = new OffscreenCanvas(width, height);
-    difference.getContext("2d").putImageData(best.thumbImg, 0, 0);
-    const [blob, diffBlob] = await Promise.all([
-      proof.convertToBlob({ type: "image/png" }),
-      difference.convertToBlob({ type: "image/png" }),
-    ]);
-    return { metrics: best.metrics, blob, difference: diffBlob };
+    return { metrics: best.metrics, blob: await proof.convertToBlob({ type: "image/png" }) };
   } finally {
     thumbnail.close();
     primary?.close();
@@ -318,10 +302,6 @@ async function inspectMetadata(result, image, signal) {
             kind: "comparison",
             description: "Luminance correlation between the embedded preview and the decoded image. Cropping, camera previews and editing can all affect it.",
           },
-        ));
-        result.evidence_files.push(evidence(
-          "thumbnail_difference.png", comparison.difference, "Thumbnail and primary RGB difference",
-          false, "Metadata comparison", { kind: "difference", description: "Absolute RGB difference after resizing and orientation matching. Preview processing and cropping can cause differences." },
         ));
         if (correlation === null) {
           result.findings.push("Thumbnail correlation is undefined for this low-contrast content.");
@@ -406,17 +386,6 @@ function describeWorkerResult(result, output) {
     result.status = "unavailable";
     const reason = output.reason || m.reason || "This tool could not analyze the selected inputs.";
     result.findings.push(...(m.findings?.length ? m.findings : [reason]));
-    if (result.key === "ela") {
-      result.evidence_files.push(evidence(
-        "jpeg_recompression_difference.png", null, "JPEG recompression difference",
-        false, "Recompression",
-        {
-          kind: "difference",
-          description: "Pixel differences after a fresh JPEG encode. The browser encoder, image detail and scaling all affect the result.",
-          unavailableReason: reason,
-        },
-      ));
-    }
     return;
   }
   if (result.key === "ela") {
@@ -424,17 +393,7 @@ function describeWorkerResult(result, output) {
       `Browser JPEG recompression at Q${Math.round(m.jpeg_quality * 100)}. Mean RGB difference: ${m.mean_difference.toFixed(3)}. 95th percentile: ${m.p95_difference.toFixed(3)}.`,
       m.resampled ? `Recompression used a downscaled ${m.analyzed_width} × ${m.analyzed_height} px image.` : "Recompression used the decoded image dimensions."
     );
-    if (output.evidence) {
-      result.evidence_files.push(evidence(
-        "jpeg_recompression_difference.png", output.evidence, "JPEG recompression difference",
-        true, "Recompression",
-        {
-          kind: "difference",
-          description: "Magnified pixel differences after a fresh JPEG encode. The browser encoder, image detail and scaling all affect the result.",
-        },
-      ));
-    }
-    result.limitations.push("The browser encoder and image detail affect pixel differences. The display gain is set per image. A non-JPEG source is measured after conversion to JPEG.");
+    result.limitations.push("The browser encoder and image detail affect pixel differences. A non-JPEG source is measured after conversion to JPEG.");
   } else if (result.key === "statistical") {
     describeStatistics(result, output);
   } else if (result.key === "keypoint") {
@@ -559,7 +518,6 @@ export async function analyzeModule(key, image, references, signal, options, onO
       result.findings.push("Select an eligible reference image to run this tool.");
     } else {
       if (key === "keypoint") onOutput?.("spatial_copy_move_candidates.png");
-      if (key === "ela") onOutput?.("jpeg_recompression_difference.png");
       const output = await runWorker(key, image, references, signal, options, {}, (progress) => {
         if (progress.sweep) return onSweep?.(progress.sweep);
         if (!onOutput) return;

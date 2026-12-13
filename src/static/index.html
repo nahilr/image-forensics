@@ -117,7 +117,7 @@
         </div>
 
         <div class="nav-group">
-          <h2 class="nav-section-title">File &amp; structure</h2>
+          <h2 class="nav-section-title">File inspection</h2>
 
           <button class="nav-tab" data-target="tab-metadata">
             <span class="nav-tab-icon">
@@ -126,7 +126,7 @@
               </svg>
             </span>
             <span class="nav-tab-text">
-              <span class="nav-tab-label">Metadata &amp; structure</span>
+              <span class="nav-tab-label">Metadata</span>
               <span class="nav-tab-sub">EXIF, GPS, JPEG, C2PA</span>
             </span>
             <span id="badge-nav-metadata" class="nav-tab-badge hidden"></span>
@@ -146,7 +146,7 @@
         </div>
 
         <div class="nav-group">
-          <h2 class="nav-section-title">Pixel &amp; compression</h2>
+          <h2 class="nav-section-title">Pixel inspection</h2>
 
           <button class="nav-tab" data-target="tab-magnifier">
             <span class="nav-tab-icon">
@@ -196,6 +196,10 @@
             </span>
           </button>
 
+        </div>
+
+        <div class="nav-group">
+          <h2 class="nav-section-title">JPEG compression</h2>
           <button class="nav-tab" data-target="tab-ela">
             <span class="nav-tab-icon">
               <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
@@ -203,15 +207,28 @@
               </svg>
             </span>
             <span class="nav-tab-text">
-              <span class="nav-tab-label">Error level (ELA)</span>
-              <span class="nav-tab-sub">Recompression diffs</span>
+              <span class="nav-tab-label">Error level analysis</span>
+              <span class="nav-tab-sub">Interactive recompression differences</span>
             </span>
             <span id="badge-nav-ela" class="nav-tab-badge hidden"></span>
+          </button>
+
+          <button class="nav-tab" data-target="tab-jpeg">
+            <span class="nav-tab-icon">
+              <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
+              </svg>
+            </span>
+            <span class="nav-tab-text">
+              <span class="nav-tab-label">JPEG compression analysis</span>
+              <span class="nav-tab-sub">Block grid, DCT, and ghost sweep</span>
+            </span>
+            <span id="badge-nav-statistical" class="nav-tab-badge hidden"></span>
           </button>
         </div>
 
         <div class="nav-group">
-          <h2 id="nav-advanced-heading" class="nav-section-title">Single-image engines</h2>
+          <h2 id="nav-advanced-heading" class="nav-section-title">Image analysis</h2>
 
           <button class="nav-tab" data-target="tab-statistical">
             <span class="nav-tab-icon">
@@ -220,10 +237,9 @@
               </svg>
             </span>
             <span class="nav-tab-text">
-              <span class="nav-tab-label">Statistics &amp; 2D FFT</span>
-              <span class="nav-tab-sub">Spectrum, PCA, BAG, LSB</span>
+              <span class="nav-tab-label">Statistical analysis</span>
+              <span class="nav-tab-sub">Frequency spectrum and color PCA</span>
             </span>
-            <span id="badge-nav-statistical" class="nav-tab-badge hidden"></span>
           </button>
 
           <button class="nav-tab" data-target="tab-keypoint" data-analysis-mode="copy-move">
@@ -449,7 +465,7 @@
       <section id="tab-metadata" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
-            <h2 class="workspace-heading">Metadata & structure</h2>
+            <h2 class="workspace-heading">Metadata</h2>
             <button type="button" class="view-btn" data-run-module="metadata">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>
               Re-run
@@ -464,9 +480,10 @@
           <div class="studio-stage-scrollable space-y-4">
             <div class="subtabs-bar" id="metadata-tablist" aria-label="Metadata sections">
               <button type="button" class="subtab-btn" id="meta-tab-summary" aria-selected="true" aria-controls="meta-panel-summary">Summary &amp; GPS</button>
-              <button type="button" class="subtab-btn" id="meta-tab-structure" aria-selected="false" aria-controls="meta-panel-structure">Thumbnail &amp; JPEG</button>
-              <button type="button" class="subtab-btn" id="meta-tab-pixels" aria-selected="false" aria-controls="meta-panel-pixels">ICC profile</button>
-              <button type="button" class="subtab-btn" id="meta-tab-tags" aria-selected="false" aria-controls="meta-panel-tags">EXIF / XMP / IPTC</button>
+              <button type="button" class="subtab-btn" id="meta-tab-structure" aria-selected="false" aria-controls="meta-panel-structure">Embedded thumbnail</button>
+              <button type="button" class="subtab-btn" id="meta-tab-jpeg" aria-selected="false" aria-controls="meta-panel-jpeg">JPEG structure</button>
+              <button type="button" class="subtab-btn" id="meta-tab-pixels" aria-selected="false" aria-controls="meta-panel-pixels">Color profile (ICC)</button>
+              <button type="button" class="subtab-btn" id="meta-tab-tags" aria-selected="false" aria-controls="meta-panel-tags">Metadata tags</button>
               <button type="button" class="subtab-btn" id="meta-tab-c2pa" aria-selected="false" aria-controls="meta-panel-c2pa">C2PA credentials</button>
             </div>
 
@@ -523,9 +540,10 @@
               <div id="metadata-sources" class="mt-4 space-y-4"></div>
             </div>
 
-            <!-- Panel 3: Thumbnail & JPEG Structure -->
+            <!-- Embedded thumbnail -->
             <div role="tabpanel" id="meta-panel-structure" aria-labelledby="meta-tab-structure" hidden="until-found">
               <div class="space-y-4">
+                <p id="metadata-thumbnail-status" class="panel-card" role="status"></p>
                 <div id="metadata-proof-container" class="panel-card hidden">
                   <div class="panel-toolbar mb-4">
                     <h3 class="panel-heading">Embedded thumbnail vs decoded image</h3>
@@ -533,7 +551,8 @@
                       <select id="thumbnail-overlay-mode" class="select-input" aria-label="Thumbnail comparison mode">
                         <option value="blend">Blend overlay</option>
                         <option value="split">Split wipe</option>
-                        <option value="diff">Diff ×6 overlay</option>
+                        <option value="diff-raw">RGB difference</option>
+                        <option value="diff">RGB difference ×6</option>
                       </select>
                       <label class="inline-range-control">
                         <span id="thumbnail-opacity-label">Thumbnail opacity</span>
@@ -547,20 +566,23 @@
                       <div class="canvas-frame">
                         <canvas id="thumbnail-overlay" class="analysis-canvas" role="img" aria-label="Embedded thumbnail blended over the decoded image"></canvas>
                       </div>
-                      <p class="text-[11px] font-mono text-zinc-400">0% = decoded primary · 100% = embedded EXIF thumbnail</p>
+                      <p id="thumbnail-overlay-hint" class="text-[11px] font-mono text-zinc-400">0% = decoded primary · 100% = embedded EXIF thumbnail</p>
                     </div>
                     <div class="xl:col-span-7" id="tool-content-metadata">
-                      <div id="metadata-output-switcher" class="output-switcher hidden mb-3" role="tablist" focusgroup="tablist nomemory" aria-label="Thumbnail evidence filters"></div>
                       <div id="metadata-proof-gallery" class="evidence-groups"></div>
                     </div>
                   </div>
                 </div>
 
-                <section id="jpeg-details" class="panel-card hidden" aria-labelledby="jpeg-details-heading">
-                  <h3 id="jpeg-details-heading" class="panel-heading mb-3">JPEG structure and quantization tables</h3>
-                  <div id="jpeg-details-content" class="jpeg-details-grid"></div>
-                </section>
               </div>
+            </div>
+
+            <div role="tabpanel" id="meta-panel-jpeg" aria-labelledby="meta-tab-jpeg" hidden="until-found">
+              <p id="jpeg-details-empty" class="panel-card">JPEG structure is available for JPEG files with readable marker data.</p>
+              <section id="jpeg-details" class="panel-card hidden" aria-labelledby="jpeg-details-heading">
+                <h3 id="jpeg-details-heading" class="panel-heading mb-3">JPEG structure and quantization tables</h3>
+                <div id="jpeg-details-content" class="jpeg-details-grid"></div>
+              </section>
             </div>
 
             <!-- Panel 4: ICC Profile -->
@@ -608,10 +630,11 @@
           <div class="studio-stage-scrollable space-y-4 text-sm">
             <div class="subtabs-bar" id="steg-tablist" aria-label="Steganography sections">
               <button type="button" class="subtab-btn" id="steg-tab-overview" aria-selected="true" aria-controls="steg-panel-overview">Overview</button>
-              <button type="button" class="subtab-btn" id="steg-tab-planes" aria-selected="false" aria-controls="steg-panel-planes">Bit planes</button>
-              <button type="button" class="subtab-btn" id="steg-tab-stats" aria-selected="false" aria-controls="steg-panel-stats">Statistical</button>
-              <button type="button" class="subtab-btn" id="steg-tab-embedded" aria-selected="false" aria-controls="steg-panel-embedded">Embedded data</button>
-              <button type="button" class="subtab-btn" id="steg-tab-carrier" aria-selected="false" aria-controls="steg-panel-carrier">Steghide</button>
+              <button type="button" class="subtab-btn" id="steg-tab-planes" aria-selected="false" aria-controls="steg-panel-planes">Stored bit planes</button>
+              <button type="button" class="subtab-btn" id="steg-tab-hidden" aria-selected="false" aria-controls="steg-panel-hidden">Hidden pixels</button>
+              <button type="button" class="subtab-btn" id="steg-tab-stats" aria-selected="false" aria-controls="steg-panel-stats">Statistical indicators</button>
+              <button type="button" class="subtab-btn" id="steg-tab-embedded" aria-selected="false" aria-controls="steg-panel-embedded">Embedded data &amp; strings</button>
+              <button type="button" class="subtab-btn" id="steg-tab-carrier" aria-selected="false" aria-controls="steg-panel-carrier">Steghide extraction</button>
               <button type="button" class="subtab-btn" id="steg-tab-hex" aria-selected="false" aria-controls="steg-panel-hex">Hex viewer</button>
             </div>
             <p id="steg-prompt" class="panel-card">Choose <strong>Inspect original</strong> to scan this file locally. Hidden pixels and printable strings are available independently.</p>
@@ -641,6 +664,8 @@
                   </div>
                 </div>
               </section>
+            </div>
+            <div role="tabpanel" class="space-y-4" id="steg-panel-hidden" aria-labelledby="steg-tab-hidden" hidden="until-found">
               <section class="panel-card space-y-4" aria-labelledby="hidden-pixels-heading">
                 <div class="panel-toolbar">
                   <h3 id="hidden-pixels-heading" class="panel-heading">Hidden pixels</h3>
@@ -661,6 +686,7 @@
                 <p id="steg-no-stats">No supported stored samples or coefficients were available for this file.</p>
                 <div class="table-scroll-box"><table class="data-table"><tbody id="steg-stats"></tbody></table></div>
               </section>
+              <div id="outputs-lsb"></div>
             </div>
             <div role="tabpanel" class="space-y-4" id="steg-panel-embedded" aria-labelledby="steg-tab-embedded" hidden="until-found">
               <section class="panel-card space-y-3" data-steg-scan hidden>
@@ -1058,8 +1084,6 @@
 
         <div class="studio-body">
           <div class="studio-stage-scrollable space-y-4">
-            <div id="ela-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="ELA outputs"></div>
-
             <div id="tool-content-ela" class="w-full">
               <div id="ela-live-panel" class="studio-stage-card">
                 <div class="canvas-stage-inner flex-col gap-3">
@@ -1070,9 +1094,6 @@
                 </div>
               </div>
 
-              <div id="ela-evidence-proof" class="hidden">
-                <div id="ela-proof-gallery" class="evidence-groups"></div>
-              </div>
             </div>
 
           </div>
@@ -1083,7 +1104,7 @@
                 <label for="ela-display-mode" class="dock-label">Display mode</label>
                 <select id="ela-display-mode" class="select-input w-full mt-1">
                   <option value="ela">Difference (ELA)</option>
-                  <option value="ghost">Ghost heatmap (Blue = low error)</option>
+                  <option value="ghost">Error heatmap (blue = low error)</option>
                 </select>
               </div>
 
@@ -1127,11 +1148,47 @@
         </div>
       </section>
 
-      <!-- 8. STATISTICAL & 2D FFT (CENTER MEDIA + RIGHT CONTROLS, DESCRIPTION & OUTPUTS) -->
+      <section id="tab-jpeg" class="tab-content hidden studio-view">
+        <div class="studio-header">
+          <div class="studio-title-group">
+            <h2 class="workspace-heading">JPEG compression analysis</h2>
+            <button type="button" class="view-btn" data-run-module="statistical">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>
+              Re-run
+            </button>
+          </div>
+          <div class="inspection-actions">
+            <div class="inspection-slot"></div>
+            <button class="btn-toggle-compare" data-tool="jpeg" type="button" aria-pressed="false" disabled>
+              <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+              </svg>
+              <span>Compare</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="studio-body">
+          <div class="studio-stage-scrollable space-y-4">
+            <div id="jpeg-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="JPEG compression checks"></div>
+            <div id="tool-content-jpeg">
+              <div id="jpeg-evidence-gallery" class="evidence-groups"></div>
+            </div>
+          </div>
+          <aside class="studio-dock" aria-label="JPEG compression measurements">
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p id="jpeg-output-description" class="dock-description-text"></p>
+            </div>
+            <div id="outputs-jpeg" class="dock-outputs-mount"></div>
+          </aside>
+        </div>
+      </section>
+
       <section id="tab-statistical" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
-            <h2 class="workspace-heading">Statistics & 2D FFT</h2>
+            <h2 class="workspace-heading">Statistical analysis</h2>
             <button type="button" class="view-btn" data-run-module="statistical">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>
               Re-run
@@ -1150,7 +1207,7 @@
 
         <div class="studio-body">
           <div class="studio-stage-scrollable space-y-4">
-            <div id="statistical-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Statistical media filters"></div>
+            <div id="statistical-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Statistical analysis tools"></div>
 
             <div id="tool-content-statistical" class="w-full">
               <div id="statistical-evidence-gallery" class="evidence-groups">
@@ -1175,21 +1232,30 @@
 
           <aside class="studio-dock" aria-label="Statistical controls, description, and outputs">
             <div id="pca-controls-card" class="dock-card space-y-3 hidden">
-              <div class="dock-card-header"><span>Interactive PCA Lab</span></div>
+              <div class="dock-card-header"><span>Interactive PCA</span></div>
               <form id="pca-preview-form" class="space-y-3">
+                <div role="group" aria-labelledby="pca-presets-label">
+                  <div id="pca-presets-label" class="dock-label">Presets</div>
+                  <div class="mt-1 flex flex-wrap gap-1.5">
+                    <button type="button" class="view-btn" data-pca-component="3" data-pca-mode="projection" aria-pressed="true">PC3 Projection</button>
+                    <button type="button" class="view-btn" data-pca-component="2" data-pca-mode="projection" aria-pressed="false">PC2 Projection</button>
+                    <button type="button" class="view-btn" data-pca-component="1" data-pca-mode="distance" aria-pressed="false">PC1 Distance</button>
+                    <button type="button" class="view-btn" data-pca-component="1" data-pca-mode="projection" aria-pressed="false">PC1 Projection</button>
+                  </div>
+                </div>
                 <div>
                   <label for="pca-component" class="dock-label">Component</label>
                   <select id="pca-component" name="component" class="select-input mt-1">
-                    <option value="1" selected>PC1 (Dominant axis)</option>
+                    <option value="1">PC1 (Dominant axis)</option>
                     <option value="2">PC2 (Secondary axis)</option>
-                    <option value="3">PC3 (Residual axis)</option>
+                    <option value="3" selected>PC3 (Residual axis)</option>
                   </select>
                 </div>
                 <div>
                   <label for="pca-mode" class="dock-label">Mode</label>
                   <select id="pca-mode" name="mode" class="select-input mt-1">
-                    <option value="distance" selected>Distance (Color residual)</option>
-                    <option value="projection">Projection</option>
+                    <option value="distance">Distance (Color residual)</option>
+                    <option value="projection" selected>Projection</option>
                     <option value="difference">Difference</option>
                     <option value="component">Component</option>
                   </select>

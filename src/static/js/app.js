@@ -136,11 +136,11 @@ function initOutputInfo() {
     '#tab-level-sweep .workspace-heading': 'Stretches a selected range of brightness values. Abrupt edges or banding can reveal hidden detail, noise differences, or prior edits, though normal shadows and compression gradients also appear.',
     '#tab-luminance .workspace-heading': 'Maps local brightness slope directions to color to help check lighting angle consistency across similar surfaces or pasted cutouts. Shadows, specular highlights, and texture also change gradients, so cross-check with Noise and ELA.',
     '#tab-noise .workspace-heading': 'Isolates high-frequency grain via median residuals, Laplacian high-pass, local variance, or Y/Cb/Cr channel separation. Splices, airbrushing, and inpainting may look smoother or noisier than surrounding surfaces, but compare like with like: shadows, bokeh, and fine detail naturally vary.',
-    '#tab-ela .workspace-heading': 'Recompresses the image at a chosen JPEG quality and measures pixel differences. Unedited areas saved once tend to settle evenly across similar textures; regions with a different compression history may stand out. Use the Ghost Heatmap and Quality Curve to check error minima, and watch for sharp edges, highlights, dark shadows, chroma rainbowing, and social-media re-encoding.',
+    '#tab-ela .workspace-heading': 'Recompresses the image at a chosen JPEG quality and measures pixel differences. Unedited areas saved once tend to settle evenly across similar textures; regions with a different compression history may stand out. Use the error heatmap and quality curve to check error minima, and watch for sharp edges, highlights, dark shadows, chroma rainbowing, and social-media re-encoding.',
     '#keypoint-main-title': 'Scans for cloned regions via exact 8×8 rolling hashes, 4×4 block signatures, displacement vector lines, and ORB affine RANSAC matching. Colored regions and lines highlight repeated patches, though windows, bricks, tiles, foliage, water ripples, and fences legitimately repeat.',
     '#tab-prnu .workspace-heading': 'Compares high-pass residuals against selected reference images. Colored tiles show correlation, not a verified camera fingerprint or proof of manipulation.',
     '#tab-shadow .workspace-heading': 'Estimates sun position from recorded coordinates and time and proposes image-space shadow vectors. Camera direction and scene geometry are unknown.',
-    '#tab-statistical .workspace-heading': '2D FFT reveals resampling grids (or fabric weaves/blinds); PCA (PC3/Distance) isolates subtle chromatic and compression bands; BAG and 8×8 DCT periodicity inspect block phase shifts and double-JPEG comb spacing (resizing breaks the grid; flat areas are noisy); LSB checks 8-bit PNG bit planes (altered by any lossy re-save or resize). Needs context and never acts as an authenticity verdict.',
+    '#tab-statistical .workspace-heading': '2D FFT reveals periodic structures. Interactive PCA highlights color variation and residuals.',
     '#tab-export .workspace-heading': 'Packages the selected case findings, limitations and available evidence. A report records measurements; it does not establish authenticity.',
   };
   for (const [selector, explanation] of Object.entries(explanations)) {
@@ -151,12 +151,14 @@ function initOutputInfo() {
 
 const subtabDescriptions = {
   "meta-tab-summary": "Shows file format, timestamps, camera/software declarations, structural warnings, and an interactive OpenStreetMap location preview when GPS tags exist.",
-  "meta-tab-structure": "Compares the embedded EXIF preview against the decoded image and inspects JPEG marker sequences and quantization tables.",
+  "meta-tab-structure": "Compares the embedded EXIF preview against the decoded image.",
+  "meta-tab-jpeg": "Inspect JPEG markers, coding details, and quantization tables.",
   "meta-tab-pixels": "Compare unconverted RGB with the embedded ICC profile converted to sRGB. The difference panel amplifies changes eightfold.",
   "meta-tab-tags": "Each section shows fields from one metadata source. Use its info button to learn what the source records. Search across sources, tag paths and values.",
   "meta-tab-c2pa": "Reads embedded C2PA provenance manifests locally with optional offline PEM trust-anchor validation.",
   "steg-tab-overview": "Inspect original runs a local scan in a separate worker. Switching sections preserves results. Export your report before reloading.",
-  "steg-tab-planes": "Explore stored bits on PNG and BMP images. Hidden pixel inspection also reveals transparent RGB in PNG and WebP or encoded padding in JPEG.",
+  "steg-tab-planes": "Explore stored bits on PNG and BMP images.",
+  "steg-tab-hidden": "Inspect transparent RGB in PNG and WebP or encoded padding in JPEG.",
   "steg-tab-stats": "RS and sample pairs estimate random LSB replacement under specific assumptions. JPEG coefficient counts describe the stored signal. Neither establishes the presence of a payload.",
   "steg-tab-embedded": "Check trailing data, PNG chunks and file signatures in the hex viewer. Printable strings can occur by chance in compressed bytes.",
   "steg-tab-carrier": "Use a supplied passphrase with a compatible baseline JPEG or BMP. A successful CRC check verifies integrity but cannot establish who created the payload.",
@@ -1085,8 +1087,8 @@ function selectSessionImage(item) {
 function readPcaOptions() {
   const form = document.getElementById("pca-preview-form");
   const raw = form ? Object.fromEntries(new FormData(form)) : {};
-  const component = Number(raw.component) || 1;
-  const mode = raw.mode || "distance";
+  const component = Number(raw.component) || 3;
+  const mode = raw.mode || "projection";
   const enhancement = raw.enhancement || "auto";
   const linearize = Boolean(raw.linearize);
   const invert = Boolean(raw.invert);
@@ -1215,13 +1217,31 @@ function initPcaPreview() {
     if (cached?.url) openLightbox(cached.url, cached.label, "Color Decomposition", cached.filename);
   });
   const form = document.getElementById("pca-preview-form");
-  form?.addEventListener("submit", (event) => {
+  if (!form) return;
+  const presets = form.querySelectorAll("[data-pca-component]");
+  const updatePreview = () => {
+    const options = readPcaOptions();
+    for (const preset of presets) {
+      const selected = Number(preset.dataset.pcaComponent) === options.component
+        && preset.dataset.pcaMode === options.mode
+        && options.enhancement === "auto" && !options.linearize && !options.invert;
+      preset.setAttribute("aria-pressed", String(selected));
+    }
+    void runPcaPreview(state.currentImage, { switchToTab: true, force: true });
+  };
+  for (const preset of presets) {
+    preset.addEventListener("click", () => {
+      form.reset();
+      form.elements.namedItem("component").value = preset.dataset.pcaComponent;
+      form.elements.namedItem("mode").value = preset.dataset.pcaMode;
+      updatePreview();
+    });
+  }
+  form.addEventListener("submit", (event) => {
     event.preventDefault();
-    void runPcaPreview(state.currentImage, { switchToTab: true, force: true });
+    updatePreview();
   });
-  form?.addEventListener("change", () => {
-    void runPcaPreview(state.currentImage, { switchToTab: true, force: true });
-  });
+  form.addEventListener("change", updatePreview);
 }
 
 function announceStatus(message) {
@@ -1372,7 +1392,7 @@ async function inspectPixelDetails(mode) {
   if (!item?.file) return;
   const generation = ++pixelInspectionGeneration[mode];
   const tool = mode === "hidden" ? "steg" : "metadata";
-  setToolBusy(tool, true, mode, [mode === "hidden" ? "steg-tab-planes" : "meta-tab-pixels"]);
+  setToolBusy(tool, true, mode, [mode === "hidden" ? "steg-tab-hidden" : "meta-tab-pixels"]);
   const isCurrent = () => state.currentImage === item && generation === pixelInspectionGeneration[mode];
   const {status,canvas,frame,zoomBtn} = inspectionControls(mode);
   status.textContent = mode === "color" ? "Reading embedded ICC profile and comparing colors…" : "Inspecting image…";
@@ -1487,21 +1507,20 @@ function getDisplayedAnalysis(key, analyses = state.analysisResults?.analyses) {
 
 function comparisonLayer(key) {
   const canvas = document.getElementById(`${key}-canvas`);
-  const useCanvas = canvasComparisons[key]
-    && !(key === "ela" && state.outputFilters.ela && state.outputFilters.ela !== "__live__" && getDisplayedAnalysis("ela")?.evidence_files?.length);
+  const useCanvas = canvasComparisons[key];
   if (useCanvas) {
     if (canvas?.dataset.comparable === "true") return { canvas, label: canvasComparisons[key] };
     return null;
   }
-  const moduleKey = key === "keypoint" ? activeKeypointKey() : key;
+  const moduleKey = key === "keypoint" ? activeKeypointKey() : key === "jpeg" ? "statistical" : key;
   if (key === "statistical" && state.outputFilters.statistical === "__pca__") {
     const cached = pcaCache.get(state.currentImage?.id);
     return cached?.url ? { url: cached.url, label: cached.label, comparable: true } : null;
   }
   const files = getDisplayedAnalysis(moduleKey)?.evidence_files || [];
   const groups = files.length ? groupEvidenceFiles(files) : [];
-  const { tabs, activeTab } = findActiveOutputTab(moduleKey, groups);
-  const candidates = tabs.length && activeTab && !activeTab.isLive
+  const { tabs, activeTab } = findActiveOutputTab(key === "jpeg" ? key : moduleKey, groups);
+  const candidates = tabs.length && activeTab
     ? files.filter((file) => outputItemKey(file) === activeTab.fileName)
     : files;
   return candidates.find((item) => item.comparable && item.url) || null;
@@ -1820,7 +1839,7 @@ async function renderFastELA() {
     status.textContent = "Rendering JPEG recompression preview…";
     const preview = { source, quality };
     elaPreview = preview;
-    setToolBusy("ela", true, preview, ["output-ela-__live__"]);
+    setToolBusy("ela", true, preview);
     preview.result = elaRenderQueue.then(() => {
       if (preview !== elaPreview) return null;
       return forensicCanvas.processFastELA(source.preview, source.pixels, quality);
@@ -2013,7 +2032,7 @@ function initClientToolControls() {
     ghostCurveWorker?.terminate();
     const worker = new Worker(new URL("./local-analysis.worker.js", import.meta.url), { type: "module" });
     ghostCurveWorker = worker;
-    setToolBusy("ela", true, "curve", ["output-ela-__live__"]);
+    setToolBusy("ela", true, "curve");
     worker.onmessage = ({ data }) => {
       if (ghostCurveWorker !== worker) return;
       worker.terminate();
@@ -2246,11 +2265,11 @@ function updateLeftSidebarAlerts(analyses = {}) {
 }
 
 const evidenceDisplays = {
-  metadata: { id: "metadata-proof-gallery", tool: "metadata", wrapper: "metadata-proof-container", switcherId: "metadata-output-switcher" },
-  ela: { id: "ela-proof-gallery", tool: "ela", wrapper: "ela-evidence-proof", outputMount: "outputs-ela", switcherId: "ela-output-switcher" },
+  metadata: { id: "metadata-proof-gallery", tool: "metadata", wrapper: "metadata-proof-container" },
   keypoint: { id: "keypoint-evidence-gallery", tool: "keypoint", outputMount: "outputs-keypoint", switcherId: "keypoint-output-switcher" },
   prnu: { id: "prnu-evidence-gallery", tool: "prnu", outputMount: "outputs-prnu", switcherId: "prnu-output-switcher" },
   shadow: { id: "shadow-evidence-gallery", tool: "shadow", outputMount: "outputs-shadow", switcherId: "shadow-output-switcher" },
+  jpeg: { id: "jpeg-evidence-gallery", tool: "jpeg", outputMount: "outputs-jpeg", switcherId: "jpeg-output-switcher" },
   statistical: { id: "statistical-evidence-gallery", tool: "statistical", outputMount: "outputs-statistical", switcherId: "statistical-output-switcher" },
 };
 
@@ -2262,9 +2281,7 @@ function plannedOutputs(key) {
   if (key === "statistical") return Object.values(statisticalOutputs);
   if (key === "metadata" && state.currentImage?.inspection?.thumbnailBlob) return [
     { name: "thumbnail_vs_primary.png", category: "Metadata comparison" },
-    { name: "thumbnail_difference.png", category: "Metadata comparison" },
   ];
-  if (key === "ela") return [{ name: "jpeg_recompression_difference.png", category: "Recompression" }];
   if (key === "keypoint") return [
     { name: "spatial_copy_move_candidates.png", category: "Copy-move", label: "Spatial copy-move" },
     { name: "repeated_region_feature_matches.png", category: "Feature matching", label: "Feature matching" },
@@ -2274,15 +2291,10 @@ function plannedOutputs(key) {
 
 const compactTabLabels = {
   "thumbnail_vs_primary.png": "Thumbnail vs primary",
-  "thumbnail_difference.png": "RGB difference",
-  "browser_pca_pc3.png": "PC3 color",
   "browser_block_grid_map.png": "JPEG 8×8 grid",
-  "browser_dct_energy_map.png": "8×8 DCT energy",
-  "browser_jpeg_ghost_map.png": "Ghost minima",
-  "browser_lsb_bitplane0.png": "LSB planes",
-  "browser_2d_fft_spectrum.png": "2D FFT spectrum",
-  "browser_recompression_delta.png": "ELA diff",
-  "jpeg_recompression_difference.png": "ELA diff",
+  "browser_dct_energy_map.png": "DCT coefficient energy",
+  "browser_jpeg_ghost_map.png": "JPEG ghost sweep",
+  "browser_2d_fft_spectrum.png": "Frequency (2D FFT)",
 };
 
 function outputTabLabel(file, fallback = "") {
@@ -2290,10 +2302,16 @@ function outputTabLabel(file, fallback = "") {
 }
 
 function buildOutputTabs(groups, tool = "") {
+  if (tool === "metadata") return [];
   const flatFiles = groups.flatMap(({ category, files }) => files.map((file) => ({ category, file })));
-  const draft = state.analysisJob?.drafts.has(tool);
-  const planned = plannedOutputs(tool);
-  if (planned.length && (draft || flatFiles.length || tool === "statistical" && state.currentImage)) {
+  const statisticalView = tool === "statistical" || tool === "jpeg";
+  const draft = state.analysisJob?.drafts.has(statisticalView ? "statistical" : tool);
+  const planned = statisticalView
+    ? (tool === "statistical" ? [statisticalOutputs.fft] : [
+      statisticalOutputs.bag, statisticalOutputs.dct, statisticalOutputs.ghost,
+    ])
+    : plannedOutputs(tool);
+  if (planned.length && (draft || flatFiles.length || statisticalView && state.currentImage)) {
     const tabs = planned.map(spec => {
       const file = flatFiles.find(item => item.file.name === spec.name)?.file;
       return {
@@ -2305,8 +2323,7 @@ function buildOutputTabs(groups, tool = "") {
         unavailable: !draft && !file,
       };
     });
-    if (tool === "ela") tabs.unshift({ id: "__live__", label: "Live preview", isLive: true });
-    if (tool === "statistical") tabs.push({ id: "__pca__", label: "Interactive PCA", isPca: true });
+    if (tool === "statistical") tabs.splice(1, 0, { id: "__pca__", label: "Interactive PCA", isPca: true });
     return tabs;
   }
   if (flatFiles.length <= 1) return [];
@@ -2391,16 +2408,15 @@ const statisticalDockConfigs = {
     findMatch: /^(Analyzed|RGB principal components)/,
     obsIds: new Set(),
   },
-  "Color Decomposition": {
-    description: "Isolates the weakest RGB principal color component (PC3) to highlight subtle chromatic noise and color-space differences.",
-    metrics: (m) => ({ analyzed_width: m.analyzed_width, analyzed_height: m.analyzed_height, pca: m.pca }),
-    findMatch: /^(Analyzed|RGB principal components)/,
-    obsIds: new Set(),
+  [statisticalOutputs.bag.name]: {
+    description: "Measures how consistently JPEG block boundaries align to the same 8×8 grid.",
+    metrics: (m) => ({ bag: m.bag }),
+    findMatch: /block grid|grid phase|dominant 8×8 phase/i,
+    obsIds: new Set(["grid_variation"]),
   },
-  "Compression Grid": {
-    description: "Measures 8×8 JPEG block-boundary phase alignment and scans 8×8 DCT AC coefficient histograms for double-compression periodicity.",
+  [statisticalOutputs.dct.name]: {
+    description: "Maps DCT coefficient energy and checks stored AC coefficients for periodicity.",
     metrics: (m) => ({
-      bag: m.bag,
       dct: m.dct ? {
         blocks_analyzed: m.dct.blocks_analyzed,
         detected_period: m.dct.detected_period,
@@ -2408,20 +2424,14 @@ const statisticalDockConfigs = {
         double_compression_signal: m.dct.double_compression_signal,
       } : undefined,
     }),
-    findMatch: /JPEG block grid|textured regions differ|dominant 8×8 phase|8×8 DCT/i,
-    obsIds: new Set(["grid_variation", "double_jpeg_periodicity"]),
+    findMatch: /DCT|AC coefficient|eligible AC bands/i,
+    obsIds: new Set(["double_jpeg_periodicity"]),
   },
   "Recompression Analysis": {
     description: "Recompresses across multiple JPEG qualities to check whether image regions minimize at a lower quality than the source.",
     metrics: (m) => ({ ghost: m.ghost }),
     findMatch: /recompression sweep|cluster minimizes|quantization tables estimate/i,
     obsIds: new Set(["recompression_cluster"]),
-  },
-  "Bit-Plane Analysis": {
-    description: "Extracts least-significant-bit planes and computes blue-channel pairs-of-values chi-square statistics.",
-    metrics: (m) => ({ lsb: m.lsb }),
-    findMatch: /LSB/,
-    obsIds: new Set(),
   },
   "Frequency Analysis": {
     description: "Computes a centered 512×512 2D Fourier magnitude spectrum to inspect periodic patterns or resampling peaks.",
@@ -2443,23 +2453,18 @@ function scopeToolEntryForTab(tool, key, entry, activeTab) {
     ? (entry.evidence_files || []).filter((file) => outputItemKey(file) === activeTab.fileName)
     : (entry.evidence_files || []);
 
-  if (tool === "statistical") {
+  if (tool === "statistical" || tool === "jpeg") {
     const scopeKey = activeTab?.isPca ? "__pca__" : activeTab?.category;
-    const config = statisticalDockConfigs[scopeKey];
+    const config = statisticalDockConfigs[activeTab?.fileName] ?? statisticalDockConfigs[scopeKey];
     if (!config) return entry;
     const scopedFindings = (entry.findings || []).filter((text) => config.findMatch.test(text));
     return {
       ...entry,
       metrics: config.metrics(entry.metrics || {}),
-      findings: scopedFindings.length ? scopedFindings : entry.findings,
+      findings: scopedFindings.length || entry.status === "complete" ? scopedFindings : entry.findings,
       observations: (entry.observations || []).filter((obs) => config.obsIds.has(obs.id)),
       evidence_files: activeTab?.isPca ? [] : activeFiles,
     };
-  }
-
-  if (tool === "ela") {
-    if (!activeTab || activeTab.isLive) return null;
-    return { ...entry, evidence_files: activeFiles };
   }
 
   if (tool === "keypoint" && key === "keypoint" && activeTab) {
@@ -2480,15 +2485,10 @@ function scopeToolEntryForTab(tool, key, entry, activeTab) {
 }
 
 function syncToolDockContext(tool, key, activeTab) {
-  if (tool === "ela") {
-    const isLive = !activeTab || activeTab.isLive;
-    document.getElementById("ela-live-controls")?.classList.toggle("hidden", !isLive);
-    const elaAbout = document.getElementById("ela-about-text");
-    if (elaAbout) {
-      elaAbout.textContent = isLive
-        ? "Shows pixel differences after JPEG recompression at the selected quality and gain. Texture, sharp edges, and prior saves also influence intensity."
-        : "Baseline JPEG recompression comparison generated during automatic analysis.";
-    }
+  if (tool === "jpeg") {
+    document.getElementById("jpeg-output-description").textContent =
+      statisticalDockConfigs[activeTab?.fileName]?.description ??
+      statisticalDockConfigs[activeTab?.category]?.description ?? "Inspect JPEG compression patterns.";
   } else if (tool === "statistical") {
     const showPca = Boolean(activeTab?.isPca);
     document.getElementById("pca-controls-card")?.classList.toggle("hidden", !showPca);
@@ -2496,7 +2496,7 @@ function syncToolDockContext(tool, key, activeTab) {
     const statAbout = document.getElementById("pca-preview-heading");
     if (statAbout) {
       statAbout.textContent = statisticalDockConfigs[scopeKey]?.description
-        || "Computes 2D Fourier frequency spectrum, RGB principal components (PCA), JPEG 8×8 block-artifact grid, recompression minima, and LSB pair statistics.";
+        || "Inspect spatial frequency patterns and principal color components.";
     }
   } else if (tool === "keypoint" && key === "keypoint") {
     const isRegions = activeTab?.id === "Feature matching";
@@ -2511,16 +2511,51 @@ function syncToolDockContext(tool, key, activeTab) {
 }
 
 function renderDeepDiveModules(analyses, onlyTool) {
+  if (!onlyTool || onlyTool === "ela") {
+    renderToolOutputs("outputs-ela", getDisplayedAnalysis("ela", analyses));
+  }
+  if (!onlyTool || onlyTool === "statistical") {
+    const lsb = getDisplayedAnalysis("statistical", analyses)?.metrics?.lsb;
+    const mount = document.getElementById("outputs-lsb");
+    mount.replaceChildren();
+    if (lsb?.available) {
+      const heading = document.createElement("h3");
+      heading.className = "panel-heading";
+      heading.textContent = "Blue-channel LSB statistics";
+      const card = document.createElement("section");
+      card.className = "panel-card space-y-3";
+      const metrics = document.createElement("dl");
+      metrics.className = "result-metrics";
+      metrics.innerHTML = collectMetricRows({
+        chi_square_per_degree_of_freedom: lsb.chi_per_dof ?? "Insufficient sample counts",
+        degrees_of_freedom: lsb.dof,
+        one_bit_ratio: lsb.lsb_one_ratio,
+        bias_from_half: lsb.lsb_bias,
+      }).map(({ label, value }) =>
+        `<div class="result-metric"><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`
+      ).join("");
+      card.append(heading, metrics);
+      mount.append(card);
+    }
+  }
+
   for (const [tool, display] of Object.entries(evidenceDisplays)) {
-    if (onlyTool && onlyTool !== tool) continue;
+    if (onlyTool && onlyTool !== tool && !(onlyTool === "statistical" && tool === "jpeg")) continue;
     const gallery = document.getElementById(display.id);
     if (!gallery) continue;
     const key = tool === "keypoint" ? activeKeypointKey() : tool;
-    const entry = getDisplayedAnalysis(key, analyses);
+    const entry = getDisplayedAnalysis(tool === "jpeg" ? "statistical" : key, analyses);
     const files = entry?.evidence_files || [];
     const groups = files.length ? groupEvidenceFiles(files) : [];
     const wrapper = display.wrapper ? document.getElementById(display.wrapper) : null;
     wrapper?.classList.toggle("hidden", !files.length);
+    if (tool === "metadata") {
+      const status = document.getElementById("metadata-thumbnail-status");
+      status.classList.toggle("hidden", files.length > 0);
+      status.textContent = state.currentImage?.inspection?.thumbnailBlob
+        ? entry?.findings?.find(text => /thumbnail.*(skipped|could not)/i.test(text)) ?? "Waiting for the embedded thumbnail comparison."
+        : "No embedded thumbnail was found.";
+    }
     const switcher = display.switcherId ? document.getElementById(display.switcherId) : null;
 
     const { tabs, activeTab } = findActiveOutputTab(key, groups);
@@ -2529,14 +2564,13 @@ function renderDeepDiveModules(analyses, onlyTool) {
       state.outputFilters[key] = activeTab.id;
       wrapper?.classList.remove("hidden");
       gallery.classList.remove("hidden");
-      if (tool === "ela") document.getElementById("ela-live-panel").classList.add("hidden");
       if (tool === "statistical") document.getElementById("pca-preview-card").classList.add("hidden");
       if (tool === "metadata") renderThumbnailOverlay(null);
       if (display.outputMount) renderToolOutputs(display.outputMount, null);
-      renderOutputSwitcher(switcher, tabs, activeTab.id, key);
+      renderOutputSwitcher(switcher, tabs, activeTab?.id, key);
       const message = galleryEmptyMessage(null, key);
       message.setAttribute("role", "status");
-      const busy = document.getElementById(`output-${key}-${activeTab.fileName}`)?.ariaBusy === "true";
+      const busy = document.getElementById(`output-${tool === "jpeg" ? "statistical" : key}-${activeTab.fileName}`)?.ariaBusy === "true";
       message.textContent = activeTab.pending
         ? (busy ? `Processing ${activeTab.label}…` : `Waiting to process ${activeTab.label}…`)
         : entry?.status === "error" ? entry.findings[0]
@@ -2560,7 +2594,6 @@ function renderDeepDiveModules(analyses, onlyTool) {
 
     if (!files.length && !tabs.length) {
       renderOutputSwitcher(switcher, [], null, key);
-      if (tool === "ela") document.getElementById("ela-live-panel")?.classList.remove("hidden");
       if (tool === "statistical") document.getElementById("pca-preview-card")?.classList.add("hidden");
       if (tool === "metadata") renderThumbnailOverlay(null);
       if (state.comparingTools.has(tool) && !canvasComparisons[tool]) setToolComparison(tool, null);
@@ -2571,16 +2604,7 @@ function renderDeepDiveModules(analyses, onlyTool) {
 
     state.outputFilters[key] = activeTab ? activeTab.id : "all";
 
-    if (tool === "ela") {
-      const showLive = !activeTab || activeTab.isLive;
-      document.getElementById("ela-live-panel")?.classList.toggle("hidden", !showLive);
-      wrapper?.classList.toggle("hidden", showLive);
-      if (!showLive) {
-        renderEvidenceGroups(gallery, { entry, groups, selectedTab: activeTab, filter: "all", tool, compact: false });
-      } else {
-        gallery.replaceChildren();
-      }
-    } else if (tool === "statistical") {
+    if (tool === "statistical") {
       const showPca = Boolean(activeTab?.isPca);
       document.getElementById("pca-preview-card")?.classList.toggle("hidden", !showPca);
       gallery.classList.toggle("hidden", showPca);
@@ -2604,7 +2628,7 @@ function renderDeepDiveModules(analyses, onlyTool) {
     }
     renderOutputSwitcher(switcher, tabs, activeTab?.id, key);
     if (tool === "metadata") renderThumbnailOverlay(files.find((file) => file.name === "thumbnail_vs_primary.png")?.url);
-    if (state.comparingTools.has(tool) && (tool === "ela" || !canvasComparisons[tool])) {
+    if (state.comparingTools.has(tool) && !canvasComparisons[tool]) {
       setToolComparison(tool, comparisonLayer(tool));
     }
   }
@@ -2619,8 +2643,13 @@ function syncThumbnailOverlayControls() {
   const labelEl = document.getElementById("thumbnail-opacity-label");
   const mode = modeSelect?.value || "blend";
   const pct = Number(slider?.value ?? 50);
+  const isDifference = mode === "diff" || mode === "diff-raw";
   if (valueEl) valueEl.textContent = `${pct}%`;
-  if (labelEl) labelEl.textContent = mode === "split" ? "Thumbnail split" : mode === "diff" ? "Diff overlay" : "Thumbnail opacity";
+  if (labelEl) labelEl.textContent = mode === "split" ? "Thumbnail split" : isDifference ? "Difference opacity" : "Thumbnail opacity";
+  const hint = document.getElementById("thumbnail-overlay-hint");
+  if (hint) hint.textContent = isDifference
+    ? "0% = decoded primary · 100% = RGB difference"
+    : "0% = decoded primary · 100% = embedded EXIF thumbnail";
   return { pct, mode };
 }
 
@@ -2665,12 +2694,12 @@ function renderOutputSwitcher(mount, tabs, activeId, filterKey) {
   }
   mount.classList.remove("hidden");
   // Keep focus and running animations intact when a sibling output finishes.
-  const tabId = tab => `output-${filterKey}-${tab.fileName || tab.id}`;
+  const tabId = tab => `output-${filterKey === "jpeg" ? "statistical" : filterKey}-${tab.fileName || tab.id}`;
   const reuse = mount.children.length === tabs.length && tabs.every((tab, i) => mount.children[i].id === tabId(tab));
   if (!reuse) mount.replaceChildren();
-  const select = (target) => {
-    state.outputFilters[filterKey] = target.id;
-    if (target.isPca && !pcaPending && !pcaCache.has(state.currentImage?.id)) void runPcaPreview();
+  const select = (tab) => {
+    state.outputFilters[filterKey] = tab.id;
+    if (tab.isPca && !pcaPending && !pcaCache.has(state.currentImage?.id)) void runPcaPreview();
     else renderDeepDiveModules(state.analysisResults?.analyses);
   };
   tabs.forEach((tab, idx) => {
@@ -2905,6 +2934,10 @@ function initFindingsControls() {
       if (modeSelect) modeSelect.value = jump.dataset.triageMode;
       refreshAdvancedInputControls();
     }
+    if (tab === "tab-jpeg" && jump.dataset.triageOutput) {
+      state.outputFilters.jpeg = jump.dataset.triageOutput;
+      renderDeepDiveModules(state.analysisResults?.analyses, "statistical");
+    }
     switchTab(tab);
     window.closeSidebarDrawers?.(false);
   });
@@ -3078,7 +3111,9 @@ function renderJpegDetails(jpeg, meta = null) {
   const content = document.getElementById("jpeg-details-content");
   if (!section || !content) return;
   const serviceInfo = meta?.service_info;
-  section.classList.toggle("hidden", !jpeg && !serviceInfo?.candidates?.length && !serviceInfo?.signals?.length);
+  const hasDetails = Boolean(jpeg || serviceInfo?.candidates?.length || serviceInfo?.signals?.length);
+  section.classList.toggle("hidden", !hasDetails);
+  document.getElementById("jpeg-details-empty").classList.toggle("hidden", hasDetails);
   content.replaceChildren();
   if (serviceInfo?.candidates?.length || serviceInfo?.signals?.length) {
     const serviceCard = document.createElement("div");
@@ -3557,6 +3592,11 @@ function renderExecutiveTriage(triage) {
     [moduleLabels.prnu]: { tab: "tab-prnu" },
     [moduleLabels.shadow]: { tab: "tab-shadow" },
   };
+  const jpegObservations = {
+    grid_variation: statisticalOutputs.bag.name,
+    double_jpeg_periodicity: statisticalOutputs.dct.name,
+    recompression_cluster: statisticalOutputs.ghost.name,
+  };
   mount.innerHTML = `
     <div class="panel-card space-y-2">
       <div class="text-sm font-semibold text-zinc-100">${count} review flag${count === 1 ? "" : "s"}</div>
@@ -3564,8 +3604,9 @@ function renderExecutiveTriage(triage) {
       <p class="text-xs text-zinc-400 leading-relaxed">Measurements support manual review and do not establish authenticity.</p>
     </div>
     ${count ? `<ul class="space-y-2.5">
-      ${triage.observations.map(({ label, description, tool }) => {
-        const dest = toolToTab[tool];
+      ${triage.observations.map(({ id, label, description, tool }) => {
+        const output = jpegObservations[id];
+        const dest = output ? { tab: "tab-jpeg" } : toolToTab[tool];
         return `
           <li class="rounded-lg border border-white/20 bg-white/[0.04] p-3 space-y-1.5">
             <div class="flex items-center justify-between gap-2">
@@ -3573,7 +3614,7 @@ function renderExecutiveTriage(triage) {
               ${tool ? `<span class="text-[10px] font-mono text-zinc-400">${escapeHtml(tool)}</span>` : ""}
             </div>
             <p class="text-xs text-zinc-300 leading-relaxed">${escapeHtml(description)}</p>
-            ${dest ? `<button type="button" class="inline-copy-btn" data-triage-goto="${dest.tab}" ${dest.mode ? `data-triage-mode="${dest.mode}"` : ""}>Inspect in module</button>` : ""}
+            ${dest ? `<button type="button" class="inline-copy-btn" data-triage-goto="${dest.tab}" ${output ? `data-triage-output="${output}"` : ""} ${dest.mode ? `data-triage-mode="${dest.mode}"` : ""}>Inspect in module</button>` : ""}
           </li>`;
       }).join("")}
     </ul>` : `<div class="panel-card text-xs text-zinc-400">Completed modules reported no review flags. Edits can leave no signal these checks detect.</div>`}
