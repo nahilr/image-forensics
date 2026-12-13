@@ -102,3 +102,35 @@ test("JPEG ghost scans all 64 offsets and maps a shifted candidate to source coo
   assert.equal(winner.quality, metrics.foreign_quality);
   assert.equal(winner.region.length, metrics.largest_cluster);
 });
+
+test("direct JPEG readback reuses storage, maps BGR, and falls back permanently on unsupported frames", async () => {
+  let closed = 0;
+  class Frame {
+    constructor(bitmap) {
+      this.format = bitmap.format;
+      this.visibleRect = { x:0, y:0, width:2, height:1 };
+      this.colorSpace = { fullRange:true, matrix:"rgb", primaries:"bt709", transfer:"iec61966-2-1" };
+    }
+    async copyTo(buffer) {
+      buffer.set([11, 20, 31, 255, 40, 50, 60, 255]);
+      return [{offset:0, stride:8}];
+    }
+    close() { closed++; }
+  }
+  class Canvas {
+    getContext() {
+      return {drawImage() {}, getImageData: () => ({data:new Uint8ClampedArray([31,20,11,255,60,50,40,255])})};
+    }
+  }
+  const read = runInNewContext(helper + "\ncreateReadback(2,1)", { VideoFrame:Frame, OffscreenCanvas:Canvas });
+  const sample = format => read({width:2,height:1,format},2,1);
+  const a = await sample("BGRX");
+  const b = await sample("BGRA");
+  assert.equal(a.pixels, b.pixels);
+  assert.equal(a.red, 2);
+  const fallback = await sample("I420");
+  assert.equal(fallback.red, 0);
+  assert.equal(fallback.pixels[0], a.pixels[a.red]);
+  assert.equal((await sample("BGRX")).red, 0);
+  assert.equal(closed, 3);
+});

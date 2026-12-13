@@ -1,9 +1,11 @@
+import { openCvAsset } from "./scripts/opencv-asset.mjs";
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
 
 export default defineConfig({
   root: resolve("src/static"),
   base: "./",
+  worker: { plugins: () => [openCvAsset()] },
   publicDir: resolve("src/public"),
   build: {
     outDir: resolve("dist"),

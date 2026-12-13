@@ -15,6 +15,7 @@ This directory is the reference for how the application is built, what its measu
 | [copy-move-benchmark.md](copy-move-benchmark.md) | Reproducible synthetic controls and measured spatial matcher results. |
 | [real-copy-move-benchmark.md](real-copy-move-benchmark.md) | Held-out photographs with controlled edits and benign exports. |
 | [browser-benchmark.md](browser-benchmark.md) | Browser versions, reproducible JPEG worker checks, and observed encoder differences. |
+| [suite-profile.md](suite-profile.md) | Processing time, CPU use, memory peaks and bottlenecks across the suite. |
 | [development.md](development.md) | Local setup, test strategy, extension points, conventions, release checklist. |
 
 ## Reading paths

@@ -48,9 +48,11 @@ There is no API, database, queue, or account service. Cloudflare only serves the
 
 The JPEG ghost sweep assigns whole grid offsets to workers. Each worker receives the same opaque RGBA samples from one native JPEG decode. It processes its quality levels in order and retains its largest cluster. Equal-sized clusters are resolved by the earliest row-major grid offset, regardless of completion order. If a nested worker fails, the analysis worker discards partial results and repeats the entire sweep locally.
 
+For each JPEG recompression, the worker copies packed, full-range sRGB samples from the decoded bitmap into a reusable buffer when WebCodecs supports it. RGB and BGR layouts use their own channel offsets. Unsupported layouts, color spaces or copy failures return the lane to canvas readback. The browser encoder, decoder, measured blocks and error arithmetic are identical across paths.
+
 The worker count leaves one logical CPU free and caps concurrency at four. The estimate allows 32 bytes per pixel per worker and a combined budget of 32 MiB on devices reporting up to 2 GiB of memory, 160 MiB at 8 GiB or more, and 96 MiB otherwise. These estimates guide scheduling, not total browser memory usage. Images below 65,536 pixels, large images that cannot fit two workers in the budget, and devices without available concurrency use the serial path.
 
-Workers are created per run and terminated when the run completes, fails, or is aborted. OpenCV.js is only loaded by the keypoint worker, so ordinary inspection does not pay its startup cost.
+Workers are created per run and terminated when the run completes, fails, or is aborted. Only the keypoint worker loads OpenCV.js. The [production build plugin](../scripts/opencv-asset.mjs) extracts the pinned package’s embedded WebAssembly bytes into a hashed sibling asset. Workers instantiate it from the same origin, using streaming when available. The service worker caches both files. Development uses the package loader. When upgrading OpenCV, run the byte-equivalence test and a production build because the extraction depends on the package wrapper.
 
 ## Data flow
 

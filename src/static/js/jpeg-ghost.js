@@ -15,26 +15,61 @@ export function strongestGhost(best, candidate) {
   return best;
 }
 
+// Browser-produced JPEGs are opaque. Copy packed sRGB samples directly when
+// available, without requesting any pixel format or color space conversion.
+// Keep the original canvas path for other formats, APIs and browser policies.
+function createReadback(width, height) {
+  let direct = typeof VideoFrame === "function";
+  let buffer, context;
+  return async (bitmap, w, h) => {
+    if (direct) {
+      let frame;
+      try {
+        frame = new VideoFrame(bitmap, { timestamp: 0 });
+        const { format, colorSpace: color } = frame;
+        const packed = format === "RGBX" || format === "BGRX" || format === "RGBA" || format === "BGRA";
+        if (packed && frame.visibleRect.x === 0 && frame.visibleRect.y === 0 && color.fullRange && color.matrix === "rgb" && color.primaries === "bt709" &&
+            color.transfer === "iec61966-2-1" && frame.visibleRect.width === bitmap.width &&
+            frame.visibleRect.height === bitmap.height && !frame.rotation && !frame.flip) {
+          buffer ??= new Uint8Array(width * height * 4);
+          const [plane] = await frame.copyTo(buffer, { rect: { x: 0, y: 0, width: w, height: h } });
+          if (plane.offset === 0 && plane.stride === w * 4) {
+            return { pixels: buffer, red: format[0] === "B" ? 2 : 0 };
+          }
+        }
+      } catch {
+        // A browser may expose VideoFrame but reject a particular bitmap.
+      } finally {
+        frame?.close();
+      }
+      direct = false;
+      buffer = null;
+    }
+    context ??= new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
+    context.drawImage(bitmap, 0, 0);
+    return { pixels: context.getImageData(0, 0, w, h).data, red: 0 };
+  };
+}
+
 export async function scanGhostLane({ canvas, data, width, height, levels, sourceQuality, size, lane, count }, onProgress) {
   const shifted = new OffscreenCanvas(1, 1);
   const shiftedContext = shifted.getContext("2d");
-  const recompressed = new OffscreenCanvas(1, 1);
-  const decodeContext = recompressed.getContext("2d", { willReadFrequently: true });
+  const readback = createReadback(width, height);
   let largest = null;
   for (let index = lane; index < 64; index += count) {
     const x = index % 8, y = Math.floor(index / 8);
     const phaseWidth = width - x, phaseHeight = height - y;
     const columns = Math.floor(phaseWidth / size), rows = Math.floor(phaseHeight / size);
-    shifted.width = recompressed.width = phaseWidth;
-    shifted.height = recompressed.height = phaseHeight;
+    if (shifted.width !== phaseWidth) shifted.width = phaseWidth;
+    if (shifted.height !== phaseHeight) shifted.height = phaseHeight;
     shiftedContext.drawImage(canvas, -x, -y);
-    const phase = await ghostPhase({ shifted, decodeContext, data, width, x, y, columns, rows, size, levels, sourceQuality, onProgress });
+    const phase = await ghostPhase({ shifted, readback, data, width, x, y, columns, rows, size, levels, sourceQuality, onProgress });
     if (phase) largest = strongestGhost(largest, { ...phase, index, x, y, columns });
   }
   return largest;
 }
 
-async function ghostPhase({ shifted, decodeContext, data, width, x, y, columns, rows, size, levels, sourceQuality, onProgress }) {
+async function ghostPhase({ shifted, readback, data, width, x, y, columns, rows, size, levels, sourceQuality, onProgress }) {
   const blocks = columns * rows;
   const errors = Array.from({ length: 3 }, () => new Float64Array(blocks));
   const dips = new Uint8Array(blocks);
@@ -46,12 +81,14 @@ async function ghostPhase({ shifted, decodeContext, data, width, x, y, columns, 
     const blob = await shifted.convertToBlob({ type: "image/jpeg", quality: levels[li] / 100 });
     if (blob.type !== "image/jpeg") throw new Error("The browser did not produce a JPEG for the quality sweep.");
     const bitmap = await createImageBitmap(blob);
+    let sample;
     try {
-      decodeContext.drawImage(bitmap, 0, 0);
+      sample = await readback(bitmap, columns * size, rows * size);
     } finally {
       bitmap.close();
     }
-    const pixels = decodeContext.getImageData(0, 0, columns * size, rows * size).data;
+    const { pixels, red } = sample;
+    const blue = 2 - red;
     const current = errors[li % 3];
     for (let by = 0; by < rows; by++) {
       rowBlockErr.fill(0);
@@ -62,9 +99,9 @@ async function ghostPhase({ shifted, decodeContext, data, width, x, y, columns, 
         for (let bx = 0; bx < columns; bx++) {
           let error = 0;
           for (let dx = 0; dx < size; dx++, original += 4, encoded += 4) {
-            const dr = data[original] - pixels[encoded];
+            const dr = data[original] - pixels[encoded + red];
             const dg = data[original + 1] - pixels[encoded + 1];
-            const db = data[original + 2] - pixels[encoded + 2];
+            const db = data[original + 2] - pixels[encoded + blue];
             error += dr * dr + dg * dg + db * db;
           }
           rowBlockErr[bx] += error;
