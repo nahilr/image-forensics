@@ -5,6 +5,8 @@ import { runInNewContext } from "node:vm";
 import cvModule from "@techstark/opencv-js";
 import { readBaselineCoefficients } from "../src/static/js/jpeg-coefficients.js";
 import { cloneSettings } from "../src/static/js/clone-settings.js";
+import { jpegWithoutExif, readHiddenPng } from "../src/static/js/hidden-pixels.js";
+import { statisticalOutputs } from "../src/static/js/statistical-outputs.js";
 
 class TestCanvas {
   getContext() {
@@ -17,11 +19,12 @@ class TestCanvas {
   async convertToBlob() { return new Blob([], { type: "image/png" }); }
 }
 
-function loadWorker(name, helpers) {
+function loadWorker(name, helpers, globals = {}) {
   const url = new URL(`../src/static/js/${name}.worker.js`, import.meta.url);
   const source = readFileSync(url, "utf8").replace(/^import .*\n/gm, "");
   return runInNewContext(`${source}\n({ ${helpers.join(", ")} })`, {
     self: { addEventListener() {} }, OffscreenCanvas: TestCanvas, cloneSettings, readBaselineCoefficients, Uint8Array,
+    ...globals,
   }, { filename: url.pathname });
 }
 
@@ -58,6 +61,68 @@ test("the FFT reports high-band peaks for a periodic image and none for a flat f
   assert.equal(wave.metrics.sample_width, 256);
 });
 
+function analysisWorkerMessages(globals) {
+  const messages = [];
+  let handleMessage;
+  loadWorker("local-analysis", [], {
+    self: {
+      addEventListener(_event, handler) { handleMessage = handler; },
+      postMessage(message) { messages.push(structuredClone(message)); },
+    },
+    ...globals,
+  });
+  return async data => {
+    await handleMessage({ data: { id: "analysis", ...data } });
+    return messages.at(-1);
+  };
+}
+
+function runStatistics(file, format, { failFft = false, failNative = false } = {}) {
+  const { data } = image(32, 32, () => 100);
+  class DecodeCanvas extends TestCanvas {
+    constructor(width, height) {
+      super();
+      if (failFft && width === 512 && height === 512) throw new Error("FFT canvas unavailable");
+    }
+    getContext() {
+      return {
+        ...super.getContext(),
+        getImageData: () => ({ data }),
+      };
+    }
+  }
+  const send = analysisWorkerMessages({
+    OffscreenCanvas: DecodeCanvas, Error,
+    async createImageBitmap(_file, options) {
+      if (failNative && options) throw new Error("Native JPEG decode unavailable");
+      return { width: 32, height: 32, close() {} };
+    },
+    jpegWithoutExif, readHiddenPng, statisticalOutputs,
+  });
+  return send({ key: "statistical", file, metadata: { format } });
+}
+
+test("statistics keeps FFT evidence when the stored PNG parser fails", async () => {
+  const pngHeader = new Uint8Array(26);
+  pngHeader.set([137, 80, 78, 71, 13, 10, 26, 10]);
+  pngHeader.set([8, 2], 24);
+  const result = await runStatistics(new Blob([pngHeader]), "PNG");
+  assert.equal(result.type, "result");
+  assert.equal(result.evidence_files[0].blob.type, "image/png");
+  assert.equal(result.metrics.fft.spike_count, 0);
+  assert.deepEqual(result.metrics.lsb, { available: false, reason: "Invalid PNG header." });
+});
+
+test("statistics can read JPEG coefficients after FFT and native pixel decoding fail", async () => {
+  const jpeg = new Blob([readFileSync(new URL("./fixtures/forensic-target.jpg", import.meta.url))]);
+  const result = await runStatistics(jpeg, "JPEG", { failFft: true, failNative: true });
+  assert.equal(result.type, "result");
+  assert.equal(result.metrics.dct.blocks_analyzed, 150 * 113);
+  assert.equal(result.metrics.fft.reason, "FFT canvas unavailable");
+  assert.equal(result.metrics.bag.reason, "Native JPEG decode unavailable");
+  assert.equal(result.metrics.ghost.reason, result.metrics.bag.reason);
+});
+
 test("PCA explains common grayscale variation in the first color component", async () => {
   const { metrics } = await generatePcaNoise(image(8, 8, (x, y) => x * 7 + y * 9));
   assert.deepEqual(Array.from(metrics.variance_pct), [100, 0, 0]);
@@ -75,6 +140,40 @@ test("PCA preview changes component and can invert its projection", async () => 
   const normal = await generatePcaNoise(input);
   const linear = await generatePcaNoise(input, { linearize: true });
   assert.notDeepEqual(Array.from(linear.metrics.mean_rgb), Array.from(normal.metrics.mean_rgb));
+});
+
+test("PCA previews keep files with identical file metadata distinct", async () => {
+  class PreviewCanvas extends TestCanvas {
+    getContext() {
+      return {
+        ...super.getContext(),
+        drawImage: bitmap => { this.data = bitmap.data; },
+        getImageData: () => ({ data: this.data }),
+        putImageData: pixels => { this.data = pixels.data; },
+      };
+    }
+    async convertToBlob() { return new Blob([this.data]); }
+  }
+  let decodes = 0;
+  const send = analysisWorkerMessages({
+    OffscreenCanvas: PreviewCanvas,
+    async createImageBitmap(file) {
+      decodes++;
+      const [level] = new Uint8Array(await file.arrayBuffer());
+      return { width: 1, height: 1, data: new Uint8ClampedArray([level, level, level, 255]), close() {} };
+    },
+  });
+  async function preview(file, imageId) {
+    const result = await send({ key: "pca-preview", file, imageId, options: { mode: "component" } });
+    assert.equal(result.type, "result");
+    return new Uint8Array(await result.evidence.arrayBuffer())[0];
+  }
+  const first = new File([new Uint8Array([40])], "same.png", { lastModified: 1 });
+  const second = new File([new Uint8Array([90])], "same.png", { lastModified: 1 });
+  assert.equal(await preview(first, "first"), 40);
+  assert.equal(await preview(second, "second"), 90);
+  assert.equal(await preview(second, "second"), 90);
+  assert.equal(decodes, 2);
 });
 
 test("JPEG grid phases identify both axes and avoid fabricating results for a flat field", async () => {

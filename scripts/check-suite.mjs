@@ -33,14 +33,22 @@ try {
       const rows = await page.locator("#case-module-matrix .nav-tab-badge").allTextContents();
       assert.equal(rows.filter(text => text.startsWith("Running")).length, 1);
       assert.ok(!rows.some(text => ["Failed", "Pending"].includes(text)), rows.join(", "));
+      const statisticsLabel = await page.locator("#nav-tab-statistical .nav-tab-label").textContent();
+      const statisticsRow = page.locator("#case-module-matrix .module-matrix-row").filter({ hasText: statisticsLabel });
+      await statisticsRow.focus();
       assert.equal(await page.locator('[data-run-module="shadow"]').isEnabled(), true);
       await page.locator('[data-run-module="shadow"]').evaluate(button => button.click());
       await wait(() => !document.querySelector('[data-run-module="shadow"]').disabled);
       await page.evaluate(() => window.resumeSweep());
       await wait(() => document.querySelector("#ribbon-progress-container").title.startsWith("JPEG sweep"));
       await wait(() => !document.querySelector("#btn-run-all").disabled);
+      assert.equal(await statisticsRow.evaluate(row => document.activeElement === row), true);
+      await statisticsRow.press("Enter");
+      assert.equal(await page.locator("#tab-statistical").isVisible(), true);
+      assert.equal(await page.locator("#center-stage").evaluate(stage => document.activeElement === stage), true);
       assert.deepEqual(errors, []);
-      assert.ok(!(await page.locator("#case-module-matrix").textContent()).includes("Failed"));
+      const finalRows = await page.locator("#case-module-matrix .module-matrix-row").allTextContents();
+      assert.ok(!finalRows.some(row => row.includes("Failed")), finalRows.map(row => row.trim()).join("\n"));
       console.log(engine, "independent completion, manual rerun, sweep progress and final results passed");
     } finally {
       await browser.close();

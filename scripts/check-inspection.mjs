@@ -27,13 +27,24 @@ try {
       await page.setInputFiles("#file-input", fixture);
       const ready = () => page.waitForFunction(() => document.getElementById("steg-name").textContent === "default.jpg");
       await ready();
-      assert.equal(await page.locator(".studio-title-group [data-run-module]").count(),3);
+      for (const key of ["metadata", "statistical", "shadow"]) {
+        assert.equal(await page.locator(`#tab-${key} .studio-title-group [data-run-module="${key}"]`).count(), 1);
+      }
       assert.equal(await page.locator(".studio-header .btn-toggle-compare:not(.inspection-actions *)").count(),0);
       const switchTool = key => page.locator(`[data-target="tab-${key}"]`).evaluate(node => node.click());
       for (const width of [1440,390]) {
         await page.setViewportSize({width,height:850});
         for (const key of ["magnifier","level-sweep","luminance","noise","ela","statistical"]) {
           await switchTool(key);
+          if (key === "statistical") {
+            await page.getByRole("tab", { name: "Interactive PCA", exact: true }).click();
+            await page.locator("#pca-preview-image").evaluate(async image => {
+              if (!image.getAttribute("src")) {
+                await new Promise(resolve => image.addEventListener("load", resolve, { once: true }));
+              }
+              await image.decode();
+            });
+          }
           const view = page.locator(`#tab-${key} .inspection-view:visible`).first();
           const controls = page.locator(`#tab-${key} .studio-header .inspection-tools`);
           const action = name => controls.locator(`[data-view="${name}"]`).click();

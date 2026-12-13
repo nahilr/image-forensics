@@ -624,7 +624,7 @@ function fftTile(image, srcX, srcY, cropW, cropH, re, im) {
   for (let x = 0; x < N; x++) fft1dContiguous(re, im, x * N);
 }
 
-function generate2DFftSpectrum(image) {
+async function generate2DFftSpectrum(image) {
   const N = FFT_N;
   const halfN = FFT_HALF;
   const { width, height } = image;
@@ -1668,6 +1668,10 @@ function unavailable(reason) {
   return { metrics: { available: false, reason }, blob: null };
 }
 
+function unavailableFromError(error) {
+  return unavailable(error instanceof Error ? error.message : String(error));
+}
+
 async function pngHasSupportedBitDepth(file) {
   const header = new Uint8Array(await file.slice(0, 26).arrayBuffer());
   return header[24] === 8 && (header[25] === 2 || header[25] === 6);
@@ -1774,25 +1778,27 @@ async function compareThumbnailWorker(file, thumbnailBlob) {
 let pcaPreviewCache = null;
 
 self.addEventListener("message", async (event) => {
-  const { id, key, file, thumbnailBlob, references, metadata = {}, options } = event.data || {};
+  const { id, key, file, imageId, thumbnailBlob, references, metadata = {}, options } = event.data || {};
   try {
     if (key === "pca-preview") {
-      const cacheKey = `${file.name || ""}:${file.size}:${file.lastModified || 0}`;
-      if (!pcaPreviewCache || pcaPreviewCache.key !== cacheKey) {
+      let cache = pcaPreviewCache;
+      if (!imageId || cache?.imageId !== imageId) {
         const image = await loadPixels(file);
-        pcaPreviewCache = { key: cacheKey, image, srgb: null, linearData: null, linear: null };
+        cache = { imageId, image, srgb: null, linearData: null, linear: null };
+        if (imageId) pcaPreviewCache = cache;
       }
-      const isLin = Boolean(options?.linearize);
+      const { image } = cache;
+      const pixels = image.width * image.height;
       let cachedStats;
-      if (isLin) {
-        if (!pcaPreviewCache.linearData) pcaPreviewCache.linearData = linearizePixels(pcaPreviewCache.image.data);
-        if (!pcaPreviewCache.linear) pcaPreviewCache.linear = solvePcaStats(pcaPreviewCache.linearData, pcaPreviewCache.image.width * pcaPreviewCache.image.height);
-        cachedStats = { linearData: pcaPreviewCache.linearData, stats: pcaPreviewCache.linear };
+      if (options?.linearize) {
+        cache.linearData ??= linearizePixels(image.data);
+        cache.linear ??= solvePcaStats(cache.linearData, pixels);
+        cachedStats = { linearData: cache.linearData, stats: cache.linear };
       } else {
-        if (!pcaPreviewCache.srgb) pcaPreviewCache.srgb = solvePcaStats(pcaPreviewCache.image.data, pcaPreviewCache.image.width * pcaPreviewCache.image.height);
-        cachedStats = { stats: pcaPreviewCache.srgb };
+        cache.srgb ??= solvePcaStats(image.data, pixels);
+        cachedStats = { stats: cache.srgb };
       }
-      const result = await generatePcaNoise(pcaPreviewCache.image, options, cachedStats);
+      const result = await generatePcaNoise(image, options, cachedStats);
       self.postMessage({ id, type: "result", evidence: result.blob });
       return;
     }
@@ -1808,7 +1814,6 @@ self.addEventListener("message", async (event) => {
     }
     if (key === "statistical") {
       const jpeg = metadata.format === "JPEG";
-      const truecolorPng = metadata.format === "PNG" && await pngHasSupportedBitDepth(file);
       let image = await loadPixels(file);
       const basicStats = statistics(image);
       const metrics = { ...basicStats, resampled: false };
@@ -1826,17 +1831,21 @@ self.addEventListener("message", async (event) => {
       };
 
       startOutput("fft");
-      finishOutput("fft", await generate2DFftSpectrum(image));
+      finishOutput("fft", await generate2DFftSpectrum(image).catch(unavailableFromError));
       metrics.pca = pcaMetrics(solvePcaStats(image.data, image.width * image.height));
       image = null;
 
       if (jpeg) startOutput("bag");
-      const jpegBytes = jpeg ? new Uint8Array(await file.arrayBuffer()) : null;
-      const native = jpeg ? await loadPixels(jpegWithoutExif(jpegBytes), true) : null;
+      const jpegBytes = jpeg ? file.arrayBuffer().then(buffer => new Uint8Array(buffer)) : null;
+      const { native, decodeFailure } = jpeg ? await jpegBytes
+        .then(async bytes => ({ native: await loadPixels(jpegWithoutExif(bytes), true) }))
+        .catch(error => ({ decodeFailure: unavailableFromError(error) })) : {};
       const sample = native ? nativeSampleMetrics(native, metadata) : {};
-      finishOutput("bag", jpeg ? await generateBlockArtifactGrid(native) : unavailable("JPEG block grid analysis requires a JPEG source."), sample);
+      finishOutput("bag", native ? await generateBlockArtifactGrid(native).catch(unavailableFromError)
+        : decodeFailure ?? unavailable("JPEG block grid analysis requires a JPEG source."), sample);
       if (jpeg) startOutput("dct");
-      finishOutput("dct", jpeg ? await generateDctAnalysis(jpegBytes) : unavailable("8×8 DCT periodicity analysis requires a JPEG source."), sample);
+      finishOutput("dct", jpeg ? await jpegBytes.then(generateDctAnalysis).catch(unavailableFromError)
+        : unavailable("8×8 DCT periodicity analysis requires a JPEG source."), sample);
       if (jpeg) startOutput("ghost");
       let lastUpdate = 0;
       const reportSweep = (done, total) => {
@@ -1845,13 +1854,19 @@ self.addEventListener("message", async (event) => {
         lastUpdate = now;
         self.postMessage({ id, type: "progress", sweep: { done, total } });
       };
-      const ghost = jpeg ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, reportSweep).catch((error) => unavailable(error.message)) : unavailable("JPEG ghost analysis requires a JPEG source.");
+      const ghost = native ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, reportSweep).catch(unavailableFromError)
+        : decodeFailure ?? unavailable("JPEG ghost analysis requires a JPEG source.");
       finishOutput("ghost", ghost, sample);
 
-      const storedPng = truecolorPng ? await readHiddenPng(file, { storedSamples: true }) : null;
-      const lsbSample = storedPng ? nativeSampleMetrics({ ...storedPng, sourceWidth: storedPng.width, sourceHeight: storedPng.height }, metadata) : {};
-      const lsb = storedPng ? generateLsbStego(storedPng) : unavailable("LSB statistics require an 8-bit truecolor PNG.");
-      metrics.lsb = { ...lsbSample, ...lsb.metrics };
+      try {
+        const truecolorPng = metadata.format === "PNG" && await pngHasSupportedBitDepth(file);
+        const storedPng = truecolorPng ? await readHiddenPng(file, { storedSamples: true }) : null;
+        const lsbSample = storedPng ? nativeSampleMetrics({ ...storedPng, sourceWidth: storedPng.width, sourceHeight: storedPng.height }, metadata) : {};
+        const lsb = storedPng ? generateLsbStego(storedPng) : unavailable("LSB statistics require an 8-bit truecolor PNG.");
+        metrics.lsb = { ...lsbSample, ...lsb.metrics };
+      } catch (error) {
+        metrics.lsb = unavailableFromError(error).metrics;
+      }
       self.postMessage({ id, type: "result", metrics, evidence_files: files });
     } else if (key === "keypoint") {
       const image = await loadPixels(file);

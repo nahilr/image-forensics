@@ -87,7 +87,9 @@ export async function listLocalImages() {
   // getAll starts in primary-key order, which also breaks ties between older records.
   records.sort((left, right) => (left.createdAt ?? 0) - (right.createdAt ?? 0) || (left.order ?? 0) - (right.order ?? 0));
   const refreshed = [];
-  const items = await Promise.all(records.map(async (record) => {
+  const items = [];
+  // Each refresh reads and hashes a whole image. Keep older cases from starting all the inspection workers at once.
+  for (const record of records) {
     const file = new File([record.file], record.name, {
       type: record.file.type,
       lastModified: record.lastModified ?? 0,
@@ -103,17 +105,15 @@ export async function listLocalImages() {
         };
       }
     }
-    const preview = file.slice(0, file.size, inspection.metadata?.mime_type || file.type);
-    return {
+    items.push({
       id: record.id,
       filename: record.name,
       file,
-      image_url: URL.createObjectURL(preview),
       role: record.role,
       inspection,
       createdAt: record.createdAt ?? 0,
-    };
-  }));
+    });
+  }
   if (refreshed.length) {
     try {
       await withStores([IMAGE_STORE], "readwrite", (transaction) => {
@@ -130,7 +130,11 @@ export async function listLocalImages() {
       console.warn("Refreshed inspections could not be saved locally.", error);
     }
   }
-  return items;
+  return items.map((item) => {
+    const { file, inspection } = item;
+    const preview = file.slice(0, file.size, inspection.metadata?.mime_type || file.type);
+    return { ...item, image_url: URL.createObjectURL(preview) };
+  });
 }
 
 export function saveActiveTarget(id) {

@@ -14,8 +14,18 @@ test("URL import rejects unsupported URLs and limits response size", async () =>
     const file = await fetchRemoteImage("https://example.com/image.png");
     assert.equal(file.name, "image.png");
     assert.equal(file.size, 3);
-    globalThis.fetch = async () => new Response(null, { headers: { "content-length": String(51 * 1024 * 1024) } });
+    let cancelled = 0;
+    const pendingBody = () => new ReadableStream({ cancel() { cancelled++; } });
+    globalThis.fetch = async () => new Response(pendingBody(), { headers: { "content-length": String(51 * 1024 * 1024) } });
     await assert.rejects(fetchRemoteImage("https://example.com/image.png"), /50 MiB/);
+    globalThis.fetch = async () => new Response(pendingBody(), { status: 503 });
+    await assert.rejects(fetchRemoteImage("https://example.com/image.png"), /HTTP 503/);
+    assert.equal(cancelled, 2);
+
+    globalThis.fetch = async () => new Response(new ReadableStream({
+      pull(controller) { controller.error(new Error("Transport closed")); },
+    }));
+    await assert.rejects(fetchRemoteImage("https://example.com/image.png"), /download ended unexpectedly/);
   } finally {
     globalThis.fetch = originalFetch;
     globalThis.File = originalFile;

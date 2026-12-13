@@ -325,7 +325,9 @@ function describeStatistics(result, output) {
     `Luminance entropy: ${m.entropy_bits.luminance.toFixed(3)} bits. Mean neighbor difference: ${m.mean_neighbor_difference.toFixed(3)}.`
   );
   if (m.includes_transparent_pixels) result.findings.push("RGB statistics include the browser-decoded color values of transparent pixels.");
-  if (m.fft) {
+  if (m.fft?.available === false) {
+    result.findings.push(`Fourier spectrum: ${m.fft.reason || "unavailable for this source"}`);
+  } else if (m.fft) {
     result.findings.push(`Fourier spectrum: ${m.fft.spike_count} peaks met the heuristic threshold.`);
   }
   if (m.pca) result.findings.push(`RGB principal components explain ${m.pca.variance_pct.map((value) => value.toFixed(2) + "%").join(", ")} of color variance.`);

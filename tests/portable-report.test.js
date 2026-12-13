@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collectPortableEvidence, portableReport } from "../src/static/js/portable-report.js";
+import { collectPortableEvidence, createPortableReportControl, portableReport } from "../src/static/js/portable-report.js";
 
 test("portable report embeds image and safely displays untrusted report fields", () => {
   const html = portableReport("data:image/png;base64,YWJj", 'file"><script>', '</pre><script>', { finding: '<img src=x onerror=alert(1)>' });
@@ -40,4 +40,43 @@ test("portable report rejects unsupported and malformed data URLs", () => {
   for (const source of ['data:image/svg+xml;base64,YWJj', 'data:image/png;base64,YWJj" onerror="alert(1)', 'https://example.com/image.png']) {
     assert.throws(() => portableReport(source, 'x', '', {}), /cannot be embedded/);
   }
+});
+
+test("portable export retains its click-time report across progressive analysis updates", async () => {
+  const button = {};
+  const status = {};
+  const downloads = [];
+  let finishReading;
+  const render = createPortableReportControl(button, status,
+    (name, html) => downloads.push({ name, html }),
+    () => new Promise((resolve) => { finishReading = resolve; }));
+  const image = {
+    filename: 'target.png', file: new Blob(['x']), inspection: { metadata: { mime_type: 'image/png' } },
+  };
+  const partial = { summary_md: 'Click-time findings', report: {} };
+  const complete = { summary_md: 'Later findings', report: {} };
+
+  render(image, partial);
+  const exportJob = button.onclick();
+  render(image, complete);
+  assert.equal(button.disabled, true);
+  assert.match(status.textContent, /Preparing/);
+  await button.onclick();
+  finishReading('data:image/png;base64,eA==');
+  await exportJob;
+
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].name, 'target.png_forensics_report.html');
+  assert.match(downloads[0].html, /Click-time findings/);
+  assert.doesNotMatch(downloads[0].html, /Later findings/);
+  assert.equal(button.disabled, false);
+  assert.match(status.textContent, /downloaded/);
+
+  const previousTargetJob = button.onclick();
+  render({ ...image, filename: 'different.png' }, complete);
+  finishReading('data:image/png;base64,eA==');
+  await previousTargetJob;
+  assert.equal(downloads.length, 1);
+  assert.equal(status.textContent, '');
+  assert.equal(button.disabled, false);
 });

@@ -46,3 +46,40 @@ export function imageDataUrl(file) {
     reader.readAsDataURL(file);
   });
 }
+
+export function createPortableReportControl(button, status, download, readOriginal = imageDataUrl) {
+  let current = { image: null, busy: false, message: '' };
+
+  return (image, results) => {
+    if (current.image !== image) current = { image, busy: false, message: '' };
+    const context = current;
+    const hasReport = Boolean(image && results?.summary_md);
+    button.disabled = !hasReport || context.busy;
+    status.textContent = context.message;
+    button.onclick = hasReport ? async () => {
+      if (context.busy || current !== context) return;
+      context.busy = true;
+      button.disabled = true;
+      context.message = 'Preparing portable report…';
+      status.textContent = context.message;
+      try {
+        const source = image.file.slice(0, image.file.size, image.inspection.metadata.mime_type);
+        const [original, evidence] = await Promise.all([
+          readOriginal(source), collectPortableEvidence(results.analyses),
+        ]);
+        if (current !== context) return;
+        const html = portableReport(original, image.filename, results.summary_md, results.report, evidence);
+        download(`${image.filename}_forensics_report.html`, html);
+        context.message = 'Portable report downloaded.';
+      } catch (error) {
+        context.message = `Could not prepare portable report: ${error.message}`;
+      } finally {
+        context.busy = false;
+        if (current === context) {
+          button.disabled = !button.onclick;
+          status.textContent = context.message;
+        }
+      }
+    } : null;
+  };
+}

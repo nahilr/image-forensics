@@ -9,7 +9,7 @@ import { ComparisonSlider } from "./slider.js";
 import { inspectLocalFile } from "./local-inspector.js";
 import { metadataGroups } from "./metadata-sources.js";
 import { outputInfo } from "./output-info.js";
-import { collectPortableEvidence, imageDataUrl, portableReport } from "./portable-report.js";
+import { createPortableReportControl } from "./portable-report.js";
 import { clearContentCredentials, ensureContentCredentials, showContentCredentials } from "./c2pa-view.js";
 import { openStreetMapUrls } from "./gps-preview.js";
 import { fetchRemoteImage } from "./remote-image.js";
@@ -512,20 +512,40 @@ const MODULE_TAB_MAP = {
   shadow: "tab-shadow",
 };
 
+function createCaseModuleRow(key) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "module-matrix-row";
+  const tabId = MODULE_TAB_MAP[key];
+  const suffix = key === "keypoint" ? "-copy-move" : "";
+  const nav = document.getElementById(`nav-${tabId}${suffix}`);
+  const label = nav?.querySelector(".nav-tab-label")?.textContent || moduleLabels[key] || key;
+  button.innerHTML = `
+    <div class="module-matrix-top">
+      <span class="module-matrix-name">${escapeHtml(label)}</span>
+      <span class="nav-tab-badge"></span>
+    </div>
+    <div class="module-matrix-meta"></div>
+  `;
+  button.addEventListener("click", () => {
+    if (nav) nav.click();
+    else switchTab(tabId || "tab-case");
+    document.getElementById("center-stage")?.focus();
+  });
+  return button;
+}
+
 function renderCaseModuleMatrix() {
   const matrix = document.getElementById("case-module-matrix");
   if (!matrix) return;
   const analyses = state.analysisResults?.analyses || {};
   const runningKeys = state.analysisJob?.runningKeys;
+  if (!matrix.firstElementChild) matrix.append(...automaticKeys.map(createCaseModuleRow));
 
-  matrix.replaceChildren(...automaticKeys.map((key) => {
+  automaticKeys.forEach((key, index) => {
     const entry = analyses[key];
     const isRunning = Boolean(runningKeys?.has(key));
     const obsCount = entry?.observations?.length || 0;
-
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "module-matrix-row";
 
     const badgeText = isRunning ? "Running…"
       : !entry ? "Pending"
@@ -540,23 +560,13 @@ function renderCaseModuleMatrix() {
     const summaryLine = isRunning ? "Analyzing image locally…"
       : entry?.findings?.[0] || (entry ? `${entry.evidence_files?.length || 0} outputs` : "Waiting for analysis run");
 
-    btn.innerHTML = `
-      <div class="module-matrix-top">
-        <span class="module-matrix-name">${escapeHtml(moduleLabels[key] || key)}</span>
-        <span class="nav-tab-badge ${badgeClass}">${escapeHtml(badgeText)}</span>
-      </div>
-      <div class="module-matrix-meta">${escapeHtml(summaryLine)}</div>
-    `;
-    btn.addEventListener("click", () => {
-      if (key === "keypoint") {
-        const modeSelect = document.getElementById("keypoint-mode");
-        if (modeSelect) modeSelect.value = "copy-move";
-        refreshAdvancedInputControls();
-      }
-      switchTab(MODULE_TAB_MAP[key] || "tab-case");
-    });
-    return btn;
-  }));
+    const row = matrix.children[index];
+    const badge = row.querySelector(".nav-tab-badge");
+    const summary = row.querySelector(".module-matrix-meta");
+    badge.className = `nav-tab-badge ${badgeClass}`;
+    if (badge.textContent !== badgeText) badge.textContent = badgeText;
+    if (summary.textContent !== summaryLine) summary.textContent = summaryLine;
+  });
 }
 
 function renderCaseWorkspace() {
@@ -1208,7 +1218,7 @@ async function runPcaPreview(item = state.currentImage, { switchToTab = false, f
       renderDeepDiveModules(state.analysisResults?.analyses);
     }
   };
-  worker.postMessage({ id: requestId, key: "pca-preview", file: item.file, options });
+  worker.postMessage({ id: requestId, key: "pca-preview", imageId: item.id, file: item.file, options });
 }
 
 function initPcaPreview() {
@@ -3432,6 +3442,8 @@ function searchAllStrings() {
   worker.postMessage({ type: "search-strings", requestId, file, query, page: stringsPage });
 }
 
+let renderPortableExport;
+
 function renderExportTab(results) {
   const pre = document.getElementById("markdown-report-view");
   const hasReport = Boolean(results?.summary_md);
@@ -3463,30 +3475,12 @@ function renderExportTab(results) {
     downloadJsonBtn.disabled = !hasReport;
     downloadJsonBtn.onclick = hasReport ? () => downloadFile(`${results.image_name}_forensics_report.json`, JSON.stringify(results.report, null, 2)) : null;
   }
-  const portable = document.getElementById("btn-download-portable");
-  const portableStatus = document.getElementById("portable-report-status");
-  portable.disabled = !hasReport;
-  portableStatus.textContent = "";
-  portable.onclick = hasReport ? async () => {
-    const image = state.currentImage;
-    if (!image) return;
-    portable.disabled = true;
-    portableStatus.textContent = "Preparing portable report…";
-    try {
-      const source = image.file.slice(0, image.file.size, image.inspection.metadata.mime_type);
-      const [original, evidence] = await Promise.all([
-        imageDataUrl(source), collectPortableEvidence(state.caseResults.get(image.id)),
-      ]);
-      if (state.currentImage !== image || state.analysisResults !== results) return;
-      const html = portableReport(original, image.filename, results.summary_md, results.report, evidence);
-      downloadFile(`${image.filename}_forensics_report.html`, html);
-      portableStatus.textContent = "Portable report downloaded.";
-    } catch (error) {
-      if (state.currentImage === image && state.analysisResults === results) portableStatus.textContent = `Could not prepare portable report: ${error.message}`;
-    } finally {
-      if (state.currentImage === image && state.analysisResults === results) portable.disabled = false;
-    }
-  } : null;
+  renderPortableExport ??= createPortableReportControl(
+    document.getElementById("btn-download-portable"),
+    document.getElementById("portable-report-status"),
+    downloadFile,
+  );
+  renderPortableExport(state.currentImage, results);
 }
 
 // ---------------------------------------------------------------------------
