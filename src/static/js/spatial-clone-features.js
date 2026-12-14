@@ -32,20 +32,17 @@ function describeBlock(sums, stride, x, y, size, coefficients) {
   }
 }
 
-function quantizeBlock(sums, stride, x, y, size, coefficients, quantization) {
+const QUANTIZATION = 7;
+
+function quantizeBlock(sums, stride, x, y, size, coefficients) {
   describeBlock(sums, stride, x, y, size, coefficients);
-  let highFrequency = 0;
   for (let i = 0; i < coefficients.length; i++) {
-    coefficients[i] = Math.round(coefficients[i] / quantization);
-    if (i > 3) highFrequency += Math.abs(coefficients[i]);
+    coefficients[i] = Math.round(coefficients[i] / QUANTIZATION);
   }
-  // Coarse gradients and plain edges yield too many interchangeable blocks.
-  return coefficients.length === 4 || highFrequency > 0;
 }
 
-export function paintQuantizedCloneBlock(data, width, sums, x, y, size, coefficients, difference) {
-  const quantization = Math.max(2, difference);
-  if (!quantizeBlock(sums, width + 1, x, y, size, coefficients, quantization)) return false;
+export function paintQuantizedCloneBlock(data, width, sums, x, y, size, coefficients) {
+  quantizeBlock(sums, width + 1, x, y, size, coefficients);
 
   const half = size / 2;
   const cell = Math.max(1, size / 4);
@@ -63,7 +60,7 @@ export function paintQuantizedCloneBlock(data, width, sums, x, y, size, coeffici
         const v = row % half < cell ? 1 : -1;
         value += h * coefficients[band] + v * coefficients[band + 1] + h * v * coefficients[band + 2];
       }
-      value *= quantization;
+      value *= QUANTIZATION;
       for (let py = y + row; py < y + row + cell; py++) {
         for (let px = x + col; px < x + col + cell; px++) {
           const i = 4 * (py * width + px);
@@ -72,14 +69,12 @@ export function paintQuantizedCloneBlock(data, width, sums, x, y, size, coeffici
       }
     }
   }
-  return true;
 }
 
-export function findApproximateClonePairs({ sums, squares, width, height, size, detail, difference }, match) {
-  if (size > width || size > height || difference === 0) return 0;
+export function findApproximateClonePairs({ sums, width, height, size }, match) {
+  if (size > width || size > height) return 0;
 
   const stride = width + 1;
-  const area = size * size;
   const step = Math.ceil(Math.sqrt(width * height / 1600000));
   const columns = Math.ceil(width / step);
   const count = columns * Math.ceil(height / step);
@@ -87,18 +82,12 @@ export function findApproximateClonePairs({ sums, squares, width, height, size, 
   const checksum = new Int32Array(count);
   const positions = new Int32Array(count);
   const coefficients = new Float64Array(size > 2 ? 16 : 4);
-  const quantization = Math.max(2, difference);
   let end = 0;
 
   for (let y = 0; y + size <= height; y += step) {
     const row = y / step * columns;
     for (let x = 0; x + size <= width; x += step) {
-      const a = y * stride + x;
-      const b = a + size * stride;
-      const mean = (sums[b + size] - sums[b] - sums[a + size] + sums[a]) / area;
-      const variance = (squares[b + size] - squares[b] - squares[a + size] + squares[a]) / area - mean * mean;
-      if (variance < detail) continue;
-      if (!quantizeBlock(sums, stride, x, y, size, coefficients, quantization)) continue;
+      quantizeBlock(sums, stride, x, y, size, coefficients);
       let primary = 0;
       let secondary = 0;
       for (const value of coefficients) {
@@ -120,10 +109,15 @@ export function findApproximateClonePairs({ sums, squares, width, height, size, 
     const position = sorted[first];
     let next = first + 1;
     while (next < end && hash[sorted[next]] === hash[position] && checksum[sorted[next]] === checksum[position]) next++;
-    // A descriptor repeated across the image (text, bricks, stripes) is ambiguous.
-    if (next - first > 1 && next - first <= 6) {
-      for (let a = first; a < next; a++) {
-        for (let b = a + 1; b < next; b++) match(pixelIndex(sorted[a]), pixelIndex(sorted[b]));
+    // Sample large buckets across the raster so repeated descriptors stay
+    // inspectable without enumerating a quadratic number of pairs.
+    const occurrences = next - first;
+    const samples = Math.min(6, occurrences);
+    for (let a = 0; a + 1 < samples; a++) {
+      const pa = sorted[first + Math.round(a * (occurrences - 1) / (samples - 1))];
+      for (let b = a + 1; b < samples; b++) {
+        const pb = sorted[first + Math.round(b * (occurrences - 1) / (samples - 1))];
+        match(pixelIndex(pa), pixelIndex(pb), occurrences);
       }
     }
     first = next;

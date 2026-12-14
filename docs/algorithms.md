@@ -1,6 +1,6 @@
 # Algorithms
 
-This document describes what each tool computes, which constants it uses, and what it returns. Thresholds are heuristics for visual triage; none of them is a calibrated probability.
+This document describes what each tool computes, which constants it uses, and what it returns. Measurements and candidate maps are reported without a confidence gate. Review flags highlight selected patterns using heuristic criteria and leave weaker results available. Sampling budgets, model parameters, and input requirements still define how each result is computed.
 
 ## 1. File inspection
 
@@ -32,7 +32,7 @@ For ISO-BMFF files the box length is validated (`≥16`, within the buffer, mult
 - Marker offsets, JPEG comments, and table values are visible in the metadata view. To bound storage, marker display retains at most 4096 entries; comments retain at most 100 entries and 4096 bytes each. Tables 0 and 1 are classified by exact match to the standard IJG luminance and chrominance tables. Exact pairs matching [Pillow's Photoshop-equivalent JPEG presets](https://pillow.readthedocs.io/en/stable/reference/JpegPresets.html) are separately identified; other software can use these tables, so a match does not identify the encoder. The limited reference set does not cover every Photoshop version or quality. Redefined tables remain indeterminate. Reference data and its license are credited in [pillow-license.txt](pillow-license.txt).
 - **Quality** (`qualityFromTable`) compares the table against the IJG standard table scaled for every quality 1–100, using `floor(5000/Q)` below 50 and `200 − 2Q` at or above 50, clamped to 1…255 (8-bit) or 1…32767 (16-bit). A value is reported only when exactly one quality matches; custom tables return `null`.
 - **Frame dimensions & stream info** come from the first SOF marker, capturing `coding_mode`, chroma `subsampling`, `component_count`, `scan_count` (`SOS`), `dht_count`, `restart_interval` (`DRI`), and `app_segments`.
-- **Service & encoder compatibility heuristics** (`inferServiceIndicators`) inspect stripped EXIF/XMP/thumbnail flags, quantization tables, progressive multi-scan 4:2:0 streams, and software/APP markers to surface common platform/pipeline patterns (e.g., Meta/Instagram/Facebook, Apple iOS, Photoshop presets, X/Twitter, WebP/PNG encoders, progressive CDNs). These are structural patterns, not attribution.
+- **Service and encoder indicators** (`inferServiceIndicators`) report matching quantization tables, software and encoder strings, and recognized container markers. JPEG dimensions, scan count, subsampling, and estimated quality are shown as measurements.
 - **MPF** is noted when an `FF E2` segment starts with `MPF\0`, because multi-picture JPEG legitimately carries auxiliary images after the first EOI.
 - **C2PA** is detected from `FF EB` APP11 JUMBF segments: a `jumb`/`jumd` description with the C2PA UUID and `c2pa` label, followed by strictly ordered continuations of the same instance and declared length. `c2pa_present` is true only when exactly one complete store is assembled. Signatures and claims are **not** verified.
 
@@ -89,11 +89,11 @@ A mention is not a declaration, and any metadata can be edited.
 When IFD1 contains a thumbnail, it is compared with the decoded primary image:
 
 1. Rotations of 0°, 90°, 180°, and 270° are considered, plus horizontal mirroring.
-2. Pairs whose aspect ratio differs by more than 8% are skipped.
-3. Both images are drawn to the same canvas no larger than 256 px on the long side.
-4. Luminance correlation and mean absolute difference are computed over all pixels. Correlation is `null` when either variance is below 4 (low-contrast content).
+2. Orientations are ranked by aspect-ratio agreement, then by luminance correlation.
+3. The primary image is center-cropped to the thumbnail’s aspect ratio. Both are resized to at most 256 px on the long side.
+4. The report gives luminance correlation and mean absolute difference. Correlation is undefined when either image has constant luminance.
 
-The viewer offers `Blend overlay`, a horizontal `Split wipe`, and raw or 6× amplified RGB difference modes. Alignment tests only rotations and mirroring; it does not compensate for cropping. A correlation below **0.75** raises the `thumbnail_difference` observation. Cropping, camera preview pipelines, and edited metadata can all lower it.
+The viewer offers a blend overlay, a horizontal split wipe, and raw or 6× RGB difference. Cropping, camera preview pipelines, and edited metadata can all affect the measurements.
 
 ## 3. Interactive pixel tools
 
@@ -132,7 +132,7 @@ The engine uses the full decoded dimensions. For JPEG and 8-bit truecolour PNG i
 - Mean subtraction and a separable Hann window.
 - In-place radix-2 FFT: rows then columns, with precomputed bit-reversal, cosine, and sine tables.
 - Magnitude is `log1p(hypot(re, im))`, shifted so the centre is zero frequency. Display range maps the 1st–99.9th percentile to 0–255 with a blue→green→white ramp and adds centre lines and radii.
-- **Spike detection:** radial-mean baseline per radius. A bin counts as a spike when, on one half-plane and for `N/6 ≤ r < N/2 − 5`, its magnitude exceeds `1.55 × baseline + 1.2` and is a local maximum in x and y. Mirrored bins are not double-counted.
+- **Local peaks:** counts maxima on one half-plane, excluding zero frequency. Reports the strongest peak’s excess over the mean at its radius.
 
 ### 4.3 PCA color decomposition
 
@@ -147,62 +147,46 @@ The engine uses the full decoded dimensions. For JPEG and 8-bit truecolour PNG i
 
 - Converts to luma.
 - For each axis, sums absolute neighbour differences per phase `position mod 8`.
-- Phase strength is `peak / max(mean of the other seven, 0.5)`.
-- A global phase is accepted at strength **≥1.25**. The image is then tiled in 32 px squares (15 px margin), each local phase is tested at **≥1.55**, and a tile is "mismatched" when a measured axis uses a different phase from the global one.
-- More than **15%** mismatched tiles raises `grid_variation`; the overlay draws red for mismatched, green for matching, and white grid lines where a global phase was found.
-- Requires at least 32×32 px and a JPEG source.
-- **8×8 DCT analysis** reads quantized AC coefficients from the first full-resolution component of a baseline Huffman JPEG with one scan. Progressive and other unsupported streams report why the check is unavailable.
-- The energy map uses dequantized AC coefficients. The periodicity check excludes padded edge blocks and evaluates five low-frequency AC bands over nonzero coefficients from −48 to 48. A band needs at least 300 eligible samples. A candidate period between 2 and 16 needs at least three bands to meet the comb criterion. This is an uncalibrated compression-history signal.
+- Reports the strongest phase and its ratio to the other phases’ mean when measurable. Flat or tied phases may be indeterminate. The map compares local phases in 32 px tiles with the overall phase.
+- For a JPEG, the block-grid map is available even if the phase cannot be measured. Red marks tiles with a different phase, green marks matching tiles, and white lines show the overall phase.
+- **8×8 DCT analysis** reads baseline Huffman JPEG coefficients. The energy map uses dequantized AC values. The periodicity scan ranks periods 2–16 across all populated bands using a sample-weighted ratio, excluding padded blocks. It reports scores and sample support for interpretation.
 
 ### 4.5 JPEG ghost sweep
 
-- Requires a JPEG source with an estimated quality ≥25. The sweep tests all 64 JPEG grid origins by cropping zero to seven source pixels from the left and top before encoding. It records the offsets, browser quality settings, and total complete block measurements across phases. The total counts overlapping samples more than once.
-- Re-encodes at every quality 10…95 in steps of 5 below the estimated source quality, plus the source quality itself.
-- Error per 16×16 block is the mean squared RGB difference divided by `3 × 16 × 16`.
-- A block is a "dip" when its error is lower than both neighbours in the sweep by more than **18%**, ignoring levels within 10 of the source quality and skipping flat blocks (neighbour error <0.5).
-- Dips are grouped into 4-connected regions of equal quality. A region of **at least 8 blocks** raises `recompression_cluster`. The largest region over all offsets is highlighted in source coordinates. Testing more offsets creates more chances for an incidental cluster. The threshold has not been calibrated for the larger search.
+- Requires a JPEG with at least one complete 16×16 block. Tests each of the 64 grid origins that still has a complete block after the offset.
+- Sweeps browser JPEG quality settings below the source quality estimate when available. With no estimate, it scans the planned full range.
+- Error is mean squared RGB difference per block. A local minimum is any measured dip below both adjacent quality settings.
+- Highlights the largest group of connected blocks with the same minimum quality, including single blocks. The report includes the mean dip depth. If there is no local minimum, the output shows the source and the report gives the measurements available.
 
 ### 4.6 LSB pairs-of-values
 
 - Requires an 8-bit truecolour PNG. The pairs-of-values test reads stored RGB directly from PNG scanlines, including samples beneath transparency, before browser color conversion.
 - Blue-channel statistics appear under Steganography → Statistical indicators. RGB bit-plane rendering is available under Stored bit planes.
-- On the blue channel, for each pair `(2k, 2k+1)` with at least 10 samples:
+- On the blue channel, for each pair `(2k, 2k+1)` with any samples:
   `χ² += (a − b)² / (a + b)`, `dof++`.
 - Reports `χ²/dof`, one-bit ratio over blue values, and its distance from 0.5.
-- Sparse data yields `null`; the test describes distribution shape and does not detect a specific payload.
+- Includes sparse populated pairs. The statistic describes the sample distribution.
 
 ## 5. Copy-move candidates
 
 ### 5.1 Spatial block matching (primary)
 
-- Source resolution.
-- 16×16 blocks sampled every 4 px.
-- Each block gets a 4×4 cell signature normalised around the block mean and rounded; blocks with variance below the adjustable minimum (default 45) are skipped, and blocks with cell variance ≥20 are also queued for approximate matching.
-- **Exact matches** are found with a double rolling hash (8×8 window, row base 257, column base 263) over every pixel, so translations off the 4 px grid are still found. Anchor lists longer than 12 are treated as texture and skipped.
-- **Approximate matches** compare the next eight signatures in sorted order; total signature difference must be ≤4.
-- Minimum displacement is **28 px**. Accepted mean absolute difference is **≤0.5** for exact and **≤7** by default after removing a constant brightness bias for approximate matches; the maximum is adjustable.
-- Matches are grouped by displacement vector. A group needs **≥16** matches by default; the minimum is adjustable and its largest connected region is retained.
-- Settings affect the spatial pass only; the signature prefilter, exact matching and ORB check retain their own fixed thresholds. Up to six clusters are reported; `coherent_candidate` is true when the leading cluster has **≥30** pairs. The overlay colours each cluster and covers both source and target blocks.
+- Defaults to 16×16 blocks and a 1024 px image side. Block size and analysis resolution are adjustable.
+- The exact pass verifies full blocks of equal quantized luminance after a rolling-hash lookup. The approximate pass compares quantized Haar descriptors and samples common buckets to bound the number of pairs.
+- The scanner ranks connected displacement groups by their support, residual error, and descriptor ambiguity. A single candidate remains eligible for display.
+- The overlay draws up to eight ranked groups or up to 24 with Show more. Gray indicates local repetition between overlapping blocks. The report gives the total number of candidate groups and scores for the groups shown.
 
 ### 5.2 ORB feature check
 
-When the spatial pass completes, the independent keypoint check runs at source resolution:
-
-- ORB with 5000 features, self-matched with `knnMatch(k=3)`.
-- Lowe ratio **0.75**, minimum separation `max(28 px, 2% of the short side)`, duplicate pairs removed.
-- Candidates are clustered by displacement within 15 px; groups need **≥12** pairs.
-- Each group is fitted with `estimateAffine2D` (RANSAC, 3 px, 2000 iterations, 0.995 confidence).
-- A region is useful when it has **≥26 inliers**, an inlier ratio **≥0.6**, and a matched footprint **≥3%** of the analysis image.
-
-This is reported as `repeated_features`; the code does not claim which copy, if either, was edited.
+- Self-matches up to 5000 ORB features. Nearest-neighbor distance and its ratio to the runner-up rank candidates. Self-pairs and duplicate pairs are omitted.
+- Fits affine models to nearby displacement groups using RANSAC with a 3 px residual tolerance. Matches between separate keypoint neighborhoods lead the report when they yield a fit. The report counts overlapping candidates and labels a fit based on them.
+- Shows ranked descriptor candidates even if an affine model could not be fitted. Amber lines identify the leading fit’s inliers.
 
 ## 6. Pairwise ORB matching
 
-- Both images are decoded to greyscale at source resolution.
-- ORB with 2500 features; brute-force Hamming `knnMatch(k=2)`.
-- Lowe ratio **0.75**; one best match per reference descriptor.
-- With at least 5 pairs, `findHomography` (RANSAC, 4 px, 2000 iterations, 0.995) marks inliers. Fewer than 5 pairs cannot be tested and return `null`.
-- Evidence is a side-by-side canvas labeled with the type of lines drawn: homography inliers or descriptor candidates without a supported fit. The report gives the inlier bounding-box area fraction in each image when a fit has inliers.
+- Both images are decoded to greyscale at source resolution. Up to 2500 ORB features are compared with Hamming distance.
+- Retains the closest match per reference descriptor and ranks candidates by their nearest-neighbor ratio and distance.
+- With at least four pairs it can fit a homography using RANSAC with a 4 px residual tolerance. The overlay shows descriptor candidates and marks fitted inliers in amber. The report gives each inlier bounding-box area when measurable.
 
 ## 7. Reference residuals
 
@@ -218,37 +202,22 @@ This is reported as `repeated_features`; the code does not claim which copy, if 
 
 - Requires valid GPS and a `capture_time_utc` value produced by the offset-aware parser.
 - Solar azimuth and elevation use the NOAA solar equations (Julian date, mean longitude/anomaly, equation of centre, apparent longitude, obliquity, declination, equation of time, hour angle). Results are degrees from north and degrees above the horizon.
-- Shadow candidates use an integral image:
-  - Darker-than-neighbourhood pixels: mean over radius 30 minus pixel, thresholded at the 88th percentile of darkness.
-  - Bright pixels: above the local radius-15 mean by 25.
-  - Connected components need area ≥`max(150, 0.15% of pixels)`; dark regions must be elongated at least 1.4:1.
-  - Each dark region is paired with the nearest bright region within half the image diagonal and at least 3% of the diagonal away.
-  - Vectors are sorted by length; the top 80 are drawn. Angle 0° points up, 90° right.
-- Comparing image-space direction with world-space sun azimuth requires camera pose, which the app does not estimate.
+- Shadow candidates compare each pixel to its local mean. The algorithm pairs the largest darker connected regions with their nearest lighter regions by mean luminance. It draws up to 80 vectors, ranked by length.
+- Comparing image-space direction with world-space solar azimuth requires camera pose, which the app does not estimate.
 
-## 9. Thresholds at a glance
+## 9. Input, sampling, and display limits
 
 | Constant | Value | Used by |
 | --- | --- | --- |
 | File limit | 50 MiB | Intake |
 | Pixel limit | 40 MP | Intake |
-| Analysis long side | Source dimensions | Pixel analysis |
 | Worker timeout | 300 s of inactivity | Suite workers |
-| Thumbnail flag | correlation < 0.75 | Metadata |
-| FFT spike | > 1.55 × radial baseline + 1.2 | Statistics |
-| BAG global / local phase | 1.25 / 1.55 | Statistics |
-| BAG mismatch flag | > 15% of tiles | Statistics |
-| Ghost dip depth | > 18% below both neighbours | Statistics |
-| Ghost cluster flag | ≥ 8 blocks | Statistics |
-| LSB pair minimum | 10 samples per pair | Statistics |
-| Copy-move block / step | 16 px / 4 px | Copy-move |
-| Copy-move min displacement | 28 px | Copy-move |
-| Copy-move group / flag | ≥ 16 by default / ≥ 30 pairs | Copy-move |
-| ORB self-match ratio | 0.75 | Copy-move ORB |
-| Affine useful | ≥ 26 inliers, ≥ 0.6 ratio, ≥ 3% footprint | Copy-move ORB |
-| Pairwise ratio / homography | 0.75 / 4 px RANSAC | Pairwise |
+| Default spatial block and image size | 16 px and 1024 px long side | Copy-move |
+| Spatial overlay | 8 groups, or 24 with Show more | Copy-move |
+| ORB display budget | 160 pairs | Copy-move ORB and Pairwise |
+| Geometric residual tolerance | 3 px affine, 4 px homography | ORB model fits |
 | Residual tile | 128 px | Reference residuals |
-| Shadow component | ≥ max(150 px, 0.15%) | Shadow |
+| Shadow display budget | 80 vectors from the 160 largest regions per class | Shadow |
 
 ## 10. Evidence artifacts
 

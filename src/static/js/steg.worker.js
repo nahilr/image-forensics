@@ -3,7 +3,7 @@ import {readHiddenPng} from "./hidden-pixels.js";
 import {extractPlane, readBmpSamples, hexDump} from "./steg-planes.js";
 import {inspectStructure, scanSignatures} from "./steg-structure.js";
 import {pngStegStats, jpegStegStats} from "./steg-stats.js";
-import {extractSteghide} from "./steg-compat.js";
+import {bmpCarrierLayout, extractSteghide} from "./steg-compat.js";
 
 async function samples(file, bytes) {
   if (bytes[0] === 66 && bytes[1] === 77) return readBmpSamples(bytes);
@@ -16,18 +16,30 @@ async function processRequest({file, action, settings, passphrase}) {
   if (action === "scan") {
     const structure = inspectStructure(source);
     const bmp = structure.format === "BMP";
-    let stats = [], planes = false, alpha = false;
+    let stats = [], planes = false, alpha = false, carrier = false, carrierReason;
     try {
       if (structure.format === "PNG" || bmp) {
         const raw = await samples(file,source);
         planes = true;
         alpha = raw.alpha;
         stats = [["Stored samples", (bmp ? "BMP" : "PNG") + " · " + raw.width + " × " + raw.height], ...pngStegStats(raw)];
-      } else if (structure.format === "JPEG") stats = jpegStegStats(source);
+      } else if (structure.format === "JPEG") {
+        stats = jpegStegStats(source);
+        carrier = true;
+      }
     } catch (error) {
       structure.warnings.push(error.message);
+      if (structure.format === "JPEG") carrierReason = error.message;
     }
-    return {structure, stats, planes, alpha, carrier:bmp || structure.format === "JPEG", sha256:await sha256(source)};
+    if (bmp) {
+      try {
+        bmpCarrierLayout(source);
+        carrier = true;
+      } catch (error) {
+        carrierReason = error.message;
+      }
+    }
+    return {structure, stats, planes, alpha, carrier, carrierReason, sha256:await sha256(source)};
   }
   let bytes, preview, details;
   if (action === "plane") {

@@ -57,9 +57,9 @@ test("single-row RGB statistics preserve neighbor differences and mark undefined
 
 test("the FFT reports high-band peaks for a periodic image and none for a flat field", async () => {
   const flat = await generate2DFftSpectrum(image(2, 2, () => 100));
-  assert.equal(flat.metrics.spike_count, 0);
+  assert.equal(flat.metrics.peak_count, 0);
   const wave = await generate2DFftSpectrum(image(256, 256, (x) => 128 + 100 * Math.cos(x * 2 * Math.PI * 47 / 256)));
-  assert.ok(wave.metrics.spike_count > 0);
+  assert.ok(wave.metrics.peak_count > 0);
   assert.equal(wave.metrics.sample_width, 256);
 });
 
@@ -111,7 +111,7 @@ test("statistics keeps FFT evidence when the stored PNG parser fails", async () 
   const result = await runStatistics(new Blob([pngHeader]), "PNG");
   assert.equal(result.type, "result");
   assert.equal(result.evidence_files[0].blob.type, "image/png");
-  assert.equal(result.metrics.fft.spike_count, 0);
+  assert.equal(result.metrics.fft.peak_count, 0);
   assert.deepEqual(result.metrics.lsb, { available: false, reason: "Invalid PNG header." });
 });
 
@@ -178,6 +178,14 @@ test("PCA previews keep files with identical file metadata distinct", async () =
   assert.equal(decodes, 2);
 });
 
+test("thumbnail correlation measures low-contrast samples and leaves constant samples undefined", () => {
+  const { compareLuminance } = loadWorker("local-analysis", ["compareLuminance"]);
+  const pixels = (...values) => Uint8ClampedArray.from(values.flatMap(value => [value, value, value, 255]));
+  const weak = compareLuminance(pixels(50, 51, 50, 51), pixels(70, 72, 70, 72));
+  assert.ok(Math.abs(weak.correlation - 1) < 1e-9);
+  assert.equal(compareLuminance(pixels(30, 30, 30, 30), pixels(70, 72, 70, 72)).correlation, null);
+});
+
 test("JPEG grid phases identify both axes and avoid fabricating results for a flat field", async () => {
   const makeBlocks = (x, y) => Math.floor(x / 8) % 2 * 100 + Math.floor((y - 3) / 8) % 2 * 40 + 60;
   const { metrics } = await generateBlockArtifactGrid(image(96, 80, makeBlocks));
@@ -185,18 +193,18 @@ test("JPEG grid phases identify both axes and avoid fabricating results for a fl
   assert.equal(metrics.offset_y, 3);
   assert.equal(metrics.mismatched_blocks_pct, 0);
   const flat = await generateBlockArtifactGrid(image(64, 64, () => 95));
-  assert.equal(flat.metrics.grid_detected, false);
+  assert.equal(flat.metrics.phase_measured, false);
   assert.equal(flat.metrics.mismatched_blocks_pct, null);
-  assert.equal(flat.blob, null);
+  assert.ok(flat.blob);
 });
 
-test("blue-channel LSB statistics use both counts, with no made-up score for sparse data", async () => {
+test("blue-channel LSB statistics use both counts, including sparse populated pairs", async () => {
   const input = image(20, 1, (x) => [0, 0, x < 15 ? 100 : 101, 255]);
   const { metrics } = await generateLsbStego(input);
   assert.equal(metrics.chi_per_dof, 5);
   assert.equal(metrics.dof, 1);
   assert.equal(metrics.lsb_one_ratio, 0.25);
-  assert.equal((await generateLsbStego(image(1, 1, () => 100))).metrics.chi_per_dof, null);
+  assert.equal((await generateLsbStego(image(1, 1, () => 100))).metrics.chi_per_dof, 1);
   assert.equal((await generateLsbStego(image(20, 1, () => [0, 0, 100, 128]))).metrics.available, false);
 });
 
@@ -208,16 +216,25 @@ test("copy-move matching locates a contiguous exact copy with an off-grid transl
   };
   const input = image(192, 144, next);
   const clean = await generateSpatialCopyMove(input);
-  assert.equal(clean.metrics.matched_pairs, 0);
-  assert.equal(clean.blob, null);
+  assert.ok(clean.blob);
+  assert.ok(clean.metrics.clusters.every(cluster => cluster.match_type !== "exact"));
 
   const dx = 73, dy = 53;
+  const small = { ...input, data: input.data.slice() };
+  for (let y = 16; y < 32; y++) {
+    const source = (y * input.width + 12) * 4;
+    small.data.copyWithin(source + (dy * input.width + dx) * 4, source, source + 16 * 4);
+  }
+  const one = await generateSpatialCopyMove(small);
+  assert.ok(one.metrics.clusters.some(cluster => cluster.match_type === "exact"
+    && cluster.candidate_matches === 1 && cluster.displacement_px[0] === dx && cluster.displacement_px[1] === dy));
+
   for (let y = 16; y < 72; y++) {
     const source = (y * input.width + 12) * 4;
     input.data.copyWithin(source + (dy * input.width + dx) * 4, source, source + 56 * 4);
   }
   const result = await generateSpatialCopyMove(input);
-  assert.equal(result.metrics.coherent_candidate, true);
+  assert.ok(result.blob);
   assert.deepEqual(Array.from(result.metrics.clusters[0].displacement_px), [dx, dy]);
 });
 
@@ -246,14 +263,12 @@ test("copy-move finds a perturbed patch at a displacement off both sampling axes
   assert.ok(detected.candidate_matches >= 8);
 });
 
-test("the quantized preview uses the selected approximate descriptor tolerance", async () => {
-  const input = image(16, 16, (x, y) => 40 + 8 * Math.floor(x / 4) + 6 * Math.floor(y / 4));
-  const fine = await generateSpatialCopyMove(input, { showQuantized: true, difference: 3 });
-  assert.equal(fine.metrics.candidate_blocks, 1);
-  const finePixels = TestCanvas.lastPixels.slice();
-  const coarse = await generateSpatialCopyMove(input, { showQuantized: true, difference: 20 });
-  assert.equal(coarse.metrics.quantized_preview, true);
-  assert.notDeepEqual(TestCanvas.lastPixels, finePixels);
+test("the quantized preview draws blocks on a constant image", async () => {
+  const input = image(16, 16, () => 42);
+  const preview = await generateSpatialCopyMove(input, { showQuantized: true });
+  assert.equal(preview.metrics.quantized_preview, true);
+  assert.equal(preview.metrics.candidate_blocks, 1);
+  assert.deepEqual([...TestCanvas.lastPixels.slice(0, 4)], [42, 42, 42, 255]);
 });
 
 test("pairwise RANSAC preserves correct projective correspondence and rejects outliers", async () => {
@@ -264,7 +279,8 @@ test("pairwise RANSAC preserves correct projective correspondence and rejects ou
   const outliers = [{ target: { x: 100, y: 100 }, reference: { x: 0, y: 0 } }];
   const result = homographyInliers(cv, [...translated, ...outliers]);
   assert.deepEqual(Array.from(result), translated);
-  assert.equal(homographyInliers(cv, translated.slice(0, 4)), null);
+  assert.deepEqual(Array.from(homographyInliers(cv, translated.slice(0, 4))), translated.slice(0, 4));
+  assert.equal(homographyInliers(cv, translated.slice(0, 3)), null);
 });
 
 test("copy-move keypoint footprint counts matched regions without counting the gap between them", () => {

@@ -180,7 +180,7 @@ function observation(result, id, label, description) {
   result.observations.push({ id, label, description });
 }
 
-function thumbnailCanvas(source, angle, mirror, w, h) {
+function thumbnailCanvas(source, angle, mirror, w, h, cover = false) {
   const canvas = new OffscreenCanvas(w, h);
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   ctx.translate(w / 2, h / 2);
@@ -189,16 +189,26 @@ function thumbnailCanvas(source, angle, mirror, w, h) {
   const swap = angle % 180 !== 0;
   const width = swap ? h : w;
   const height = swap ? w : h;
-  ctx.drawImage(source, -width / 2, -height / 2, width, height);
+  if (cover) {
+    const scale = Math.max(width / source.width, height / source.height);
+    const sw = source.width * scale, sh = source.height * scale;
+    ctx.drawImage(source, -sw / 2, -sh / 2, sw, sh);
+  } else {
+    ctx.drawImage(source, -width / 2, -height / 2, width, height);
+  }
   return canvas;
 }
 
 function compareLuminance(a, b) {
   const count = a.length / 4;
+  let variesA = false, variesB = false, firstA, firstB;
   let sumA = 0, sumB = 0, squareA = 0, squareB = 0, products = 0, delta = 0;
   for (let i = 0; i < a.length; i += 4) {
     const x = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2];
     const y = 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2];
+    if (i === 0) { firstA = x; firstB = y; }
+    variesA ||= x !== firstA;
+    variesB ||= y !== firstB;
     sumA += x;
     sumB += y;
     squareA += x * x;
@@ -208,7 +218,7 @@ function compareLuminance(a, b) {
   }
   const varianceA = Math.max(0, squareA / count - (sumA / count) ** 2);
   const varianceB = Math.max(0, squareB / count - (sumB / count) ** 2);
-  const correlation = varianceA >= 4 && varianceB >= 4
+  const correlation = variesA && variesB && varianceA > 0 && varianceB > 0
     ? Math.max(-1, Math.min(1, (products / count - sumA * sumB / count ** 2) / Math.sqrt(varianceA * varianceB)))
     : null;
   return { correlation, mean_difference: delta / count };
@@ -234,14 +244,14 @@ async function compareThumbnail(image, signal) {
       const swap = angle % 180 !== 0;
       const width = swap ? thumbnail.height : thumbnail.width;
       const height = swap ? thumbnail.width : thumbnail.height;
-      if (Math.abs(Math.log((width / height) / aspect)) > Math.log(1.08)) continue;
+      const aspectDistance = Math.abs(Math.log((width / height) / aspect));
       const scale = Math.min(1, 256 / Math.max(width, height));
       const w = Math.max(1, Math.round(width * scale));
       const h = Math.max(1, Math.round(height * scale));
       const dimKey = `${w}x${h}`;
       let mainEntry = primaryCache.get(dimKey);
       if (!mainEntry) {
-        const main = thumbnailCanvas(primary, 0, false, w, h);
+        const main = thumbnailCanvas(primary, 0, false, w, h, true);
         const pixels = main.getContext("2d").getImageData(0, 0, w, h).data;
         mainEntry = { main, pixels };
         primaryCache.set(dimKey, mainEntry);
@@ -250,16 +260,17 @@ async function compareThumbnail(image, signal) {
         const thumb = thumbnailCanvas(thumbnail, angle, mirrored, w, h);
         const thumbImg = thumb.getContext("2d").getImageData(0, 0, w, h);
         const metrics = compareLuminance(thumbImg.data, mainEntry.pixels);
-        if (!best || (metrics.correlation ?? -2) > (best.metrics.correlation ?? -2)) {
+        if (!best || aspectDistance < best.aspectDistance ||
+            (aspectDistance === best.aspectDistance && (metrics.correlation ?? -2) > (best.metrics.correlation ?? -2))) {
           best = {
+            aspectDistance,
             thumbnail: thumb,
             primary: mainEntry.main,
-            metrics: { ...metrics, rotation_degrees: angle, mirrored },
+            metrics: { ...metrics, rotation_degrees: angle, mirrored, thumbnail_aspect_ratio: width / height, primary_aspect_ratio: aspect },
           };
         }
       }
     }
-    if (!best) return { reason: "Thumbnail comparison skipped because the aspect ratios differ." };
     const { width, height } = best.thumbnail;
     const proof = new OffscreenCanvas(width * 2 + 8, height);
     const ctx = proof.getContext("2d");
@@ -324,14 +335,14 @@ async function inspectMetadata(result, image, signal) {
           false, "Metadata comparison",
           {
             kind: "comparison",
-            description: "Luminance correlation between the embedded preview and the decoded image. Cropping, camera previews and editing can all affect it.",
+            description: "Luminance correlation between the embedded preview and the decoded image, center-cropped to the preview’s aspect ratio. Cropping, camera previews and editing can all affect it.",
           },
         ));
         if (correlation === null) {
-          result.findings.push("Thumbnail correlation is undefined for this low-contrast content.");
+          result.findings.push("Thumbnail correlation is undefined when either image has constant luminance.");
         } else {
           result.findings.push(`Thumbnail-to-primary luminance correlation: ${correlation.toFixed(3)}.`);
-          if (correlation < 0.75) observation(result, "thumbnail_difference", "Low thumbnail similarity", "The embedded thumbnail and primary image differ. Cropping, camera previews and edited metadata can affect this comparison.");
+          if (correlation < 0.75) observation(result, "thumbnail_difference", "Low thumbnail similarity", "The aligned preview and primary image have low luminance correlation. Cropping and camera previews can affect this measurement.");
         }
       }
     } catch (error) {
@@ -352,44 +363,46 @@ function describeStatistics(result, output) {
   if (m.fft?.available === false) {
     result.findings.push(`Fourier spectrum: ${m.fft.reason || "unavailable for this source"}`);
   } else if (m.fft) {
-    result.findings.push(`Fourier spectrum: ${m.fft.spike_count} peaks met the heuristic threshold.`);
+    result.findings.push(`Fourier spectrum: ${m.fft.peak_count ?? m.fft.spike_count} local peaks.`);
   }
   if (m.pca) result.findings.push(`RGB principal components explain ${m.pca.variance_pct.map((value) => value.toFixed(2) + "%").join(", ")} of color variance.`);
   for (const [label, metric] of [["JPEG block grid", m.bag], ["8×8 DCT periodicity", m.dct], ["JPEG recompression sweep", m.ghost], ["LSB pair test", m.lsb]]) {
     if (metric?.available === false) result.findings.push(`${label}: ${metric.reason || "unavailable for this source"}`);
   }
   if (m.dct?.available) {
-    if (m.dct.double_compression_signal) {
-      const description = `Stored JPEG AC coefficient histograms show periodic spacing (period ${m.dct.detected_period}, ratio ${m.dct.periodicity_ratio}×). Double saving or strong tonal periodicity can produce this pattern.`;
-      result.findings.push(description);
-      observation(result, "double_jpeg_periodicity", "DCT quantization periodicity", description);
-    } else if (m.dct.periodicity_bands_eligible < 3) {
-      result.findings.push("Too few eligible AC bands to assess multi-band periodicity.");
-    } else {
-      result.findings.push(`8×8 DCT coefficient scan (${m.dct.blocks_analyzed} blocks) detected no multi-band quantization periodicity.`);
-    }
+    const period = m.dct.leading_period ?? m.dct.detected_period;
+    result.findings.push(period == null
+      ? "No populated AC coefficient bands were available to compare for periodicity."
+      : `Stored JPEG AC coefficients show their highest periodicity score at period ${period} (${m.dct.periodicity_ratio}× across ${m.dct.periodicity_bands_eligible} populated bands).`);
   }
-  if (m.bag?.grid_detected) {
-    if (Number.isFinite(m.bag.mismatched_blocks_pct)) {
-      const description = `${m.bag.mismatched_blocks_pct.toFixed(1)}% of evaluated textured regions differ from the dominant grid phase.`;
-      result.findings.push(description);
-      if (m.bag.mismatched_blocks_pct > 15) observation(result, "grid_variation", "Block-grid phase variation", description);
-    } else {
-      result.findings.push("A dominant 8×8 phase was found, with too few measurable regions for a local phase comparison.");
+  const periodicCandidate = m.dct?.periodicity_scores?.find(score => score.supporting_bands >= 3);
+  if (periodicCandidate) {
+    observation(result, "double_jpeg_periodicity", "DCT quantization periodicity", `Stored coefficients show periodic spacing at period ${periodicCandidate.period} across ${periodicCandidate.supporting_bands} bands. Scene tones and recompression can both contribute.`);
+  }
+  if (m.bag?.available) {
+    result.findings.push(Number.isFinite(m.bag.mismatched_blocks_pct)
+      ? `${m.bag.mismatched_blocks_pct.toFixed(1)}% of measured regions differ from the strongest overall 8×8 grid phase.`
+      : "The block grid map has no measurable local phase comparison.");
+    if (m.bag.strength >= 1.25 && m.bag.mismatched_blocks_pct > 15) {
+      observation(result, "grid_variation", "Block-grid phase variation", `${m.bag.mismatched_blocks_pct.toFixed(1)}% of measured regions differ from the strongest overall grid phase.`);
     }
-  } else if (m.bag?.available) {
-    result.findings.push("No dominant 8×8 phase met the grid test threshold in the sampled pixels.");
   }
   if (m.ghost?.status === "not_run") result.findings.push(`JPEG ghost sweep: Not run. ${m.ghost.reason}`);
   if (m.ghost?.tested_grid_offsets) {
     result.findings.push(`JPEG ghost sweep tested ${m.ghost.tested_grid_offsets.length} grid offsets and measured ${m.ghost.measured_blocks} complete blocks across those offsets.`);
-  }
-  if (m.ghost?.foreign_cluster_detected) {
-    const description = `A ${m.ghost.largest_cluster}-block cluster minimizes at browser quality Q${m.ghost.foreign_quality}. The candidate crop starts at offset (${m.ghost.candidate_grid_offset.join(", ")}) in source pixels. Scene detail and codec behavior can create similar clusters.`;
-    result.findings.push(description);
-    observation(result, "recompression_cluster", "Recompression minimum cluster", description);
-  } else if (m.ghost?.dominant_quality != null) {
-    result.findings.push(`The source quantization tables estimate Q${m.ghost.dominant_quality}. No lower-quality region met the sweep threshold.`);
+    result.findings.push(m.ghost.dominant_quality == null
+      ? "The JPEG recompression sweep used all planned qualities because the source save quality could not be estimated."
+      : `The source quantization tables estimate Q${m.ghost.dominant_quality}.`);
+    if (m.ghost.largest_cluster) {
+      const depth = Number.isFinite(m.ghost.mean_dip_depth) ? ` Mean dip depth: ${(100 * m.ghost.mean_dip_depth).toFixed(1)}%.` : "";
+      result.findings.push(`The largest recompression minimum covers ${m.ghost.largest_cluster} block(s) at browser Q${m.ghost.foreign_quality}, starting from grid offset (${m.ghost.candidate_grid_offset.join(", ")}).${depth}`);
+      if (m.ghost.dominant_quality != null && m.ghost.foreign_quality < m.ghost.dominant_quality &&
+          m.ghost.largest_cluster >= 8 && m.ghost.mean_dip_depth >= 0.18) {
+        observation(result, "recompression_cluster", "Recompression minimum cluster", `A ${m.ghost.largest_cluster}-block region shows a lower-quality recompression minimum.${depth}`);
+      }
+    } else {
+      result.findings.push("The JPEG recompression sweep measured no local minimum in the inspected quality range.");
+    }
   }
   if (m.lsb?.available && Number.isFinite(m.lsb.chi_per_dof)) {
     result.findings.push(`LSB pairs-of-values statistic: χ²/dof ${m.lsb.chi_per_dof.toFixed(2)}.`);
@@ -403,7 +416,7 @@ function describeStatistics(result, output) {
       unavailableReason: item.unavailableReason,
     }));
   }
-  result.limitations.push("Statistics and thresholds describe the analyzed pixels. Use individual maps and their inputs to investigate possible explanations.");
+  result.limitations.push("Displayed statistics describe the analyzed pixels. Scene structure and the codec can create similar measurements.");
 }
 
 function describeWorkerResult(result, output) {
@@ -425,7 +438,7 @@ function describeWorkerResult(result, output) {
     describeStatistics(result, output);
   } else if (result.key === "keypoint") {
     if (m.quantized_preview) {
-      result.findings.push(`Displayed ${m.candidate_blocks} blocks with enough detail for approximate matching. Black areas were skipped.`);
+      result.findings.push(`Displayed ${m.candidate_blocks} quantized luminance blocks.`);
       result.evidence_files.push(evidence(
         "spatial_copy_move_candidates.png", output.evidence, "Quantized copy-move blocks", false, "Copy-move",
         { kind: "map", description: "Quantized luminance cells used to inspect spatial block descriptors." },
@@ -433,28 +446,30 @@ function describeWorkerResult(result, output) {
       return;
     }
     const top = m.clusters?.[0];
-    if (m.clone_settings) {
-      const { detail, difference, cluster, blockExponent } = m.clone_settings;
-      const size = 2 ** (blockExponent ?? 4);
-      result.findings.push(`Spatial thresholds: minimum detail variance ${detail}, maximum approximate difference ${difference}, minimum cluster ${cluster} blocks, block size ${size} × ${size} px.`);
+    if (m.clusters?.some(cluster => cluster.match_type === "exact" && cluster.candidate_matches >= 8 ||
+        cluster.match_type === "approximate" && cluster.candidate_matches >= 30 && cluster.mean_luma_difference <= 3)) {
+      observation(result, "repeated_regions", "Repeated-region candidate", "Separated regions share similar blocks at a consistent displacement. Genuine repetition can also produce matches.");
     }
-    result.findings.push(`Evaluated ${m.candidate_blocks || 0} near-exact search blocks and ${m.approximate_blocks || 0} approximate search blocks. Displayed ${m.clusters_count || 0} clusters from ${m.qualifying_clusters ?? m.clusters_count ?? 0} qualifying displacement groups.`);
+    if (m.clone_settings) {
+      const size = 2 ** (m.clone_settings.blockExponent ?? 4);
+      result.findings.push(`Compared ${size} × ${size} px blocks.`);
+    }
+    result.findings.push(`Evaluated ${m.candidate_blocks || 0} exact search blocks and ${m.approximate_blocks || 0} approximate search blocks. Displayed ${m.clusters_count || 0} of ${m.candidate_clusters ?? m.clusters_count ?? 0} ranked displacement groups.`);
     if (m.overlapping_clusters) result.findings.push("Gray areas show overlapping blocks with local repetition.");
     if (top) result.findings.push(`Leading displacement: (${top.displacement_px.join(", ")}) px in the analysis image, with ${top.candidate_matches} ${top.match_type || "candidate"} block matches.`);
-    if (m.coherent_candidate) observation(result, "repeated_regions", "Repeated-region candidate", "Blocks with similar appearance share a displacement. Genuine repeated patterns can also match.");
     result.evidence_files.push(evidence(
       "spatial_copy_move_candidates.png", output.evidence, "Spatial copy-move candidates",
       Boolean(output.evidence), "Copy-move",
       {
         kind: "overlay",
         description: "Colored areas show separated regions with matching blocks. Gray areas show local repetition in overlapping blocks. Repeated scene patterns can also match.",
-        unavailableReason: "No candidate cluster met the current similarity and spatial support settings.",
+        unavailableReason: "No matching blocks were found in the analysis image.",
       },
     ));
     result.limitations.push("Block matching tests translations. Scene repetition and the selected block size affect which regions match.");
   } else if (result.key === "keypoint-pairwise") {
-    result.findings.push(`Compared ${m.target_keypoints} target and ${m.reference_keypoints} reference keypoints. ORB descriptor filtering retained ${m.matched_descriptors} candidates.`);
-    const fitted = m.geometry_status === "supported";
+    result.findings.push(`Compared ${m.target_keypoints} target and ${m.reference_keypoints} reference keypoints. ORB nearest-neighbor matching returned ${m.matched_descriptors} candidates.`);
+    const fitted = m.geometry_status === "fitted" || m.geometry_status === "supported";
     if (fitted) {
       const targetPercent = (100 * m.target_inlier_bbox_fraction).toFixed(1);
       const referencePercent = (100 * m.reference_inlier_bbox_fraction).toFixed(1);
@@ -465,18 +480,16 @@ function describeWorkerResult(result, output) {
     } else if (m.geometry_status === "insufficient_candidates") {
       result.findings.push("Too few unique candidates for a homography fit.");
     } else {
-      result.findings.push("No homography had at least five inlier correspondences.");
+      result.findings.push("No homography could be fitted to the candidate correspondences.");
     }
     if (output.evidence) {
       result.evidence_files.push(evidence(
         "pairwise_orb_matches.png", output.evidence,
-        fitted ? "Pairwise ORB homography inliers" : "Pairwise ORB descriptor candidates",
+        fitted ? "Pairwise ORB homography inliers and descriptor candidates" : "Pairwise ORB descriptor candidates",
         false, "Feature matching",
         {
           kind: "overlay",
-          description: fitted
-            ? `Showing ${m.overlay_drawn_matches} of ${m.geometric_inliers} homography inliers.`
-            : `Showing ${m.overlay_drawn_matches} of ${m.matched_descriptors} descriptor candidates without a supported homography.`,
+          description: `Showing ${m.overlay_drawn_matches} of ${m.matched_descriptors} descriptor candidates. Amber lines indicate homography inliers.`,
         },
       ));
     }
@@ -509,20 +522,21 @@ async function addRegionFeatureCheck(result, image, signal) {
     result.metrics.regions = regions;
     const { analyzed_width: width, analyzed_height: height } = regions;
     result.findings.push(`ORB examined ${regions.keypoints} features in a ${width} × ${height} px analysis image and retained ${regions.candidate_pairs} candidate pairs.`);
-    if (!regions.coherent_candidate) {
-      result.findings.push("No candidate region pair met the affine consistency and coverage thresholds.");
-      return;
+    const scope = regions.affine_fit_scope?.toLowerCase();
+    result.findings.push(regions.geometric_inliers
+      ? `${regions.geometric_inliers} candidate matches fit the leading affine transform${scope ? ` between ${scope}` : ""}.`
+      : "No affine transform could be fitted to the candidate correspondences.");
+    if (scope === "separate neighborhoods" && regions.geometric_inliers >= 26 &&
+        regions.geometric_inlier_ratio >= 0.6 && regions.footprint_ratio >= 0.03) {
+      observation(result, "repeated_features", "Geometrically consistent repeated features", `${regions.geometric_inliers} feature matches between separate neighborhoods fit a common affine transform.`);
     }
-    const description = `${regions.geometric_inliers} candidate matches fit a common affine transform within the image. Genuine repeated objects can produce this pattern.`;
-    result.findings.push(description);
-    observation(result, "repeated_features", "Geometrically consistent repeated features", description);
     if (output.evidence) {
       result.evidence_files.push(evidence(
-        "repeated_region_feature_matches.png", output.evidence, "Geometrically consistent feature matches",
+        "repeated_region_feature_matches.png", output.evidence, "ORB regional feature matches",
         true, "Feature matching",
         {
           kind: "overlay",
-          description: "ORB correspondences that fit a common affine transform within the image. Repeated objects can produce the same pattern.",
+          description: `Showing ${regions.overlay_drawn_matches ?? 0} of ${regions.candidate_pairs} descriptor candidates. Amber lines indicate affine inliers.`,
         },
       ));
     }

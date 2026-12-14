@@ -337,62 +337,45 @@ async function shadow(file, metadata = {}) {
       integral[iBase + x] = integral[prevBase + x] + row;
     }
   }
-  const darker = new Int16Array(len);
+  const dark = new Uint8Array(len);
   const bright = new Uint8Array(len);
-  const darkHist = new Uint32Array(512);
   for (let y = 0; y < height; y++) {
-    const y0 = y > radius ? y - radius : 0;
-    const y1 = y + radius + 1 < height ? y + radius + 1 : height;
-    const by0 = y > localR ? y - localR : 0;
-    const by1 = y + localR + 1 < height ? y + localR + 1 : height;
-    const rowY0 = y0 * stride, rowY1 = y1 * stride;
-    const rowBY0 = by0 * stride, rowBY1 = by1 * stride;
-    const dy = y1 - y0, dby = by1 - by0;
-    const rowP = y * width;
+    const y0 = Math.max(0, y - radius);
+    const y1 = Math.min(height, y + radius + 1);
+    const by0 = Math.max(0, y - localR);
+    const by1 = Math.min(height, y + localR + 1);
     for (let x = 0; x < width; x++) {
-      const x0 = x > radius ? x - radius : 0;
-      const x1 = x + radius + 1 < width ? x + radius + 1 : width;
-      const sum = integral[rowY1 + x1] - integral[rowY0 + x1] - integral[rowY1 + x0] + integral[rowY0 + x0];
-      const mean = sum / ((x1 - x0) * dy);
-      const p = rowP + x;
-      const gv = gray[p];
-      const dv = Math.round(mean - gv);
-      darker[p] = dv;
-      darkHist[dv + 255]++;
-      const bx0 = x > localR ? x - localR : 0;
-      const bx1 = x + localR + 1 < width ? x + localR + 1 : width;
-      const localSum = integral[rowBY1 + bx1] - integral[rowBY0 + bx1] - integral[rowBY1 + bx0] + integral[rowBY0 + bx0];
-      bright[p] = gv > localSum / ((bx1 - bx0) * dby) + 25 ? 1 : 0;
+      const x0 = Math.max(0, x - radius);
+      const x1 = Math.min(width, x + radius + 1);
+      const sum = integral[y1 * stride + x1] - integral[y0 * stride + x1]
+        - integral[y1 * stride + x0] + integral[y0 * stride + x0];
+      const p = y * width + x;
+      dark[p] = gray[p] * (x1 - x0) * (y1 - y0) < sum;
+      const bx0 = Math.max(0, x - localR);
+      const bx1 = Math.min(width, x + localR + 1);
+      const localSum = integral[by1 * stride + bx1] - integral[by0 * stride + bx1]
+        - integral[by1 * stride + bx0] + integral[by0 * stride + bx0];
+      bright[p] = gray[p] * (bx1 - bx0) * (by1 - by0) > localSum;
     }
   }
-  const targetRank = Math.floor(len * 0.88);
-  let acc = 0, darknessThreshold = 0;
-  for (let b = 0; b < 512; b++) {
-    acc += darkHist[b];
-    if (acc > targetRank) { darknessThreshold = b - 255; break; }
-  }
-  const thresh = darknessThreshold > 0 ? darknessThreshold : 0;
-  const mask = new Uint8Array(len);
-  for (let p = 0; p < len; p++) if (darker[p] > thresh) mask[p] = 1;
   const seen = new Uint8Array(len);
   const queue = new Uint32Array(len);
-  const minArea = Math.max(150, Math.floor(0.0015 * len));
+  const regionLimit = 160;
   const components = (source) => {
     seen.fill(0);
     const output = [];
+    let count = 0;
     for (let start = 0; start < len; start++) {
       if (!source[start] || seen[start]) continue;
       let head = 0, tail = 0;
       queue[tail++] = start;
       seen[start] = 1;
-      let minX = width, minY = height, maxX = 0, maxY = 0, sumX = 0, sumY = 0, sumVal = 0, area = 0;
+      let sumX = 0, sumY = 0, sumVal = 0, area = 0;
       while (head < tail) {
         const p = queue[head++];
         const y = (p / width) | 0;
         const x = p - y * width;
         area++; sumX += x; sumY += y; sumVal += gray[p];
-        if (x < minX) minX = x; if (x > maxX) maxX = x;
-        if (y < minY) minY = y; if (y > maxY) maxY = y;
         const yStart = y > 0 ? -1 : 0, yEnd = y + 1 < height ? 1 : 0;
         const xStart = x > 0 ? -1 : 0, xEnd = x + 1 < width ? 1 : 0;
         for (let dy = yStart; dy <= yEnd; dy++) {
@@ -403,22 +386,27 @@ async function shadow(file, metadata = {}) {
           }
         }
       }
-      if (area >= minArea) output.push({ x: sumX / area, y: sumY / area, area, w: maxX - minX + 1, h: maxY - minY + 1, mean: sumVal / area });
+      count++;
+      output.push({ x: sumX / area, y: sumY / area, area, mean: sumVal / area });
+      if (output.length === 2 * regionLimit) {
+        output.sort((a, b) => b.area - a.area);
+        output.length = regionLimit;
+      }
     }
-    return output;
+    return { count, regions: output.sort((a, b) => b.area - a.area).slice(0, regionLimit) };
   };
-  const darkRegions = components(mask), brightRegions = components(bright), diagonal = Math.hypot(width, height), vectors = [];
-  const maxDist = diagonal * 0.5, minDist = diagonal * 0.03;
-  for (const dark of darkRegions) {
-    if (Math.max(dark.w, dark.h) / Math.max(1, Math.min(dark.w, dark.h)) < 1.4) continue;
+  const darkRegions = components(dark), brightRegions = components(bright), vectors = [];
+  for (const dark of darkRegions.regions) {
     let nearest = null, nearestDistance = Infinity;
-    for (const lit of brightRegions) {
+    for (const lit of brightRegions.regions) {
       if (lit.mean <= dark.mean) continue;
-      const dx = lit.x - dark.x, dy = lit.y - dark.y;
-      const d = Math.sqrt(dx * dx + dy * dy);
-      if (d > 0 && d < nearestDistance && d < maxDist) { nearest = lit; nearestDistance = d; }
+      const distance = Math.hypot(lit.x - dark.x, lit.y - dark.y);
+      if (distance > 0 && distance < nearestDistance) {
+        nearest = lit;
+        nearestDistance = distance;
+      }
     }
-    if (!nearest || nearestDistance < minDist) continue;
+    if (!nearest) continue;
     const dx = dark.x - nearest.x, dy = dark.y - nearest.y;
     vectors.push({ x1: nearest.x, y1: nearest.y, x2: dark.x, y2: dark.y, angle: (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360, length: nearestDistance });
   }
@@ -426,9 +414,9 @@ async function shadow(file, metadata = {}) {
   const evidence = new OffscreenCanvas(width, height), ctx = evidence.getContext("2d"); ctx.drawImage(image.canvas, 0, 0);
   ctx.lineWidth = Math.max(2, width / 500); ctx.strokeStyle = "rgba(255, 55, 50, .9)"; ctx.fillStyle = "#ffd43b";
   for (const v of vectors.slice(0, 80)) { ctx.beginPath(); ctx.moveTo(v.x1, v.y1); ctx.lineTo(v.x2, v.y2); ctx.stroke(); ctx.beginPath(); ctx.arc(v.x1, v.y1, 4, 0, Math.PI * 2); ctx.fill(); }
-  findings.push(`Heuristic image scan found ${vectors.length} candidate shadow vector(s) from ${brightRegions.length} bright and ${darkRegions.length} dark connected regions.`);
+  findings.push(`Heuristic image scan found ${brightRegions.count} bright and ${darkRegions.count} dark connected regions. Drew ${Math.min(vectors.length, 80)} of ${vectors.length} candidate vectors from the largest regions.`);
   if (vectors.length) findings.push(`Most prominent candidate direction: ${vectors[0].angle.toFixed(1)}° in image coordinates (0° points up, 90° right).`);
-  return { metrics: { findings, limitations: ["Shadow segmentation is heuristic and can confuse dark scene regions with cast shadows. Image-space directions cannot be compared with world-space solar azimuth without camera pose."], candidate_vectors: vectors.length, solar_position: sun }, evidence: vectors.length ? await evidence.convertToBlob({ type: "image/png" }) : null };
+  return { metrics: { findings, limitations: ["Shadow segmentation is heuristic and can confuse dark scene regions with cast shadows. Image-space directions cannot be compared with world-space solar azimuth without camera pose."], candidate_vectors: vectors.length, solar_position: sun }, evidence: await evidence.convertToBlob({ type: "image/png" }) };
 }
 
 // ---------------------------------------------------------------------------
@@ -684,7 +672,7 @@ async function generate2DFftSpectrum(image) {
   const pHigh = selectKth(magList, highIdx, lowIdx + 1, total - 1) || magList[total - 1];
   const denom = pHigh > pLow ? pHigh - pLow : 1;
 
-  const maxR = halfN;
+  const maxR = Math.ceil(Math.SQRT2 * halfN) + 1;
   const radialSum = new Float64Array(maxR);
   const radialCount = new Uint32Array(maxR);
   for (let i = 0; i < total; i++) {
@@ -699,24 +687,19 @@ async function generate2DFftSpectrum(image) {
     radialMean[r] = radialCount[r] ? radialSum[r] / radialCount[r] : 0;
   }
 
-  let spikeCount = 0;
-  const minSpikeR = Math.floor(N / 6);
-  const maxSpikeR = halfN - 5;
-  for (let y = halfN; y < N; y++) {
+  let peakCount = 0, peakExcess = 0;
+  for (let y = halfN; y + 1 < N; y++) {
     const row = y * N;
-    const xStart = y === halfN ? halfN + 1 : 0;
-    for (let x = xStart; x < N; x++) {
+    const xStart = y === halfN ? halfN + 1 : 1;
+    for (let x = xStart; x + 1 < N; x++) {
       const position = row + x;
       const r = FFT_RADIAL_R[position];
-      if (r >= minSpikeR && r < maxSpikeR) {
-        const magnitude = shiftedMag[position];
-        if (magnitude > radialMean[r] * 1.55 + 1.2 &&
-            magnitude > shiftedMag[position - 1] &&
-            magnitude > shiftedMag[position + 1] &&
-            magnitude > shiftedMag[position - N] &&
-            magnitude > shiftedMag[position + N]) {
-          spikeCount++;
-        }
+      if (!r || r >= maxR) continue;
+      const magnitude = shiftedMag[position];
+      if (magnitude > shiftedMag[position - 1] && magnitude > shiftedMag[position + 1] &&
+          magnitude > shiftedMag[position - N] && magnitude > shiftedMag[position + N]) {
+        peakCount++;
+        peakExcess = Math.max(peakExcess, magnitude - radialMean[r]);
       }
     }
   }
@@ -756,7 +739,8 @@ async function generate2DFftSpectrum(image) {
       sample_width: cropW,
       sample_height: cropH,
       tiles_analyzed: tiles,
-      spike_count: spikeCount,
+      peak_count: peakCount,
+      max_peak_excess: peakCount ? +peakExcess.toFixed(3) : null,
       display_range_db: pLow > 0 && pHigh > pLow ? +(20 * Math.log10(Math.expm1(pHigh) / Math.expm1(pLow))).toFixed(1) : null,
     }
   }));
@@ -946,23 +930,20 @@ const bagCountsX = new Uint32Array(8);
 const bagSumsY = new Float64Array(8);
 const bagCountsY = new Uint32Array(8);
 
-function strongestPhase(sums, counts, threshold) {
+function strongestPhase(sums, counts) {
   let total = 0, peak = -1, phase = 0;
-  const means = [0, 0, 0, 0, 0, 0, 0, 0];
   for (let i = 0; i < 8; i++) {
     const c = counts[i];
-    if (!c) return { phase: null, strength: 0 };
+    if (!c) return { phase: null, strength: null };
     const m = sums[i] / c;
-    means[i] = m;
     total += m;
     if (m > peak) { peak = m; phase = i; }
   }
   const baseline = (total - peak) / 7;
-  const strength = peak / (baseline > 0.5 ? baseline : 0.5);
-  return { phase: strength >= threshold ? phase : null, strength };
+  return { phase: peak > baseline ? phase : null, strength: baseline ? peak / baseline : null };
 }
 
-function blockGridPhases(gray, width, x0, y0, x1, y1, threshold) {
+function blockGridPhases(gray, width, x0, y0, x1, y1) {
   bagSumsX.fill(0); bagCountsX.fill(0);
   bagSumsY.fill(0); bagCountsY.fill(0);
   for (let y = y0; y < y1; y++) {
@@ -983,20 +964,17 @@ function blockGridPhases(gray, width, x0, y0, x1, y1, threshold) {
       }
     }
   }
-  return [strongestPhase(bagSumsX, bagCountsX, threshold), strongestPhase(bagSumsY, bagCountsY, threshold)];
+  return [strongestPhase(bagSumsX, bagCountsX), strongestPhase(bagSumsY, bagCountsY)];
 }
 
 async function generateBlockArtifactGrid(image) {
   const { data, width, height } = image;
-  if (width < 32 || height < 32) {
-    return unavailable("An 8×8 grid comparison requires at least 32 × 32 pixels.");
-  }
   const len = width * height;
   const gray = new Float32Array(len);
   for (let i = 0, p = 0; p < len; i += 4, p++) {
     gray[p] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
   }
-  const phases = blockGridPhases(gray, width, 0, 0, width, height, 1.25);
+  const phases = blockGridPhases(gray, width, 0, 0, width, height);
   const offsetX = phases[0].phase;
   const offsetY = phases[1].phase;
   const detected = offsetX !== null || offsetY !== null;
@@ -1009,11 +987,11 @@ async function generateBlockArtifactGrid(image) {
   if (detected) {
     const matchRects = [];
     const mismatchRects = [];
-    for (let y = 0; y < height - 15; y += size) {
+    for (let y = 0; y < height; y += size) {
       const stepY = Math.min(size, height - y);
-      for (let x = 0; x < width - 15; x += size) {
+      for (let x = 0; x < width; x += size) {
         const stepX = Math.min(size, width - x);
-        const [lx, ly] = blockGridPhases(gray, width, x, y, x + stepX, y + stepY, 1.55);
+        const [lx, ly] = blockGridPhases(gray, width, x, y, x + stepX, y + stepY);
         const mx = lx.phase !== null && offsetX !== null;
         const my = ly.phase !== null && offsetY !== null;
         if (!mx && !my) continue;
@@ -1048,13 +1026,14 @@ async function generateBlockArtifactGrid(image) {
   }
 
   return {
-    blob: detected ? await canvas.convertToBlob({ type: "image/png" }) : null,
+    blob: await canvas.convertToBlob({ type: "image/png" }),
     metrics: {
       available: true,
-      grid_detected: detected,
+      phase_measured: detected,
       offset_x: offsetX,
       offset_y: offsetY,
-      strength: +Math.max(phases[0].strength, phases[1].strength).toFixed(3),
+      strength: phases.some(phase => phase.strength !== null)
+        ? +Math.max(phases[0].strength ?? 0, phases[1].strength ?? 0).toFixed(3) : null,
       mismatched_blocks_pct: measured ? 100 * mismatched / measured : null,
       measured_blocks: measured,
     },
@@ -1067,55 +1046,50 @@ async function generateBlockArtifactGrid(image) {
 
 async function generateJpegGhost(image, sourceQuality, onProgress = () => {}) {
   const { canvas, width, height, data } = image;
-  if (width < 32 || height < 32) {
-    return unavailable("JPEG quality sweeps require at least 32 × 32 pixels.");
-  }
-  if (!Number.isFinite(sourceQuality)) {
-    return unavailable("The JPEG quantization tables do not provide a comparable save-quality estimate.");
-  }
-  if (sourceQuality < 25) {
-    return unavailable("The estimated save quality is below the supported lower-quality sweep range.");
-  }
-  const levels = [10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100]
-    .filter((quality) => quality < sourceQuality);
-  levels.push(sourceQuality);
   const size = 16;
-  const testedOffsets = Array.from({ length: 64 }, (_, i) => [i % 8, Math.floor(i / 8)]);
+  if (width < size || height < size) return unavailable("JPEG quality sweeps require a complete 16 × 16 block.");
+  const estimatedQuality = Number.isFinite(sourceQuality) ? sourceQuality : null;
+  const levels = Array.from({ length: 19 }, (_, i) => 10 + i * 5)
+    .filter(quality => estimatedQuality === null || quality < estimatedQuality);
+  if (estimatedQuality !== null) {
+    if (levels.length < 2) levels.unshift(...[1, 5].filter(quality => quality < estimatedQuality));
+    levels.push(estimatedQuality);
+    if (levels.length < 3) levels.push(...[5, 10, 15].filter(quality => quality > estimatedQuality).slice(0, 3 - levels.length));
+  }
+  const testedOffsets = Array.from({ length: 64 }, (_, i) => [i % 8, Math.floor(i / 8)])
+    .filter(([x, y]) => width - x >= size && height - y >= size);
   const measuredBlocks = testedOffsets.reduce((sum, [x, y]) =>
     sum + Math.floor((width - x) / size) * Math.floor((height - y) / size), 0);
-  const params = { data, width, height, levels, sourceQuality, size };
+  const params = { data, width, height, levels, size, sourceQuality: estimatedQuality, offsets: testedOffsets };
   const count = ghostLaneCount(width * height, globalThis.navigator);
   const largest = await runGhostScan(canvas, params, count, onProgress);
 
-  const suggested = (largest?.region.length || 0) >= 8;
-  let blob = null;
-  if (suggested) {
-    const output = new OffscreenCanvas(width, height);
-    const ctx = output.getContext("2d");
-    ctx.drawImage(canvas, 0, 0);
+  const output = new OffscreenCanvas(width, height);
+  const ctx = output.getContext("2d");
+  ctx.drawImage(canvas, 0, 0);
+  if (largest) {
     ctx.fillStyle = "rgba(250, 155, 44, 0.6)";
     const { x, y, columns, region } = largest;
     for (const index of region) ctx.fillRect(x + (index % columns) * size, y + Math.floor(index / columns) * size, size, size);
-    blob = await output.convertToBlob({ type: "image/png" });
   }
   return {
-    blob,
+    blob: await output.convertToBlob({ type: "image/png" }),
     metrics: {
       available: true,
-      dominant_quality: sourceQuality,
+      dominant_quality: estimatedQuality,
       browser_quality_levels: levels,
       tested_grid_offsets: testedOffsets,
       candidate_grid_offset: largest ? [largest.x, largest.y] : null,
       measured_blocks: measuredBlocks,
       foreign_quality: largest?.quality ?? null,
       largest_cluster: largest?.region.length ?? 0,
-      foreign_cluster_detected: suggested,
+      mean_dip_depth: largest?.meanDepth ?? null,
     },
   };
 }
 
 async function runGhostScan(canvas, params, count, onProgress) {
-  const total = 64 * (params.levels?.length ?? 0);
+  const total = (params.offsets?.length ?? 64) * (params.levels?.length ?? 0);
   let done = 0;
   const tick = () => onProgress(++done, total);
   if (count > 1 && typeof Worker === "function") {
@@ -1172,7 +1146,7 @@ function generateLsbStego(image) {
   for (let k = 0; k < 128; k++) {
     const a = hist[2 * k];
     const b = hist[2 * k + 1];
-    if (a + b >= 10) {
+    if (a + b > 0) {
       chi += (a - b) ** 2 / (a + b);
       dof++;
     }
@@ -1264,10 +1238,9 @@ async function generateSpatialCopyMove(image, options) {
   const grayInt = showQuantized ? null : new Uint8Array(n);
   const stride = width + 1;
   const sumInt = new Float64Array(stride * (height + 1));
-  const sqInt = new Float64Array(stride * (height + 1));
 
   for (let y = 0; y < height; y++) {
-    let rowSum = 0, rowSq = 0;
+    let rowSum = 0;
     const gBase = y * width;
     const dBase = gBase * 4;
     const iBase = (y + 1) * stride;
@@ -1280,9 +1253,7 @@ async function generateSpatialCopyMove(image, options) {
         grayInt[gBase + x] = Math.round(g);
       }
       rowSum += g;
-      rowSq += g * g;
       sumInt[iBase + x + 1] = sumInt[prevBase + x + 1] + rowSum;
-      sqInt[iBase + x + 1] = sqInt[prevBase + x + 1] + rowSq;
     }
   }
 
@@ -1305,22 +1276,12 @@ async function generateSpatialCopyMove(image, options) {
   let featCount = 0;
   const coefficients = showQuantized ? new Float64Array(size > 2 ? 16 : 4) : null;
   const invBlock = 1 / blockArea;
-  const minDetail = settings.detail;
 
   const scanStep = showQuantized ? size : step;
   for (let y = 0; y + size <= height; y += scanStep) {
-    const r0 = y * stride;
-    const r16 = (y + size) * stride;
     for (let x = 0; x + size <= width; x += scanStep) {
-      const x16 = x + size;
-      const blockSum = sumInt[r16 + x16] - sumInt[r0 + x16] - sumInt[r16 + x] + sumInt[r0 + x];
-      const blockSq = sqInt[r16 + x16] - sqInt[r0 + x16] - sqInt[r16 + x] + sqInt[r0 + x];
-      const mean = blockSum * invBlock;
-      const variance = blockSq * invBlock - mean * mean;
-      if (variance < minDetail) continue;
-
       if (quantized) {
-        if (!paintQuantizedCloneBlock(quantized.data, width, sumInt, x, y, size, coefficients, settings.difference)) continue;
+        paintQuantizedCloneBlock(quantized.data, width, sumInt, x, y, size, coefficients);
       } else {
         featX[featCount] = x;
         featY[featCount] = y;
@@ -1343,13 +1304,11 @@ async function generateSpatialCopyMove(image, options) {
 
   const groups = new Map();
   const approximateGroups = new Map();
-  const maxExactDist = 0.5 * blockArea;
-  const maxApproxDist = settings.difference * blockArea;
 
-  function recordMatch(x1, y1, x2, y2, exact) {
+  function recordMatch(x1, y1, x2, y2, exact, occurrences) {
     const dx = x2 - x1, dy = y2 - y1;
     const overlaps = Math.abs(dx) < size && Math.abs(dy) < size;
-    if (dx * dx + dy * dy < 8 || (exact && overlaps)) return;
+    if (!dx && !dy) return;
     const reverse = dx < 0 || (dx === 0 && dy < 0);
     const sx = reverse ? x2 : x1, sy = reverse ? y2 : y1;
     const tx = reverse ? x1 : x2, ty = reverse ? y1 : y2;
@@ -1375,26 +1334,24 @@ async function generateSpatialCopyMove(image, options) {
     }
 
     let distance = 0;
-    const limit = exact ? maxExactDist : maxApproxDist;
     for (let y = 0; y < size; y++) {
       const rowOff = y * width;
       const sr = sBase + rowOff, tr = tBase + rowOff;
       for (let x = 0; x < size; x++) {
+        if (exact && grayInt[sr + x] !== grayInt[tr + x]) return;
         distance += Math.abs(gray[sr + x] - gray[tr + x] - bias);
       }
-      if (distance > limit) return;
     }
 
     if (!group) {
       group = { dx: ndx, dy: ndy, overlaps, matches: new Map() };
       matchesByShift.set(key, group);
     }
-    group.matches.set(index, { source: { x: sx, y: sy }, target: { x: tx, y: ty }, error: distance * invBlock });
+    group.matches.set(index, { source: { x: sx, y: sy }, target: { x: tx, y: ty }, error: distance * invBlock, occurrences });
   }
 
   if (featCount) {
-    const hashSize = Math.min(size, 8);
-    const hashes = rollingBlockHashes(grayInt, width, height, hashSize);
+    const hashes = rollingBlockHashes(grayInt, width, height, size);
 
     let cap = 1024;
     while (cap < featCount * 4) cap <<= 1;
@@ -1430,67 +1387,42 @@ async function generateSpatialCopyMove(image, options) {
           slot = (slot + 1) & htMask;
           c = htCount[slot];
         }
+        // The descriptor pass already samples highly repeated patterns.
         if (!c || c > 12) continue;
         for (let f = htHead[slot]; f >= 0; f = featNext[f]) {
-          recordMatch(featX[f], featY[f], x, y, true);
+          recordMatch(featX[f], featY[f], x, y, true, c);
         }
       }
     }
   }
 
   const approximateBlocks = findApproximateClonePairs({
-    sums: sumInt, squares: sqInt, width, height, size, detail: settings.detail, difference: settings.difference,
-  }, (a, b) => recordMatch(a % width, Math.floor(a / width), b % width, Math.floor(b / width), false));
+    sums: sumInt, width, height, size,
+  }, (a, b, occurrences) => recordMatch(a % width, Math.floor(a / width), b % width, Math.floor(b / width), false, occurrences));
 
   const clusters = [];
   function collect(source, exact) {
     for (const group of source.values()) {
-      if (group.matches.size < settings.cluster) continue;
       const pairs = largestConnectedMatches(group.matches, width, height, exact ? step : 1, exact ? step * 2 : 4);
-      if (pairs.length < settings.cluster) continue;
       const error = pairs.reduce((total, pair) => total + pair.error, 0) / pairs.length;
       const coherence = pairs.length / group.matches.size;
-      const bounds = [width, height, 0, 0];
-      for (const { source } of pairs) {
-        bounds[0] = Math.min(bounds[0], source.x);
-        bounds[1] = Math.min(bounds[1], source.y);
-        bounds[2] = Math.max(bounds[2], source.x + size);
-        bounds[3] = Math.max(bounds[3], source.y + size);
-      }
-      clusters.push({ dx: group.dx, dy: group.dy, overlaps: group.overlaps, pairs, coherence, error, exact, bounds });
+      const ambiguity = pairs.reduce((total, pair) => total + pair.occurrences, 0) / pairs.length;
+      const score = pairs.length / ((1 + error) * Math.sqrt(Math.max(1, ambiguity - 1)));
+      clusters.push({ dx: group.dx, dy: group.dy, overlaps: group.overlaps, pairs, coherence, error, exact, score });
     }
   }
   collect(groups, true);
   collect(approximateGroups, false);
-  clusters.sort((a, b) => Number(b.exact) - Number(a.exact)
-    || (b.pairs.length / (1 + b.error)) - (a.pairs.length / (1 + a.error)));
+  clusters.sort((a, b) => b.score - a.score);
   const limit = options?.showMore ? 24 : 8;
-  const shown = [];
-  function showDistinct(overlaps, capacity) {
-    for (const cluster of clusters) {
-      if (shown.length >= capacity) break;
-      if (cluster.overlaps !== overlaps) continue;
-      const [x0, y0, x1, y1] = cluster.bounds;
-      const area = (x1 - x0) * (y1 - y0);
-      const duplicate = shown.some(other => {
-        if (Math.abs(other.dx - cluster.dx) > 2 || Math.abs(other.dy - cluster.dy) > 2) return false;
-        const [left, top, right, bottom] = other.bounds;
-        const shared = Math.max(0, Math.min(x1, right) - Math.max(x0, left))
-          * Math.max(0, Math.min(y1, bottom) - Math.max(y0, top));
-        return shared >= 0.75 * Math.min(area, (right - left) * (bottom - top));
-      });
-      if (!duplicate) shown.push(cluster);
-    }
-  }
-  // Reserve space for local repetition while giving separated regions the strongest colors.
-  showDistinct(false, clusters.some(cluster => cluster.overlaps) ? Math.floor(limit * 0.75) : limit);
-  showDistinct(true, limit);
-  showDistinct(false, limit);
-  let blob = null;
+  const separated = clusters.filter(cluster => !cluster.overlaps);
+  const overlapping = clusters.filter(cluster => cluster.overlaps);
+  const localCount = Math.min(overlapping.length, Math.max(Math.floor(limit / 4), limit - separated.length));
+  const shown = [...separated.slice(0, limit - localCount), ...overlapping.slice(0, localCount)];
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext("2d");
+  context.drawImage(image.canvas, 0, 0);
   if (shown.length) {
-    const canvas = new OffscreenCanvas(width, height);
-    const context = canvas.getContext("2d");
-    context.drawImage(image.canvas, 0, 0);
     const colors = ["#f43f5e", "#0ea5e9", "#eab308", "#10b981", "#a855f7", "#f97316", "#67e8f9", "#f472b6"];
     let mask = new OffscreenCanvas(width, height);
     let maskContext = mask.getContext("2d");
@@ -1535,28 +1467,24 @@ async function generateSpatialCopyMove(image, options) {
       }
     }
     context.globalAlpha = 1;
-    blob = await canvas.convertToBlob({ type: "image/png" });
   }
 
   return {
-    blob,
+    blob: await canvas.convertToBlob({ type: "image/png" }),
     metrics: {
       ...metrics,
       approximate_blocks: approximateBlocks,
       matched_pairs: shown.reduce((total, cluster) => total + cluster.pairs.length, 0),
       clusters_count: shown.length,
-      qualifying_clusters: clusters.length,
+      candidate_clusters: clusters.length,
       overlapping_clusters: shown.filter(cluster => cluster.overlaps).length,
       clusters: shown.map((cluster) => ({
         displacement_px: [cluster.dx, cluster.dy],
         candidate_matches: cluster.pairs.length,
         spatial_coherence: +cluster.coherence.toFixed(2),
         mean_luma_difference: +cluster.error.toFixed(2),
-        match_type: cluster.overlaps ? "overlapping" : cluster.exact ? "near-exact" : "approximate",
+        match_type: cluster.overlaps ? "overlapping" : cluster.exact ? "exact" : "approximate",
       })),
-      coherent_candidate: clusters.some(cluster => !cluster.overlaps && (cluster.exact
-        ? cluster.pairs.length >= 8
-        : cluster.pairs.length >= 30 && cluster.error <= 3)),
     },
   };
 }
@@ -1565,7 +1493,8 @@ async function generateDctAnalysis(jpegBytes) {
   let width, height, bxCount, byCount, energies;
   // (0,1), (1,0), (1,1), (2,0), (0,2) in JPEG zigzag order.
   const bandCoords = [1, 2, 4, 3, 5];
-  const bandHists = bandCoords.map(() => new Uint32Array(97));
+  const bandHists = bandCoords.map(() => new Map());
+  const bandMax = new Uint32Array(bandCoords.length);
   const bandNonZero = new Uint32Array(bandCoords.length);
   try {
     readBaselineCoefficients(jpegBytes, (block, quant, bx, by, w, h) => {
@@ -1582,11 +1511,12 @@ async function generateDctAnalysis(jpegBytes) {
       // Encoder padding influences edge blocks, so omit those from the histogram.
       if ((bx + 1) * 8 > width || (by + 1) * 8 > height) return;
       for (let b = 0; b < bandCoords.length; b++) {
-        const value = block[bandCoords[b]];
-        if (value && Math.abs(value) <= 48) {
-          bandHists[b][value + 48]++;
-          bandNonZero[b]++;
-        }
+        const value = Math.abs(block[bandCoords[b]]);
+        if (!value) continue;
+        const hist = bandHists[b];
+        hist.set(value, (hist.get(value) ?? 0) + 1);
+        if (value > bandMax[b]) bandMax[b] = value;
+        bandNonZero[b]++;
       }
     });
   } catch (error) {
@@ -1595,37 +1525,28 @@ async function generateDctAnalysis(jpegBytes) {
 
   const totalBlocks = bxCount * byCount;
   // Test candidate quantization periods q = 2..16 across low-frequency AC bands
-  let bestPeriod = null;
-  let bestScore = 0;
+  const periodicityScores = [];
   for (let q = 2; q <= 16; q++) {
-    let bandHits = 0;
-    let scoreSum = 0;
-    for (let b = 0; b < 5; b++) {
-      if (bandNonZero[b] < 300) continue;
-      const hist = bandHists[b];
-      let onGrid = 0, onCount = 0, offGrid = 0, offCount = 0;
-      for (let v = -48; v <= 48; v++) {
-        if (v === 0) continue;
-        const count = hist[v + 48];
-        if (v % q === 0) { onGrid += count; onCount++; }
-        else { offGrid += count; offCount++; }
+    let weightedRatio = 0, samples = 0, supportingBands = 0;
+    for (let b = 0; b < bandHists.length; b++) {
+      const n = bandNonZero[b];
+      if (!n) continue;
+      const bins = Math.max(q, bandMax[b]);
+      const onBins = Math.floor(bins / q);
+      let onGrid = 0;
+      for (const [value, count] of bandHists[b]) {
+        if (value % q === 0) onGrid += count;
       }
-      const onMean = onCount ? onGrid / onCount : 0;
-      const offMean = offCount ? offGrid / offCount : 0;
-      const ratio = onMean / Math.max(offMean, 0.5);
-      if (ratio >= 1.85 && onGrid >= 80) {
-        bandHits++;
-        scoreSum += ratio;
-      }
+      // Smooth each bin so an empty side yields a finite descriptive ratio.
+      const ratio = (onGrid / onBins + 0.5) / ((n - onGrid) / (bins - onBins) + 0.5);
+      if (n >= 300 && onGrid >= 80 && ratio >= 1.85) supportingBands++;
+      weightedRatio += n * ratio;
+      samples += n;
     }
-    if (bandHits >= 3) {
-      const avgRatio = scoreSum / bandHits;
-      if (avgRatio > bestScore) {
-        bestScore = avgRatio;
-        bestPeriod = q;
-      }
-    }
+    if (samples) periodicityScores.push({ period: q, ratio: +(weightedRatio / samples).toFixed(3), supporting_bands: supportingBands });
   }
+  periodicityScores.sort((a, b) => b.ratio - a.ratio);
+  const bestPeriod = periodicityScores[0];
 
   const sorted = energies.slice().sort();
   const pLow = sorted[Math.floor(totalBlocks * 0.01)];
@@ -1660,10 +1581,10 @@ async function generateDctAnalysis(jpegBytes) {
       available: true,
       blocks_analyzed: totalBlocks,
       coefficient_source: "stored_quantized_ac",
-      periodicity_bands_eligible: bandNonZero.filter((count) => count >= 300).length,
-      detected_period: bestPeriod,
-      periodicity_ratio: bestPeriod ? +bestScore.toFixed(2) : null,
-      double_compression_signal: Boolean(bestPeriod),
+      periodicity_bands_eligible: bandNonZero.filter(Boolean).length,
+      leading_period: bestPeriod?.period ?? null,
+      periodicity_ratio: bestPeriod?.ratio ?? null,
+      periodicity_scores: periodicityScores,
     },
   };
 }
@@ -1725,7 +1646,7 @@ function nativeSampleMetrics(image, metadata) {
   };
 }
 
-function thumbnailCanvas(source, angle, mirror, w, h) {
+function thumbnailCanvas(source, angle, mirror, w, h, cover = false) {
   const canvas = new OffscreenCanvas(w, h);
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   ctx.translate(w / 2, h / 2);
@@ -1734,16 +1655,26 @@ function thumbnailCanvas(source, angle, mirror, w, h) {
   const swap = angle % 180 !== 0;
   const width = swap ? h : w;
   const height = swap ? w : h;
-  ctx.drawImage(source, -width / 2, -height / 2, width, height);
+  if (cover) {
+    const scale = Math.max(width / source.width, height / source.height);
+    const sw = source.width * scale, sh = source.height * scale;
+    ctx.drawImage(source, -sw / 2, -sh / 2, sw, sh);
+  } else {
+    ctx.drawImage(source, -width / 2, -height / 2, width, height);
+  }
   return canvas;
 }
 
 function compareLuminance(a, b) {
   const count = a.length >>> 2;
+  let variesA = false, variesB = false, firstA, firstB;
   let sumA = 0, sumB = 0, squareA = 0, squareB = 0, products = 0, delta = 0;
   for (let i = 0; i < a.length; i += 4) {
     const x = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2];
     const y = 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2];
+    if (i === 0) { firstA = x; firstB = y; }
+    variesA ||= x !== firstA;
+    variesB ||= y !== firstB;
     sumA += x;
     sumB += y;
     squareA += x * x;
@@ -1755,7 +1686,7 @@ function compareLuminance(a, b) {
   const ma = sumA * inv, mb = sumB * inv;
   const varianceA = Math.max(0, squareA * inv - ma * ma);
   const varianceB = Math.max(0, squareB * inv - mb * mb);
-  const correlation = varianceA >= 4 && varianceB >= 4
+  const correlation = variesA && variesB && varianceA > 0 && varianceB > 0
     ? Math.max(-1, Math.min(1, (products * inv - ma * mb) / Math.sqrt(varianceA * varianceB)))
     : null;
   return { correlation, mean_difference: delta * inv };
@@ -1774,14 +1705,14 @@ async function compareThumbnailWorker(file, thumbnailBlob) {
       const swap = angle % 180 !== 0;
       const width = swap ? thumbnail.height : thumbnail.width;
       const height = swap ? thumbnail.width : thumbnail.height;
-      if (Math.abs(Math.log((width / height) / aspect)) > Math.log(1.08)) continue;
+      const aspectDistance = Math.abs(Math.log((width / height) / aspect));
       const scale = Math.min(1, 256 / Math.max(width, height));
       const w = Math.max(1, Math.round(width * scale));
       const h = Math.max(1, Math.round(height * scale));
       const dimKey = `${w}x${h}`;
       let mainEntry = primaryCache.get(dimKey);
       if (!mainEntry) {
-        const main = thumbnailCanvas(primary, 0, false, w, h);
+        const main = thumbnailCanvas(primary, 0, false, w, h, true);
         const pixels = main.getContext("2d").getImageData(0, 0, w, h).data;
         mainEntry = { main, pixels };
         primaryCache.set(dimKey, mainEntry);
@@ -1790,16 +1721,17 @@ async function compareThumbnailWorker(file, thumbnailBlob) {
         const thumb = thumbnailCanvas(thumbnail, angle, mirrored, w, h);
         const thumbImg = thumb.getContext("2d").getImageData(0, 0, w, h);
         const metrics = compareLuminance(thumbImg.data, mainEntry.pixels);
-        if (!best || (metrics.correlation ?? -2) > (best.metrics.correlation ?? -2)) {
+        if (!best || aspectDistance < best.aspectDistance ||
+            (aspectDistance === best.aspectDistance && (metrics.correlation ?? -2) > (best.metrics.correlation ?? -2))) {
           best = {
+            aspectDistance,
             thumbnail: thumb,
             primary: mainEntry.main,
-            metrics: { ...metrics, rotation_degrees: angle, mirrored },
+            metrics: { ...metrics, rotation_degrees: angle, mirrored, thumbnail_aspect_ratio: width / height, primary_aspect_ratio: aspect },
           };
         }
       }
     }
-    if (!best) return { reason: "Thumbnail comparison skipped because the aspect ratios differ." };
     const { width, height } = best.thumbnail;
     const proof = new OffscreenCanvas(width * 2 + 8, height);
     const ctx = proof.getContext("2d");

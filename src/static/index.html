@@ -1312,23 +1312,6 @@
 
             <form id="clone-settings" class="dock-card space-y-3" aria-label="Spatial copy-move settings">
               <div class="dock-card-header"><span>Spatial search settings</span></div>
-              <div class="segmented-group w-full" role="group" aria-label="Copy-move sensitivity presets">
-                <button type="button" class="segmented-btn flex-1 clone-preset-btn" data-clone-preset="sensitive">Sensitive</button>
-                <button type="button" class="segmented-btn flex-1 clone-preset-btn active" data-clone-preset="balanced">Balanced</button>
-                <button type="button" class="segmented-btn flex-1 clone-preset-btn" data-clone-preset="strict">Strict</button>
-              </div>
-              <label class="param-field">
-                <span>Min detail variance <output class="dock-val" for="clone-detail">20</output></span>
-                <input type="range" id="clone-detail" name="detail" min="0" max="200" step="1" value="20">
-              </label>
-              <label class="param-field">
-                <span>Max approximate difference <output class="dock-val" for="clone-difference">7</output></span>
-                <input type="range" id="clone-difference" name="difference" min="0" max="30" step="0.1" value="7">
-              </label>
-              <label class="param-field">
-                <span>Min cluster blocks <output class="dock-val" for="clone-cluster">8</output></span>
-                <input type="range" id="clone-cluster" name="cluster" min="1" max="100" step="1" value="8">
-              </label>
               <label class="param-field">
                 <span>Block size <output class="dock-val" for="clone-blockExponent">16 × 16</output></span>
                 <input type="range" id="clone-blockExponent" name="blockExponent" min="1" max="5" step="1" value="4">

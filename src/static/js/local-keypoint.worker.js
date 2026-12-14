@@ -61,33 +61,35 @@ async function analyzePairwise(targetFile, referenceFile) {
     detector.detectAndCompute(target.gray, maskTarget, keypointsTarget, descriptorsTarget);
     detector.detectAndCompute(reference.gray, maskReference, keypointsReference, descriptorsReference);
     const candidates = new Map();
-    if (!descriptorsTarget.empty() && descriptorsReference.rows >= 2) {
+    if (!descriptorsTarget.empty() && !descriptorsReference.empty()) {
       matcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
       neighbors = new cv.DMatchVectorVector();
-      matcher.knnMatch(descriptorsTarget, descriptorsReference, neighbors, 2);
+      matcher.knnMatch(descriptorsTarget, descriptorsReference, neighbors, Math.min(2, descriptorsReference.rows));
       for (let i = 0; i < neighbors.size(); i++) {
         const row = neighbors.get(i);
         try {
-          if (row.size() < 2) continue;
-          const best = row.get(0), second = row.get(1);
-          if (best.distance >= 0.75 * second.distance) continue;
+          if (!row.size()) continue;
+          const best = row.get(0), second = row.size() > 1 ? row.get(1) : null;
+          const ratio = second?.distance ? best.distance / second.distance : 1;
           const previous = candidates.get(best.trainIdx);
           if (previous && previous.distance <= best.distance) continue;
           candidates.set(best.trainIdx, {
             target: keypointsTarget.get(best.queryIdx).pt,
             reference: keypointsReference.get(best.trainIdx).pt,
             distance: best.distance,
+            ratio,
           });
         } finally {
           row.delete();
         }
       }
     }
-    const pairs = [...candidates.values()];
+    const pairs = [...candidates.values()].sort((a, b) => a.ratio - b.ratio || a.distance - b.distance);
     const inliers = homographyInliers(cv, pairs);
-    const hasFit = (inliers?.length ?? 0) >= 5;
-    const shownPairs = hasFit ? inliers : pairs;
-    const overlayKind = hasFit ? "homography_inliers" : "descriptor_candidates";
+    const hasFit = Boolean(inliers?.length);
+    const fitted = new Set(inliers);
+    const shownPairs = [...fitted, ...pairs.filter(pair => !fitted.has(pair))];
+    const overlayKind = hasFit ? "homography_and_descriptors" : "descriptor_candidates";
     const metrics = {
       mode: "pairwise",
       analyzed_width: target.width,
@@ -99,7 +101,7 @@ async function analyzePairwise(targetFile, referenceFile) {
       matched_descriptors: pairs.length,
       geometric_inliers: inliers?.length ?? null,
       geometric_inlier_ratio: inliers ? inliers.length / pairs.length : null,
-      geometry_status: inliers === null ? "insufficient_candidates" : hasFit ? "supported" : "no_supported_fit",
+      geometry_status: inliers === null ? "insufficient_candidates" : hasFit ? "fitted" : "no_fit",
       geometry_model: "RANSAC homography",
       target_inlier_bbox_fraction: hasFit ? inlierBoundsFraction(inliers, "target", target.width, target.height) : null,
       reference_inlier_bbox_fraction: hasFit ? inlierBoundsFraction(inliers, "reference", reference.width, reference.height) : null,
@@ -107,7 +109,6 @@ async function analyzePairwise(targetFile, referenceFile) {
       overlay_drawn_matches: Math.min(160, shownPairs.length),
       descriptor: "ORB (Hamming)",
     };
-    if (!pairs.length) return { metrics, evidence: null };
 
     const evidenceCanvas = new OffscreenCanvas(target.width + reference.width, Math.max(target.height, reference.height));
     const context = evidenceCanvas.getContext("2d");
@@ -122,10 +123,10 @@ async function analyzePairwise(targetFile, referenceFile) {
     context.font = "12px sans-serif";
     context.fillText(`Target · ${targetFile.name}`, 8, 17, Math.max(40, target.width - 16));
     context.fillText(`Reference · ${referenceFile.name}`, target.width + 8, 17, Math.max(40, reference.width - 16));
-    const overlayLabel = hasFit ? "Homography inliers" : "Descriptor candidates only";
+    const overlayLabel = hasFit ? "Homography inliers and descriptor candidates" : "Descriptor candidates";
     context.fillText(`${overlayLabel} · showing ${metrics.overlay_drawn_matches} of ${shownPairs.length}`, 8, 39, Math.max(40, target.width - 16));
     for (const pair of shownPairs.slice(0, 160)) {
-      context.strokeStyle = "rgba(255, 181, 71, .65)";
+      context.strokeStyle = fitted.has(pair) ? "rgba(255, 181, 71, .8)" : "rgba(180, 190, 205, .28)";
       context.lineWidth = 1;
       context.beginPath();
       context.moveTo(pair.target.x, pair.target.y);
@@ -164,8 +165,7 @@ function inlierBoundsFraction(pairs, side, width, height) {
 }
 
 function homographyInliers(cv, pairs) {
-  // Four matches can define a homography without testing its fit.
-  if (pairs.length < 5) return null;
+  if (pairs.length < 4) return null;
   return fittedInliers(cv, pairs, (target, reference, mask) =>
     cv.findHomography(target, reference, cv.RANSAC, 4, mask, 2000, 0.995));
 }
@@ -210,7 +210,7 @@ function nearbyDisplacements(pairs) {
       nearest.y += (pair.dy - nearest.y) / nearest.pairs.length;
     } else groups.push({ x: pair.dx, y: pair.dy, pairs: [pair] });
   }
-  return groups.filter(({ pairs }) => pairs.length >= 12).sort((a, b) => b.pairs.length - a.pairs.length).slice(0, 6);
+  return groups.sort((a, b) => b.pairs.length - a.pairs.length).slice(0, 6);
 }
 
 function matchedFootprint(pairs, width, height) {
@@ -241,12 +241,11 @@ async function analyzeRepeatedRegions(file) {
     mask = new cv.Mat();
     detector.detectAndCompute(gray, mask, keypoints, descriptors);
     const pairs = [];
-    if (descriptors.rows >= 3) {
+    if (descriptors.rows >= 2) {
       const seen = new Set();
-      const separation = Math.max(28, 0.02 * Math.min(width, height));
       matcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
       neighbors = new cv.DMatchVectorVector();
-      matcher.knnMatch(descriptors, descriptors, neighbors, 3);
+      matcher.knnMatch(descriptors, descriptors, neighbors, Math.min(3, descriptors.rows));
       for (let i = 0; i < neighbors.size(); i++) {
         const row = neighbors.get(i);
         try {
@@ -259,55 +258,67 @@ async function analyzeRepeatedRegions(file) {
               else { next = match; break; }
             }
           }
-          if (!next || best.distance >= 0.75 * next.distance) continue;
+          if (!best) continue;
           const key = `${Math.min(best.queryIdx, best.trainIdx)},${Math.max(best.queryIdx, best.trainIdx)}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          let target = keypoints.get(best.queryIdx).pt, reference = keypoints.get(best.trainIdx).pt;
+          const query = keypoints.get(best.queryIdx), train = keypoints.get(best.trainIdx);
+          let target = query.pt, reference = train.pt;
           let dx = reference.x - target.x, dy = reference.y - target.y;
-          if (Math.hypot(dx, dy) < separation) continue;
+          if (!dx && !dy) continue;
+          // ORB records the diameter of the neighborhood around each keypoint.
+          const overlaps = Math.hypot(dx, dy) < (query.size + train.size) / 2;
           if (dx < 0 || (dx === 0 && dy < 0)) {
             [target, reference] = [reference, target];
             dx = -dx;
             dy = -dy;
           }
-          pairs.push({ target, reference, dx, dy });
+          pairs.push({ target, reference, dx, dy, overlaps, distance: best.distance, ratio: next?.distance ? best.distance / next.distance : 1 });
         } finally {
           row.delete();
         }
       }
     }
 
-    const clusters = nearbyDisplacements(pairs).map((group) => {
-      const inliers = fittedInliers(cv, group.pairs, (target, reference, matched) =>
-        cv.estimateAffine2D(target, reference, matched, cv.RANSAC, 3, 2000, 0.995, 10));
-      const fraction = inliers.length ? matchedFootprint(inliers, width, height) : 0;
-      const ratio = inliers.length / group.pairs.length;
-      const useful = inliers.length >= 26 && ratio >= 0.6 && fraction >= 0.03;
-      return { inliers, fraction, ratio, useful };
-    }).sort((a, b) => Number(b.useful) - Number(a.useful) || b.inliers.length - a.inliers.length);
-    const best = clusters[0];
+    pairs.sort((a, b) => a.ratio - b.ratio || a.distance - b.distance);
+    const separated = pairs.filter(pair => !pair.overlaps);
+    const local = pairs.filter(pair => pair.overlaps);
+    function leadingFit(candidates) {
+      return nearbyDisplacements(candidates).map((group) => {
+        const inliers = group.pairs.length < 3 ? [] : fittedInliers(cv, group.pairs, (target, reference, matched) =>
+          cv.estimateAffine2D(target, reference, matched, cv.RANSAC, 3, 2000, 0.995, 10));
+        const fraction = inliers.length ? matchedFootprint(inliers, width, height) : 0;
+        const ratio = inliers.length / group.pairs.length;
+        return { inliers, fraction, ratio };
+      }).sort((a, b) => b.inliers.length - a.inliers.length || b.ratio - a.ratio || b.fraction - a.fraction)[0];
+    }
+    const separatedFit = leadingFit(separated);
+    const best = separatedFit?.inliers.length ? separatedFit : leadingFit(local) ?? separatedFit;
     const inliers = best?.inliers || [];
     const displacement = inliers.length ? ["dx", "dy"].map((axis) => {
       const offsets = inliers.map((pair) => pair[axis]).sort((a, b) => a - b);
       return +((offsets[Math.floor((offsets.length - 1) / 2)] + offsets[Math.floor(offsets.length / 2)]) / 2).toFixed(1);
     }) : null;
+    const fitted = new Set(inliers);
+    const shownPairs = [...fitted, ...pairs.filter(pair => !fitted.has(pair))].slice(0, 160);
     const metrics = { regions: {
       analyzed_width: width,
       analyzed_height: height,
       keypoints: keypoints.size(),
       candidate_pairs: pairs.length,
+      overlapping_pairs: local.length,
+      affine_fit_scope: inliers.length ? (best === separatedFit ? "Separate neighborhoods" : "Overlapping neighborhoods") : null,
       geometric_inliers: best ? inliers.length : null,
       geometric_inlier_ratio: best?.ratio ?? null,
       displacement_px: displacement,
       footprint_ratio: best?.fraction ?? null,
-      coherent_candidate: best?.useful ?? false,
+      overlay_drawn_matches: shownPairs.length,
     } };
-    if (!best?.useful) return { metrics, evidence: null };
     const ctx = canvas.getContext("2d");
-    ctx.strokeStyle = "rgba(255, 172, 69, .52)";
     ctx.fillStyle = "#ffe7bf";
-    for (const { target, reference } of inliers.slice(0, 160)) {
+    for (const pair of shownPairs) {
+      const { target, reference } = pair;
+      ctx.strokeStyle = fitted.has(pair) ? "rgba(255, 172, 69, .74)" : "rgba(180, 190, 205, .28)";
       ctx.beginPath();
       ctx.moveTo(target.x, target.y);
       ctx.lineTo(reference.x, reference.y);

@@ -61,12 +61,14 @@ function openSection(name) {
   tab.focus();
 }
 
-function renderScan({structure,stats,planes,alpha,carrier,sha256}) {
+function renderScan({structure,stats,planes,alpha,carrier,carrierReason,sha256}) {
   const {end, trailing, signatures, ancillary, entropy, blockSize, warnings} = structure;
   const size = item.file.size;
   showScan(true);
   el("no-planes").hidden = planes;
-  el("no-carrier").hidden = carrier;
+  const noCarrier = el("no-carrier");
+  noCarrier.hidden = carrier;
+  noCarrier.textContent = carrierReason || "Steghide extraction requires a supported baseline JPEG or Windows BMP carrier.";
   el("no-stats").hidden = stats.length > 0;
   const details = el("details");
   details.replaceChildren();

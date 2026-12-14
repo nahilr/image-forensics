@@ -771,7 +771,7 @@ function initRibbonUploads() {
   cloneForm.addEventListener("submit", event => event.preventDefault());
   cloneForm.addEventListener("change", event => {
     if (event.target.name === "fullResolution") cloneForm.elements.namedItem("maxImageSize").disabled = event.target.checked;
-    if (["showQuantized", "detail", "difference", "blockExponent", "maxImageSize", "fullResolution"].includes(event.target.name)) {
+    if (["showQuantized", "blockExponent", "maxImageSize", "fullResolution"].includes(event.target.name)) {
       void renderQuantizedPreview();
     }
   });
@@ -785,38 +785,7 @@ function initRibbonUploads() {
       syncSliderTrack(input);
     }
   }
-  const { detail, difference, cluster } = cloneSettings();
-  const clonePresets = {
-    sensitive: { detail: 8, difference: 11, cluster: 5 },
-    balanced: { detail, difference, cluster },
-    strict: { detail: 45, difference: 4, cluster: 16 },
-  };
-  const presetButtons = document.querySelectorAll(".clone-preset-btn");
-  cloneForm.addEventListener("input", event => {
-    if (!cloneRanges.includes(event.target)) return;
-    syncCloneRanges();
-    for (const button of presetButtons) {
-      const preset = clonePresets[button.dataset.clonePreset];
-      button.classList.toggle("active", Object.entries(preset).every(([name, value]) =>
-        cloneForm.elements.namedItem(name).valueAsNumber === value));
-    }
-  });
-  for (const btn of presetButtons) {
-    btn.addEventListener("click", () => {
-      const preset = clonePresets[btn.dataset.clonePreset];
-      if (!preset || !cloneForm) return;
-      for (const [k, v] of Object.entries(preset)) {
-        const input = cloneForm.querySelector(`[name="${k}"]`);
-        if (input) input.value = String(v);
-      }
-      syncCloneRanges();
-      if (cloneForm.elements.namedItem("showQuantized").checked) void renderQuantizedPreview();
-      for (const b of presetButtons) {
-        const active = b === btn;
-        b.classList.toggle("active", active);
-      }
-    });
-  }
+  cloneForm.addEventListener("input", syncCloneRanges);
   document.getElementById("keypoint-reference-select")?.addEventListener("change", (event) => {
     setToolComparison("keypoint", null);
     state.keypointReferenceId = event.currentTarget.value || null;
@@ -2504,18 +2473,20 @@ const metricLabels = {
   mean_neighbor_difference: "Neighbor difference",
   spike_count: "peaks",
   variance_pct: "variance %",
-  grid_detected: "8×8 grid",
+  phase_measured: "Grid phase measured",
   mismatched_blocks_pct: "Mismatched blocks %",
   blocks_analyzed: "8×8 blocks",
-  detected_period: "DCT quantization period",
+  leading_period: "Leading DCT period",
   periodicity_ratio: "DCT periodicity ratio",
-  double_compression_signal: "Double-JPEG periodicity",
+  mean_dip_depth: "Mean dip depth",
+  peak_count: "Local FFT peaks",
+  max_peak_excess: "Strongest peak above radial mean",
   foreign_quality: "Browser quality at candidate minimum",
   largest_cluster: "Largest cluster",
   chi_per_dof: "χ²/dof",
-  candidate_blocks: "Near-exact search blocks",
+  candidate_blocks: "Exact search blocks",
   approximate_blocks: "Approximate search blocks",
-  qualifying_clusters: "Qualifying clusters",
+  candidate_clusters: "Candidate clusters",
   clusters_count: "Displayed clusters",
   matched_pairs: "Matched pairs",
   target_keypoints: "Target keypoints",
@@ -2554,18 +2525,18 @@ const statisticalDockConfigs = {
     metrics: (m) => ({
       dct: m.dct ? {
         blocks_analyzed: m.dct.blocks_analyzed,
-        detected_period: m.dct.detected_period,
+        leading_period: m.dct.leading_period ?? m.dct.detected_period,
         periodicity_ratio: m.dct.periodicity_ratio,
-        double_compression_signal: m.dct.double_compression_signal,
+        populated_bands: m.dct.periodicity_bands_eligible,
       } : undefined,
     }),
     findMatch: /DCT|AC coefficient|eligible AC bands/i,
     obsIds: new Set(["double_jpeg_periodicity"]),
   },
   "Recompression Analysis": {
-    description: "Recompresses across multiple JPEG qualities to check whether image regions minimize at a lower quality than the source.",
+    description: "Shows the largest measured JPEG recompression minimum across qualities and grid offsets.",
     metrics: (m) => ({ ghost: m.ghost }),
-    findMatch: /recompression sweep|cluster minimizes|quantization tables estimate/i,
+    findMatch: /JPEG ghost sweep|recompression sweep|recompression minimum|quantization tables estimate/i,
     obsIds: new Set(["recompression_cluster"]),
   },
   "Frequency Analysis": {

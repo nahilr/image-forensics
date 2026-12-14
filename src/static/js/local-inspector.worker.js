@@ -841,16 +841,6 @@ export function inferServiceIndicators(metadata) {
       if (!candidates.some((c) => c.includes("Photoshop"))) candidates.push("Adobe imaging pipeline");
       signals.push("Contains Photoshop/Adobe APP13/APP14 markers or Adobe software tags.");
     }
-    const exifStripped = !apps.has("APP1 (EXIF)") && !apps.has("APP1 (XMP)") && !metadata.thumbnail_present && tagCount <= 6;
-    if (exifStripped && jpeg.subsampling === "4:2:0") {
-      if (jpeg.coding_mode?.startsWith("Progressive") && jpeg.scan_count >= 3) {
-        candidates.push("Progressive web / CDN / social re-encoder");
-        signals.push("Stripped EXIF/XMP/thumbnail with progressive multi-scan 4:2:0 encoding.");
-      } else if (apps.has("APP0 (JFIF)") && jpeg.estimated_quality != null && jpeg.estimated_quality >= 65 && jpeg.estimated_quality <= 88) {
-        candidates.push("Messenger / social-style JFIF re-encoder");
-        signals.push(`Stripped metadata and 4:2:0 baseline JFIF structure near standard IJG Q${jpeg.estimated_quality}.`);
-      }
-    }
     if (jpeg.restart_interval > 0 && jpeg.coding_mode?.startsWith("Progressive")) {
       signals.push(`Uses JPEG restart markers (DRI=${jpeg.restart_interval}) common in web/MozJPEG encoders.`);
     }

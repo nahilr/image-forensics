@@ -123,7 +123,7 @@ for (const sample of external ? externalSamples(manifest) : syntheticSamples()) 
   };
   try {
     const output = await run({ width, height, sourceWidth: width, sourceHeight: height, canvas: {}, data: sample.data }, settings);
-    result.flag = output.metrics.coherent_candidate;
+    result.candidate_clusters = output.metrics.candidate_clusters;
     result.displacement_px = output.metrics.clusters[0]?.displacement_px ?? null;
     if (sample.mask) {
       result.truth_sha256 = sha256(sample.mask);
@@ -138,7 +138,7 @@ const summarize = (expected) => {
   const rows = results.filter((row) => row.expected_flag === expected);
   return {
     total: rows.length,
-    flagged: rows.filter((row) => row.flag).length,
+    with_candidates: rows.filter((row) => row.candidate_clusters > 0).length,
     failed: rows.filter((row) => row.error).length,
   };
 };

@@ -68,3 +68,20 @@ test("basic statistics identify the skipped ghost sweep in both report formats",
   assert.equal(report.analyses.statistical.metrics.ghost.status, "not_run");
   assert.match(summary_md, /JPEG ghost sweep: Not run/);
 });
+
+test("statistical review flags annotate strong results while weak results still have evidence", async t => {
+  const { done, send, file, metrics } = startAnalysis(t);
+  send({ type: "result", evidence_files: [file], metrics: {
+    ...metrics,
+    bag: { available: true, strength: 1.4, mismatched_blocks_pct: 20 },
+    dct: { available: true, leading_period: 2, periodicity_ratio: 2, periodicity_bands_eligible: 3,
+      periodicity_scores: [{ period: 2, supporting_bands: 3 }] },
+    ghost: { available: true, tested_grid_offsets: [[0, 0]], measured_blocks: 1, candidate_grid_offset: [0, 0],
+      dominant_quality: 80, foreign_quality: 70, largest_cluster: 1, mean_dip_depth: 0.1 },
+  } });
+  const result = await done;
+  t.after(() => releaseEvidence(result));
+  assert.deepEqual(result.observations.map(({ id }) => id), ["double_jpeg_periodicity", "grid_variation"]);
+  assert.match(result.findings.join(" "), /minimum covers 1 block/);
+  assert.ok(result.evidence_files[0].url);
+});

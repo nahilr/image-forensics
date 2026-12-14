@@ -10,6 +10,8 @@ The script evaluates the worker’s spatial block matcher at its default setting
 
 The test records the exact source and destination rectangles drawn by the worker through a canvas adapter. It scores their union against the support of the known copy operation, using precision, recall, and intersection over union (IoU). A missing map gets zero recall and IoU and undefined precision. The image flag and the existence of a map are separate outcomes. Keep related seeds and derivatives together when extending the suite.
 
+The current runner reports candidate counts and localization. The flag counts below describe the older thresholded implementation.
+
 ## Baseline
 
 Measured locally against worker SHA-256 `2c4c68e3d12815ea9bcbb4bed9ac2c4b5c2a71e1f70d54f335bf7bbad7a1c336` with no failed cases.

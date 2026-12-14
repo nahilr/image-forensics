@@ -65,6 +65,7 @@ test("JPEG ghost scans all 64 offsets and maps a shifted candidate to source coo
       if (type === "image/png") return { type };
       const [x, y] = this.offset;
       encodes.push([x, y, this.width, this.height, quality]);
+      if (this.width === 16 && this.height === 16) return { type, delta: quality === 0.15 ? 19 : 20 };
       return { type, delta: x === 3 && y === 5 && quality === 0.15 ? 1 : 10 };
     }
   }
@@ -101,6 +102,15 @@ test("JPEG ghost scans all 64 offsets and maps a shifted candidate to source coo
   assert.deepEqual([winner.x, winner.y], [...metrics.candidate_grid_offset]);
   assert.equal(winner.quality, metrics.foreign_quality);
   assert.equal(winner.region.length, metrics.largest_cluster);
+
+  const single = { canvas: new Canvas(16, 16), width: 16, height: 16, data: image.data.slice(0, 16 * 16 * 4) };
+  const weak = await generateJpegGhost(single, null);
+  assert.equal(weak.metrics.tested_grid_offsets.length, 1);
+  assert.equal(weak.metrics.largest_cluster, 1);
+  assert.equal(weak.metrics.foreign_quality, 15);
+  assert.ok(weak.metrics.mean_dip_depth > 0 && weak.metrics.mean_dip_depth < 0.18);
+  assert.ok(weak.blob);
+
 });
 
 test("direct JPEG readback reuses storage, maps BGR, and falls back permanently on unsupported frames", async () => {

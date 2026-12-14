@@ -67,11 +67,15 @@ try {
       assert.deepEqual(await heavyChecks(), ["keypoint"]);
 
       await page.locator('[data-target="tab-keypoint"][data-analysis-mode="copy-move"]').click();
-      await page.locator('[data-clone-preset="strict"]').click();
+      await page.locator('#clone-settings [name="showMore"]').check();
       assert.deepEqual(await heavyChecks(), ["keypoint"]);
       await page.locator('[data-run-module="keypoint"]').click();
       await wait(() => !document.querySelector('[data-run-module="keypoint"]').disabled);
       assert.ok((await heavyChecks()).includes("keypoint-regions"));
+      await page.locator('[id="output-keypoint-repeated_region_feature_matches.png"]').click();
+      const featureReport = await page.locator("#outputs-keypoint").innerText();
+      assert.match(featureReport, /Overlapping pairs/);
+      assert.match(featureReport, /Separate neighborhoods/i);
 
       await page.locator("#nav-tab-statistical").click();
       const statisticalTabs = page.locator("#statistical-output-switcher").getByRole("tab");

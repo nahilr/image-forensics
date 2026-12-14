@@ -66,7 +66,7 @@ Configuration lives in [`wrangler.jsonc`](wrangler.jsonc); the deploy publishes 
 | --- | --- |
 | [docs/README.md](docs/README.md) | Documentation index and reading paths. |
 | [docs/architecture.md](docs/architecture.md) | Runtime components, data flow, storage, build, and deployment. |
-| [docs/algorithms.md](docs/algorithms.md) | Inspection and analysis algorithms, thresholds, and evidence artifacts. |
+| [docs/algorithms.md](docs/algorithms.md) | Inspection and analysis algorithms, sampling limits, and evidence artifacts. |
 | [docs/methodology.md](docs/methodology.md) | Investigation workflow, interpretation, validation, and limits. |
 | [docs/development.md](docs/development.md) | Repository layout, tests, extension points, and release checks. |
 

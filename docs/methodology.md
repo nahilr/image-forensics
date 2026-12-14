@@ -7,7 +7,7 @@ This document defines how to use the workspace, how to read each signal, and how
 A forensic signal is evidence only when it is explained. Every tool here returns one of:
 
 - a **measurement** (a number, map, or region that describes the file),
-- an **observation** (a threshold was crossed and the UI flags it), or
+- an **observation** (the file contains a structural or declared condition the UI highlights), or
 - an **unavailability** (a documented precondition was not met).
 
 None of these is an authenticity verdict. Metadata can be forged, compression can mask edits, and genuine content can trip every heuristic. Report what was measured, what else could explain it, and what was not tested.
@@ -105,7 +105,7 @@ The `npm test` suite asserts behaviour on controlled inputs:
 
 ### What is not validated
 
-- No false-positive/false-negative rates have been measured. Thresholds were chosen for browser-scale triage.
+- The ranked candidate maps have no calibrated false-positive or false-negative rates.
 - No labelled corpus of originals and edits is used. Real repeated textures, camera-native images, crops, and ordinary re-encodes are underrepresented.
 - ELA and ghost behaviour is not calibrated across browsers or codecs.
 - Shadow geometry has not been tested against ground-truth camera poses.

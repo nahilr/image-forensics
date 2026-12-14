@@ -11,7 +11,7 @@ python scripts/prepare-real-copy-move.py /tmp/forensics-photo-cache /tmp/forensi
 node scripts/benchmark-copy-move.mjs --manifest /tmp/forensics-photo-manifest.json > /tmp/forensics-photo-results.json
 ```
 
-Each source has three negative controls (published file, crop, and ordinary JPEG re-export) and four known edits. The patch locations and sizes are fixed across sources and were chosen before evaluating the matcher. The same default thresholds apply to every case.
+Each source has three negative controls (published file, crop, and ordinary JPEG re-export) and four known edits. The patch locations and sizes are fixed across sources and were chosen before evaluating the matcher. The historical run used the same thresholds for every case. The current runner reports candidate counts and localization without those thresholds.
 
 The benchmark calls the spatial worker's matcher directly. It records the source and destination rectangles the worker would draw and scores their union against the known patch locations. A missing map counts as zero recall and intersection over union (IoU). The flag and the existence of a map are separate measurements.
 

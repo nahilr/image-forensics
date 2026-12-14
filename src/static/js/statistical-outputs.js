@@ -16,8 +16,8 @@ export const statisticalOutputs = {
     description: "Dequantized AC energy map from the first JPEG component and a periodicity scan of its stored quantized AC coefficients.",
   },
   ghost: {
-    name: "browser_jpeg_ghost_map.png", label: "Lower-Quality JPEG Recompression Minima",
+    name: "browser_jpeg_ghost_map.png", label: "JPEG Recompression Minima",
     category: "Recompression Analysis", kind: "map",
-    description: "Largest lower-quality minimum cluster across 64 JPEG grid offsets. Scene detail can produce similar minima.",
+    description: "Largest measured local minimum across the available JPEG grid offsets. Scene detail can produce similar minima.",
   },
 };

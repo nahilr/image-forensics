@@ -51,13 +51,14 @@ function createReadback(width, height) {
   };
 }
 
-export async function scanGhostLane({ canvas, data, width, height, levels, sourceQuality, size, lane, count }, onProgress) {
+export async function scanGhostLane({ canvas, data, width, height, levels, sourceQuality, size, offsets, lane, count }, onProgress) {
   const shifted = new OffscreenCanvas(1, 1);
   const shiftedContext = shifted.getContext("2d");
   const readback = createReadback(width, height);
   let largest = null;
-  for (let index = lane; index < 64; index += count) {
-    const x = index % 8, y = Math.floor(index / 8);
+  const phases = offsets ?? Array.from({ length: 64 }, (_, i) => [i % 8, Math.floor(i / 8)]);
+  for (let index = lane; index < phases.length; index += count) {
+    const [x, y] = phases[index];
     const phaseWidth = width - x, phaseHeight = height - y;
     const columns = Math.floor(phaseWidth / size), rows = Math.floor(phaseHeight / size);
     if (shifted.width !== phaseWidth) shifted.width = phaseWidth;
@@ -73,7 +74,7 @@ async function ghostPhase({ shifted, readback, data, width, x, y, columns, rows,
   const blocks = columns * rows;
   const errors = Array.from({ length: 3 }, () => new Float64Array(blocks));
   const dips = new Uint8Array(blocks);
-  const depths = new Float64Array(blocks).fill(0.18);
+  const depths = new Float64Array(blocks);
   const rowBlockErr = new Float64Array(columns);
   const invBlockDenom = 1 / (3 * size * size);
 
@@ -112,11 +113,11 @@ async function ghostPhase({ shifted, readback, data, width, x, y, columns, rows,
     onProgress();
 
     // Compare a quality only once both of its neighbors are available.
-    if (li < 2 || levels[li - 1] > sourceQuality - 10) continue;
+    if (li < 2 || (sourceQuality != null && levels[li - 1] >= sourceQuality)) continue;
     const before = errors[(li - 2) % 3], middle = errors[(li - 1) % 3];
     for (let block = 0; block < blocks; block++) {
       const nearby = Math.min(before[block], current[block]);
-      if (nearby < 0.5) continue;
+      if (!nearby) continue;
       const depth = (nearby - middle[block]) / nearby;
       if (depth <= depths[block]) continue;
       depths[block] = depth;
@@ -144,7 +145,11 @@ async function ghostPhase({ shifted, readback, data, width, x, y, columns, rows,
         queue[tail++] = index;
       }
     }
-    if (!largest || tail > largest.region.length) largest = { quality, region: queue.slice(0, tail) };
+    if (!largest || tail > largest.region.length) {
+      let depth = 0;
+      for (let i = 0; i < tail; i++) depth += depths[queue[i]];
+      largest = { quality, region: queue.slice(0, tail), meanDepth: depth / tail };
+    }
   }
   return largest;
 }

@@ -34,15 +34,22 @@ function jpegCarrier(bytes) {
   return { samples, group: 3, bits: 1 };
 }
 
-function bmpCarrier(bytes) {
+export function bmpCarrierLayout(bytes) {
+  const unsupported = "Steghide requires an uncompressed bottom-up 1/4/8/24-bit Windows BMP (up to 40 MP).";
+  if (bytes.length < 54 || bytes[0] !== 66 || bytes[1] !== 77) throw new Error(unsupported);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
   const start = view.getUint32(10, true), width = view.getInt32(18, true), height = view.getInt32(22, true);
   const depth = view.getUint16(28, true), stride = Math.ceil(width * depth / 32) * 4;
   if (view.getUint32(14, true) !== 40 || view.getUint16(26, true) !== 1 || view.getUint32(30, true) ||
       ![1, 4, 8, 24].includes(depth) || start < 54 || width <= 0 || height <= 0 ||
       width * height > 40_000_000 || start + height * stride > bytes.length) {
-    throw new Error("Steghide requires an uncompressed bottom-up 1/4/8/24-bit Windows BMP (up to 40 MP).");
+    throw new Error(unsupported);
   }
+  return { start, width, height, depth, stride };
+}
+
+function bmpCarrier(bytes) {
+  const { start, width, height, depth, stride } = bmpCarrierLayout(bytes);
   const samples = new Uint8Array(width * height);
   for (let y = 0, pos = 0; y < height; y++) {
     const row = start + stride * y;
