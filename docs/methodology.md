@@ -20,8 +20,8 @@ flowchart TD
   B --> C["Check limits; detect format and structure"]
   C --> D["Read metadata, thumbnail, strings; hash original bytes"]
   D --> E["Save file and inspection in local IndexedDB"]
-  E --> F["Run automatic suite: metadata, ELA, statistics, copy-move, shadow"]
-  F --> G["Review pixel tools and individual evidence maps"]
+  E --> F["Run metadata, baseline ELA, shadow, and basic statistical checks"]
+  F --> G["Review pixels and run the JPEG ghost sweep or copy-move as needed"]
   G --> H{"Need comparison inputs?"}
   H -->|"Yes"| I["Run pairwise ORB or reference residuals"]
   H -->|"No"| J["Review measurements, unavailable checks, and limits"]

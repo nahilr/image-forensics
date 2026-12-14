@@ -1846,17 +1846,19 @@ self.addEventListener("message", async (event) => {
       if (jpeg) startOutput("dct");
       finishOutput("dct", jpeg ? await jpegBytes.then(generateDctAnalysis).catch(unavailableFromError)
         : unavailable("8×8 DCT periodicity analysis requires a JPEG source."), sample);
-      if (jpeg) startOutput("ghost");
-      let lastUpdate = 0;
-      const reportSweep = (done, total) => {
-        const now = performance.now();
-        if (done !== 1 && done !== total && now - lastUpdate < 500) return;
-        lastUpdate = now;
-        self.postMessage({ id, type: "progress", sweep: { done, total } });
-      };
-      const ghost = native ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, reportSweep).catch(unavailableFromError)
-        : decodeFailure ?? unavailable("JPEG ghost analysis requires a JPEG source.");
-      finishOutput("ghost", ghost, sample);
+      if (!options?.skipGhost || !jpeg) {
+        if (jpeg) startOutput("ghost");
+        let lastUpdate = 0;
+        const reportSweep = (done, total) => {
+          const now = performance.now();
+          if (done !== 1 && done !== total && now - lastUpdate < 500) return;
+          lastUpdate = now;
+          self.postMessage({ id, type: "progress", sweep: { done, total } });
+        };
+        const ghost = native ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, reportSweep).catch(unavailableFromError)
+          : decodeFailure ?? unavailable("JPEG ghost analysis requires a JPEG source.");
+        finishOutput("ghost", ghost, sample);
+      }
 
       try {
         const truecolorPng = metadata.format === "PNG" && await pngHasSupportedBitDepth(file);

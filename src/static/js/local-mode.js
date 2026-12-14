@@ -1,4 +1,5 @@
-export const automaticKeys = ["metadata", "ela", "statistical", "keypoint", "shadow"];
+export const automaticKeys = ["metadata", "ela", "statistical", "shadow"];
+export const suiteKeys = ["metadata", "ela", "statistical", "keypoint", "shadow"];
 
 export const moduleLabels = {
   metadata: "Exif & metadata",

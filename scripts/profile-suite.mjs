@@ -89,6 +89,11 @@ async function profile(origin, key) {
         await p.importImages([p.file], "suspect");
         marks.imported = clock();
         while (p.state.analysisJob) {
+          if (clock() > 600000) throw Error("Automatic checks timed out");
+          await new Promise(requestAnimationFrame);
+        }
+        document.getElementById("btn-run-all").click();
+        while (p.state.analysisJob) {
           if (clock() > 600000) throw Error("Suite timeout");
           for (const k of p.state.analysisJob.completed) marks[k] ??= clock();
           await new Promise(requestAnimationFrame);

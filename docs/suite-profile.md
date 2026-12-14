@@ -1,5 +1,7 @@
 # Suite performance profile
 
+The measurements below describe the earlier automatic suite. The current profiler imports the image, lets the import checks finish, and clicks **Run analysis** to time the full suite.
+
 ## JPEG and OpenCV optimization comparison
 
 The [paired runs](optimization-runs.csv) use a fresh baseline with the same working-tree changes on both sides, including concurrent changes to PCA and thumbnail outputs. The earlier profile below used a different snapshot. Compare the paired rows directly. The fixture, machine, browser and measurement method match the earlier profile. Each workload ran three times per version, in fresh browsers. The baseline batch ran first. Background load varied.

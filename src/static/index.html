@@ -55,7 +55,7 @@
       </button>
 
       <div class="ribbon-run-group">
-        <button id="btn-run-all" class="btn-ribbon-run" type="button" title="Run automatic forensic modules on the active target" aria-label="Run analysis" disabled>
+        <button id="btn-run-all" class="btn-ribbon-run" type="button" title="Run the full single-image analysis suite, including JPEG ghost and copy-move" aria-label="Run analysis" disabled>
           <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/>
             <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
@@ -146,7 +146,7 @@
         </div>
 
         <div class="nav-group">
-          <h2 class="nav-section-title">Pixel inspection</h2>
+          <h2 class="nav-section-title">Image analysis</h2>
 
           <button class="nav-tab" data-target="tab-magnifier">
             <span class="nav-tab-icon">
@@ -196,10 +196,6 @@
             </span>
           </button>
 
-        </div>
-
-        <div class="nav-group">
-          <h2 class="nav-section-title">JPEG compression</h2>
           <button class="nav-tab" data-target="tab-ela">
             <span class="nav-tab-icon">
               <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
@@ -213,23 +209,6 @@
             <span id="badge-nav-ela" class="nav-tab-badge hidden"></span>
           </button>
 
-          <button class="nav-tab" data-target="tab-jpeg">
-            <span class="nav-tab-icon">
-              <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
-              </svg>
-            </span>
-            <span class="nav-tab-text">
-              <span class="nav-tab-label">JPEG compression analysis</span>
-              <span class="nav-tab-sub">Block grid, DCT, and ghost sweep</span>
-            </span>
-            <span id="badge-nav-statistical" class="nav-tab-badge hidden"></span>
-          </button>
-        </div>
-
-        <div class="nav-group">
-          <h2 id="nav-advanced-heading" class="nav-section-title">Image analysis</h2>
-
           <button class="nav-tab" data-target="tab-statistical">
             <span class="nav-tab-icon">
               <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
@@ -238,8 +217,9 @@
             </span>
             <span class="nav-tab-text">
               <span class="nav-tab-label">Statistical analysis</span>
-              <span class="nav-tab-sub">Frequency spectrum and color PCA</span>
+              <span class="nav-tab-sub">Frequency, color PCA, and JPEG checks</span>
             </span>
+            <span id="badge-nav-statistical" class="nav-tab-badge hidden"></span>
           </button>
 
           <button class="nav-tab" data-target="tab-keypoint" data-analysis-mode="copy-move">
@@ -428,7 +408,7 @@
               <div class="case-panel-heading">
                 <div>
                   <h3 id="case-suite-heading" class="panel-heading">Diagnostic status</h3>
-                  <p class="panel-subtext">Live status and review flags across automatic forensic checks. Select a row to inspect outputs.</p>
+                  <p class="panel-subtext">Status and review flags for the single-image analysis suite. Select a row to open its tool.</p>
                 </div>
                 <span id="case-inventory-count" class="count-pill">0 images</span>
               </div>
@@ -1148,50 +1128,12 @@
         </div>
       </section>
 
-      <section id="tab-jpeg" class="tab-content hidden studio-view">
-        <div class="studio-header">
-          <div class="studio-title-group">
-            <h2 class="workspace-heading">JPEG compression analysis</h2>
-            <button type="button" class="view-btn" data-run-module="statistical">
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>
-              Re-run
-            </button>
-          </div>
-          <div class="inspection-actions">
-            <div class="inspection-slot"></div>
-            <button class="btn-toggle-compare" data-tool="jpeg" type="button" aria-pressed="false" disabled>
-              <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
-              </svg>
-              <span>Compare</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="studio-body">
-          <div class="studio-stage-scrollable space-y-4">
-            <div id="jpeg-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="JPEG compression checks"></div>
-            <div id="tool-content-jpeg">
-              <div id="jpeg-evidence-gallery" class="evidence-groups"></div>
-            </div>
-          </div>
-          <aside class="studio-dock" aria-label="JPEG compression measurements">
-            <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="jpeg-output-description" class="dock-description-text"></p>
-            </div>
-            <div id="outputs-jpeg" class="dock-outputs-mount"></div>
-          </aside>
-        </div>
-      </section>
-
       <section id="tab-statistical" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 class="workspace-heading">Statistical analysis</h2>
             <button type="button" class="view-btn" data-run-module="statistical">
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>
-              Re-run
+              Run full statistical checks
             </button>
           </div>
           <div class="inspection-actions">
@@ -1211,7 +1153,7 @@
 
             <div id="tool-content-statistical" class="w-full">
               <div id="statistical-evidence-gallery" class="evidence-groups">
-                <div class="evidence-empty">Statistical visualizations appear after the supported checks finish.</div>
+                <div class="evidence-empty">Basic statistical results appear after image load. Run full statistical checks to include the JPEG ghost sweep.</div>
               </div>
 
               <article id="pca-preview-card" class="evidence-card hidden">
@@ -1276,7 +1218,7 @@
 
             <div class="dock-card dock-description-card">
               <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="pca-preview-heading" class="dock-description-text">Computes 2D Fourier frequency spectrum, RGB principal components (PCA), JPEG 8×8 block-artifact grid, recompression minima, and LSB pair statistics.</p>
+              <p id="pca-preview-heading" class="dock-description-text">Inspect frequency patterns, principal color components, and JPEG compression.</p>
             </div>
 
             <div id="outputs-statistical" class="dock-outputs-mount"></div>
@@ -1289,6 +1231,8 @@
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 id="keypoint-main-title" class="workspace-heading">Copy-move search</h2>
+            <button type="button" class="view-btn" data-run-module="keypoint">Run copy-move</button>
+            <button type="button" class="view-btn hidden" data-run-module="keypoint-pairwise">Run comparison</button>
           </div>
           <div class="inspection-actions">
             <div class="inspection-slot"></div>
@@ -1306,7 +1250,7 @@
             <div id="keypoint-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Keypoint media filters"></div>
             <div id="tool-content-keypoint" class="w-full">
               <div id="keypoint-evidence-gallery" class="evidence-groups">
-                <div class="evidence-empty">Copy-move results appear after the automatic image analysis completes.</div>
+                <div class="evidence-empty">Select Run copy-move to search for repeated regions.</div>
               </div>
             </div>
           </div>
@@ -1314,7 +1258,7 @@
           <aside class="studio-dock" aria-label="Keypoint controls, description, and outputs">
             <div id="keypoint-input-panel" class="dock-card space-y-3 hidden" role="group" aria-labelledby="keypoint-input-title">
               <div class="dock-card-header"><span id="keypoint-input-title">Comparison image</span></div>
-              <p id="keypoint-input-description" class="text-xs text-zinc-400">Add a comparison image to automatically run exploratory ORB matching.</p>
+              <p id="keypoint-input-description" class="text-xs text-zinc-400">Choose a reference image, then select Run comparison.</p>
               <button id="btn-upload-compare" type="button" class="case-action-btn w-full justify-center">Add comparison image</button>
               <div id="keypoint-reference-controls" class="hidden space-y-3">
                 <div>

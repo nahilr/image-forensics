@@ -256,9 +256,9 @@ This is reported as `repeated_features`; the code does not claim which copy, if 
 | --- | --- | --- |
 | `thumbnail_vs_primary.png` | Metadata | Embedded thumbnail beside the decoded primary image. |
 | `browser_2d_fft_spectrum.png` | Statistics | Shifted log-magnitude spectrum. |
-| `browser_block_grid_map.png` | JPEG compression analysis | Per-tile phase agreement overlay. |
-| `browser_dct_energy_map.png` | JPEG compression analysis | 8×8 DCT AC coefficient energy heatmap. |
-| `browser_jpeg_ghost_map.png` | JPEG compression analysis | Largest lower-quality ghost cluster. |
+| `browser_block_grid_map.png` | Statistical analysis | Per-tile phase agreement overlay. |
+| `browser_dct_energy_map.png` | Statistical analysis | 8×8 DCT AC coefficient energy heatmap. |
+| `browser_jpeg_ghost_map.png` | Statistical analysis | Largest lower-quality ghost cluster. |
 | `spatial_copy_move_candidates.png` | Copy-move | Cluster overlay. |
 | `repeated_region_feature_matches.png` | Copy-move ORB | ORB affine inliers. |
 | `pairwise_orb_matches.png` | Pairwise | Side-by-side correspondences. |
