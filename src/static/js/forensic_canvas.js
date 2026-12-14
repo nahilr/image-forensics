@@ -493,7 +493,7 @@ export class ForensicCanvasEngine {
 }
 
 export function renderThumbnailProofOverlay(canvas, image, opacityPct = 50, mode = "blend") {
-  if (!canvas || !image || !image.complete) return false;
+  if (!canvas || !image || image.complete === false) return false;
   const srcWidth = image.naturalWidth || image.width || 0;
   const srcHeight = image.naturalHeight || image.height || 0;
   const width = Math.floor((srcWidth - 8) / 2);

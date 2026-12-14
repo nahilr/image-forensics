@@ -47,11 +47,14 @@ export function imageDataUrl(file) {
   });
 }
 
-export function createPortableReportControl(button, status, download, readOriginal = imageDataUrl) {
+export function createPortableReportControl(button, status, download, readOriginal = imageDataUrl, renderPreviews = async () => []) {
   let current = { image: null, busy: false, message: '' };
 
   return (image, results) => {
-    if (current.image !== image) current = { image, busy: false, message: '' };
+    if (current.image !== image) {
+      current.controller?.abort();
+      current = { image, busy: false, message: '' };
+    }
     const context = current;
     const hasReport = Boolean(image && results?.summary_md);
     button.disabled = !hasReport || context.busy;
@@ -59,14 +62,26 @@ export function createPortableReportControl(button, status, download, readOrigin
     button.onclick = hasReport ? async () => {
       if (context.busy || current !== context) return;
       context.busy = true;
+      context.controller = new AbortController();
       button.disabled = true;
       context.message = 'Preparing portable report…';
       status.textContent = context.message;
       try {
         const source = image.file.slice(0, image.file.size, image.inspection.metadata.mime_type);
-        const [original, evidence] = await Promise.all([
+        const [original, evidence, previews] = await Promise.all([
           readOriginal(source), collectPortableEvidence(results.analyses),
+          renderPreviews(image, results.analyses, context.controller.signal).catch(error => [{
+            label: 'Supplemental previews', unavailableReason: error.message || String(error),
+          }]),
         ]);
+        for (const { blob, ...preview } of previews) {
+          try {
+            evidence.push(blob ? { ...preview, dataUrl: await imageDataUrl(blob) }
+              : { ...preview, unavailableReason: preview.unavailableReason || 'No image available.' });
+          } catch {
+            evidence.push({ ...preview, unavailableReason: 'Preview could not be embedded.' });
+          }
+        }
         if (current !== context) return;
         const html = portableReport(original, image.filename, results.summary_md, results.report, evidence);
         download(`${image.filename}_forensics_report.html`, html);
@@ -74,6 +89,8 @@ export function createPortableReportControl(button, status, download, readOrigin
       } catch (error) {
         context.message = `Could not prepare portable report: ${error.message}`;
       } finally {
+        context.controller.abort();
+        context.controller = null;
         context.busy = false;
         if (current === context) {
           button.disabled = !button.onclick;

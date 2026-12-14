@@ -3,6 +3,8 @@ import GhostWorker from "./jpeg-ghost.worker.js?worker";
 import { ghostLaneCount, scanGhostLane, strongestGhost } from "./jpeg-ghost.js";
 import { readBaselineCoefficients } from "./jpeg-coefficients.js";
 import { jpegWithoutExif, readHiddenPng } from "./hidden-pixels.js";
+import { renderThumbnailProofOverlay } from "./forensic_canvas.js";
+import { extractPlane } from "./steg-planes.js";
 import { cloneSettings } from "./clone-settings.js";
 
 const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, value) => {
@@ -127,7 +129,7 @@ function hasTransparency(data) {
   return false;
 }
 
-async function ela(file, metadata = {}) {
+async function ela(file, metadata = {}, renderPreview = false) {
   const { canvas, width, height, sourceWidth, sourceHeight, data: original } = await loadPixels(file);
   const quality = Number.isFinite(metadata.jpeg_structure?.estimated_quality)
     ? metadata.jpeg_structure.estimated_quality / 100 : 0.9;
@@ -164,7 +166,20 @@ async function ela(file, metadata = {}) {
     cumulative += histogram[index];
     if (cumulative >= p95Rank) { p95 = index; break; }
   }
-  return { metrics: { ...metrics, mean_difference: total / (count * 3), p95_difference: p95 / 3 } };
+  const result = { metrics: { ...metrics, mean_difference: total / (count * 3), p95_difference: p95 / 3 } };
+  if (renderPreview) {
+    const display = context.createImageData(width, height);
+    const gain = p95 > 0 ? 255 / p95 : 1 / 3;
+    for (let i = 0; i < display.data.length; i += 4) {
+      const difference = Math.abs(original[i] - changed[i]) + Math.abs(original[i + 1] - changed[i + 1])
+        + Math.abs(original[i + 2] - changed[i + 2]);
+      display.data[i] = display.data[i + 1] = display.data[i + 2] = Math.round(difference * gain);
+      display.data[i + 3] = 255;
+    }
+    context.putImageData(display, 0, 0);
+    result.blob = await second.convertToBlob({ type: "image/png" });
+  }
+  return result;
 }
 
 function grayResidual(image) {
@@ -1775,11 +1790,55 @@ async function compareThumbnailWorker(file, thumbnailBlob) {
   }
 }
 
+async function portablePreviews(file, metadata, options) {
+  const previews = [];
+  const add = async (label, tool, render) => {
+    try {
+      const blob = await render();
+      previews.push({ label, tool, blob });
+    } catch (error) {
+      previews.push({ label, tool, unavailableReason: error.message || String(error) });
+    }
+  };
+  if (options.pca) await add("PC3 projection", "Statistical analysis", async () =>
+    (await generatePcaNoise(await loadPixels(file))).blob);
+  if (options.ela) await add("Baseline ELA difference", "Error level analysis", async () =>
+    (await ela(file, metadata, true)).blob);
+  if (options.thumbnailProof) await add("Thumbnail RGB difference", "Metadata", async () => {
+    const bitmap = await createImageBitmap(options.thumbnailProof);
+    try {
+      const canvas = new OffscreenCanvas(1, 1);
+      if (!renderThumbnailProofOverlay(canvas, bitmap, 100, "diff-raw")) throw new Error("Could not render thumbnail difference.");
+      return canvas.convertToBlob({ type: "image/png" });
+    } finally {
+      bitmap.close();
+    }
+  });
+  if (options.lsb) await add("RGB bit 0", "Steganography", async () => {
+    const samples = await readHiddenPng(file, { storedSamples: true });
+    const { width, height, pixels } = extractPlane(samples, {
+      channels: "RGB", bit: 0, order: "row", packing: "msb",
+    });
+    const canvas = new OffscreenCanvas(width, height);
+    const context = canvas.getContext("2d");
+    const output = context.createImageData(width, height);
+    output.data.set(pixels);
+    context.putImageData(output, 0, 0);
+    return canvas.convertToBlob({ type: "image/png" });
+  });
+  return previews;
+}
+
 let pcaPreviewCache = null;
 
 self.addEventListener("message", async (event) => {
   const { id, key, file, imageId, thumbnailBlob, references, metadata = {}, options } = event.data || {};
   try {
+    if (key === "portable-previews") {
+      const previews = await portablePreviews(file, metadata, options);
+      self.postMessage({ id, type: "result", previews });
+      return;
+    }
     if (key === "pca-preview") {
       let cache = pcaPreviewCache;
       if (!imageId || cache?.imageId !== imageId) {
@@ -1858,6 +1917,8 @@ self.addEventListener("message", async (event) => {
         const ghost = native ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, reportSweep).catch(unavailableFromError)
           : decodeFailure ?? unavailable("JPEG ghost analysis requires a JPEG source.");
         finishOutput("ghost", ghost, sample);
+      } else {
+        metrics.ghost = { status: "not_run", reason: "Run full statistical checks to include the JPEG ghost sweep." };
       }
 
       try {

@@ -132,6 +132,29 @@ function runWorker(key, image, references, signal, options, extra = {}, onProgre
   });
 }
 
+export async function renderPortablePreviews(image, analyses, signal) {
+  const proof = analyses?.metadata?.evidence_files?.find(file => file.name === "thumbnail_vs_primary.png");
+  const pca = Boolean(analyses?.statistical?.metrics?.pca);
+  const lsb = Boolean(analyses?.statistical?.metrics?.lsb?.available);
+  const ela = Boolean(analyses?.ela?.metrics?.available);
+  if (!proof?.url && !pca && !lsb && !ela) return [];
+  const unavailablePreviews = [];
+  let thumbnailProof;
+  if (proof?.url) {
+    try {
+      const response = await fetch(proof.url, { signal });
+      if (!response.ok) throw new Error("Thumbnail proof is unavailable.");
+      thumbnailProof = await response.blob();
+    } catch (error) {
+      signal.throwIfAborted();
+      unavailablePreviews.push({ label: "Thumbnail RGB difference", tool: "Metadata", unavailableReason: error.message });
+    }
+  }
+  if (!thumbnailProof && !pca && !lsb && !ela) return unavailablePreviews;
+  const result = await runWorker("portable-previews", image, [], signal, { thumbnailProof, pca, lsb, ela });
+  return [...unavailablePreviews, ...result.previews];
+}
+
 function evidence(name, blob, label, comparable = false, category = "Evidence", details = {}) {
   const file = {
     id: details.id || name,
@@ -357,6 +380,7 @@ function describeStatistics(result, output) {
   } else if (m.bag?.available) {
     result.findings.push("No dominant 8×8 phase met the grid test threshold in the sampled pixels.");
   }
+  if (m.ghost?.status === "not_run") result.findings.push(`JPEG ghost sweep: Not run. ${m.ghost.reason}`);
   if (m.ghost?.tested_grid_offsets) {
     result.findings.push(`JPEG ghost sweep tested ${m.ghost.tested_grid_offsets.length} grid offsets and measured ${m.ghost.measured_blocks} complete blocks across those offsets.`);
   }

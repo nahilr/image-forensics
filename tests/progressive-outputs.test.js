@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyzeModule, releaseEvidence } from "../src/static/js/local-mode.js";
+import { analyzeModule, buildReport, releaseEvidence } from "../src/static/js/local-mode.js";
 import { statisticalOutputs } from "../src/static/js/statistical-outputs.js";
 
 function startAnalysis(t) {
@@ -53,4 +53,18 @@ test("cancelling a partial analysis releases streamed evidence", async t => {
   controller.abort();
   await assert.rejects(done, { name: "AbortError" });
   await assert.rejects(fetch(url));
+});
+
+test("basic statistics identify the skipped ghost sweep in both report formats", async t => {
+  const { done, send, file, metrics } = startAnalysis(t);
+  send({
+    type: "result",
+    metrics: { ...metrics, ghost: { status: "not_run", reason: "Run full statistical checks." } },
+    evidence_files: [file],
+  });
+  const result = await done;
+  t.after(() => releaseEvidence(result));
+  const { report, summary_md } = buildReport({ filename: "test.jpg" }, { statistical: result });
+  assert.equal(report.analyses.statistical.metrics.ghost.status, "not_run");
+  assert.match(summary_md, /JPEG ghost sweep: Not run/);
 });

@@ -1,5 +1,6 @@
 // Run after npm run build with the optional Playwright install used by check-inspection.mjs.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { preview } from "vite";
 
@@ -43,6 +44,16 @@ try {
       ));
       assert.deepEqual(await heavyChecks(), []);
       assert.equal(await page.evaluate(() => window.basicStatisticsRequests), 1);
+      await page.locator('[data-target="tab-export"]').click();
+      const downloadReady = page.waitForEvent("download");
+      await page.locator("#btn-download-portable").click();
+      const exported = await readFile(await (await downloadReady).path(), "utf8");
+      assert.match(exported, /JPEG ghost sweep: Not run/);
+      for (const label of ["PC3 projection", "Baseline ELA difference", "Thumbnail RGB difference"]) {
+        assert.ok(exported.includes(`<h3>${label}</h3>`), label);
+        assert.ok(exported.includes(`alt="${label}"`), `${label} must be embedded`);
+      }
+      await page.locator("#nav-tab-case").click();
       const rows = await page.locator("#case-module-matrix .nav-tab-badge").allTextContents();
       assert.equal(rows.filter(text => text === "On demand").length, 1);
       assert.ok(!rows.some(text => ["Failed", "Pending"].includes(text)), rows.join(", "));
@@ -63,6 +74,11 @@ try {
       assert.ok((await heavyChecks()).includes("keypoint-regions"));
 
       await page.locator("#nav-tab-statistical").click();
+      const statisticalTabs = page.locator("#statistical-output-switcher").getByRole("tab");
+      assert.equal(await statisticalTabs.first().textContent(), "Interactive PCA");
+      assert.equal(await statisticalTabs.first().getAttribute("aria-selected"), "true");
+      await wait(() => document.querySelector("#pca-preview-image").naturalWidth > 0);
+      await page.getByRole("tab", { name: "Frequency (2D FFT)", exact: true }).click();
       await page.locator("#statistical-evidence-gallery img").first().waitFor();
       await page.getByRole("tab", { name: "JPEG ghost sweep", exact: true }).click();
       assert.match(await page.locator("#statistical-evidence-gallery").textContent(), /Run full statistical checks/);
@@ -83,6 +99,34 @@ try {
       await statisticsRow.press("Enter");
       assert.equal(await page.locator("#tab-statistical").isVisible(), true);
       assert.equal(await page.locator("#center-stage").evaluate(stage => document.activeElement === stage), true);
+      await page.getByRole("tab", { name: "Interactive PCA", exact: true }).click();
+      await wait(() => document.querySelector("#pca-preview-image").complete
+        && document.querySelector("#pca-preview-image").naturalWidth > 0);
+      const originalPca = await page.locator("#pca-preview-image").getAttribute("src");
+      await page.setInputFiles("#file-input", reference);
+      await wait(() => document.querySelector("#steg-name").textContent === "default.jpg");
+      await page.locator("#nav-tab-statistical").click();
+      await page.getByRole("tab", { name: "Interactive PCA", exact: true }).click();
+      await page.getByRole("button", { name: "PC1 Distance", exact: true }).click();
+      await wait(() => document.querySelector("#pca-preview-status").textContent.startsWith("PC1"));
+      await page.locator("button[data-ribbon-image]").filter({ hasText: "forensic-target.jpg" }).click();
+      assert.equal(await page.locator("#pca-preview-image").getAttribute("src"), originalPca);
+      assert.equal(await page.getByRole("button", { name: "PC3 Projection", exact: true }).getAttribute("aria-pressed"), "true");
+      const png = await page.evaluate(async () => {
+        const canvas = new OffscreenCanvas(16, 16);
+        const context = canvas.getContext("2d");
+        context.fillStyle = "rgb(51, 80, 101)";
+        context.fillRect(0, 0, 16, 16);
+        return [...new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer())];
+      });
+      await page.setInputFiles("#file-input", { name: "bit-plane.png", mimeType: "image/png", buffer: Buffer.from(png) });
+      await wait(() => document.querySelector("#steg-name").textContent === "bit-plane.png" &&
+        !document.querySelector("#btn-run-all").disabled);
+      await page.locator('[data-target="tab-export"]').click();
+      const pngDownloadReady = page.waitForEvent("download");
+      await page.locator("#btn-download-portable").click();
+      const pngExport = await readFile(await (await pngDownloadReady).path(), "utf8");
+      assert.ok(pngExport.includes('alt="RGB bit 0"'), "The PNG bit-plane preview must be embedded");
       assert.deepEqual(errors, []);
       const finalRows = await page.locator("#case-module-matrix .module-matrix-row").allTextContents();
       assert.ok(!finalRows.some(row => row.includes("Failed")), finalRows.map(row => row.trim()).join("\n"));

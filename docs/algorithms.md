@@ -164,7 +164,7 @@ The engine uses the full decoded dimensions. For JPEG and 8-bit truecolour PNG i
 
 ### 4.6 LSB pairs-of-values
 
-- Requires an 8-bit truecolour PNG. The pairs-of-values test reads stored RGB directly from opaque PNG scanlines before browser color conversion.
+- Requires an 8-bit truecolour PNG. The pairs-of-values test reads stored RGB directly from PNG scanlines, including samples beneath transparency, before browser color conversion.
 - Blue-channel statistics appear under Steganography → Statistical indicators. RGB bit-plane rendering is available under Stored bit planes.
 - On the blue channel, for each pair `(2k, 2k+1)` with at least 10 samples:
   `χ² += (a − b)² / (a + b)`, `dof++`.
@@ -251,6 +251,8 @@ This is reported as `repeated_features`; the code does not claim which copy, if 
 | Shadow component | ≥ max(150 px, 0.15%) | Shadow |
 
 ## 10. Evidence artifacts
+
+Portable HTML additionally renders report-only PC3, baseline ELA, thumbnail RGB difference, and RGB bit-0 images when the corresponding measurements are available.
 
 | File | Tool | Content |
 | --- | --- | --- |

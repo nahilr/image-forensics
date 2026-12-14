@@ -128,4 +128,8 @@ test("renderThumbnailProofOverlay handles blend, split, diff, and incomplete ima
   assert.equal(renderThumbnailProofOverlay(canvas, proofImg, 50, "diff"), true);
   // primary=100, diff=|120-100|*6=120 -> 50% blend = 110
   assert.equal(savedAlpha, 110);
+  assert.equal(renderThumbnailProofOverlay(canvas, proofImg, 100, "diff-raw"), true);
+  assert.equal(savedAlpha, 20);
+  assert.equal(renderThumbnailProofOverlay(canvas, proofImg, 100, "diff"), true);
+  assert.equal(savedAlpha, 120);
 });

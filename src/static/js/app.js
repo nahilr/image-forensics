@@ -15,7 +15,7 @@ import { openStreetMapUrls } from "./gps-preview.js";
 import { fetchRemoteImage } from "./remote-image.js";
 import { clearLocalImages, listLocalImages, readActiveTarget, saveActiveTarget, saveLocalImages } from "./local-store.js";
 import {
-  analyzeModule, automaticKeys, buildReport, groupEvidenceFiles, matchingResidualReferences, moduleLabels, suiteKeys,
+  analyzeModule, automaticKeys, buildReport, groupEvidenceFiles, matchingResidualReferences, moduleLabels, renderPortablePreviews, suiteKeys,
   releaseEvidence, statusLabels,
 } from "./local-mode.js";
 
@@ -727,6 +727,9 @@ function switchTab(targetId) {
     renderNoiseAnalysis();
   } else if (targetId === "tab-ela") {
     renderFastELA();
+  } else if (targetId === "tab-statistical" && state.outputFilters.statistical === "__pca__" &&
+      !pcaPending && !pcaCache.has(state.currentImage?.id)) {
+    void runPcaPreview();
   }
 
   if (targetId === "tab-keypoint") renderDeepDiveModules(state.analysisResults?.analyses);
@@ -1070,6 +1073,7 @@ function selectSessionImage(item) {
   if (state.outputFilters.statistical === "__pca__" && !pcaCache.has(item.id)) delete state.outputFilters.statistical;
   selectStegTarget(item);
   clearPcaPreview();
+  restorePcaOptions(item.id);
   state.analysisResults = null;
   void saveActiveTarget(item.id).catch(() => {});
   updateWorkspaceEmptyState();
@@ -1130,7 +1134,7 @@ function syncPcaCardUi(imageId) {
     img?.removeAttribute("src");
     zoom?.classList.add("hidden");
     download?.classList.add("hidden");
-    if (status && !pcaPending) status.textContent = "";
+    if (status && !pcaPending) status.textContent = "Select Interactive PCA to render a preview.";
   }
 }
 
@@ -1138,9 +1142,9 @@ function clearPcaPreview(clearCache = false) {
   pcaRequestId++;
   pcaPending = false;
   setToolBusy("statistical", false, "pca");
+  pcaWorker?.terminate();
+  pcaWorker = null;
   if (clearCache) {
-    pcaWorker?.terminate();
-    pcaWorker = null;
     for (const entry of pcaCache.values()) {
       if (entry.url) URL.revokeObjectURL(entry.url);
     }
@@ -1192,6 +1196,7 @@ async function runPcaPreview(item = state.currentImage, { switchToTab = false, f
       filename,
       statusText,
       optionsKey,
+      options,
     });
     syncPcaCardUi(item.id);
     renderDeepDiveModules(state.analysisResults?.analyses);
@@ -1209,6 +1214,28 @@ async function runPcaPreview(item = state.currentImage, { switchToTab = false, f
   worker.postMessage({ id: requestId, key: "pca-preview", imageId: item.id, file: item.file, options });
 }
 
+function syncPcaPresets(form) {
+  const options = readPcaOptions();
+  for (const preset of form.querySelectorAll("[data-pca-component]")) {
+    const selected = Number(preset.dataset.pcaComponent) === options.component
+      && preset.dataset.pcaMode === options.mode
+      && options.enhancement === "auto" && !options.linearize && !options.invert;
+    preset.setAttribute("aria-pressed", String(selected));
+  }
+}
+
+function restorePcaOptions(imageId) {
+  const form = document.getElementById("pca-preview-form");
+  form.reset();
+  const options = pcaCache.get(imageId)?.options;
+  for (const [name, value] of Object.entries(options ?? {})) {
+    const input = form.elements.namedItem(name);
+    if (input.type === "checkbox") input.checked = value;
+    else input.value = value;
+  }
+  syncPcaPresets(form);
+}
+
 function initPcaPreview() {
   document.getElementById("pca-preview-zoom")?.addEventListener("click", () => {
     const cached = pcaCache.get(state.currentImage?.id);
@@ -1218,13 +1245,7 @@ function initPcaPreview() {
   if (!form) return;
   const presets = form.querySelectorAll("[data-pca-component]");
   const updatePreview = () => {
-    const options = readPcaOptions();
-    for (const preset of presets) {
-      const selected = Number(preset.dataset.pcaComponent) === options.component
-        && preset.dataset.pcaMode === options.mode
-        && options.enhancement === "auto" && !options.linearize && !options.invert;
-      preset.setAttribute("aria-pressed", String(selected));
-    }
+    syncPcaPresets(form);
     void runPcaPreview(state.currentImage, { switchToTab: true, force: true });
   };
   for (const preset of presets) {
@@ -2321,7 +2342,7 @@ function buildOutputTabs(groups, tool = "") {
         onDemand,
       };
     });
-    if (tool === "statistical") tabs.splice(1, 0, { id: "__pca__", label: "Interactive PCA", isPca: true });
+    if (tool === "statistical") tabs.unshift({ id: "__pca__", label: "Interactive PCA", isPca: true });
     return tabs;
   }
   if (flatFiles.length <= 1) return [];
@@ -2513,7 +2534,7 @@ function renderDeepDiveModules(analyses, onlyTool) {
     const lsb = getDisplayedAnalysis("statistical", analyses)?.metrics?.lsb;
     const mount = document.getElementById("outputs-lsb");
     mount.replaceChildren();
-    if (lsb?.available) {
+    if (lsb) {
       const heading = document.createElement("h3");
       heading.className = "panel-heading";
       heading.textContent = "Blue-channel LSB statistics";
@@ -2529,7 +2550,9 @@ function renderDeepDiveModules(analyses, onlyTool) {
       }).map(({ label, value }) =>
         `<div class="result-metric"><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`
       ).join("");
-      card.append(heading, metrics);
+      const reason = document.createElement("p");
+      reason.textContent = lsb.reason ?? "Blue-channel LSB statistics are unavailable for this image.";
+      card.append(heading, lsb.available ? metrics : reason);
       mount.append(card);
     }
   }
@@ -3470,6 +3493,8 @@ function renderExportTab(results) {
     document.getElementById("btn-download-portable"),
     document.getElementById("portable-report-status"),
     downloadFile,
+    undefined,
+    renderPortablePreviews,
   );
   renderPortableExport(state.currentImage, results);
 }
