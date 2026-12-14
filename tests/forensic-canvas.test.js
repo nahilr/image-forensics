@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ForensicCanvasEngine, hasTransparency, blendPixels, renderThumbnailProofOverlay } from "../src/static/js/forensic_canvas.js";
+import { ForensicCanvasEngine, hasTransparency, blendPixels, initialElaGain, initialSweepPosition, renderThumbnailProofOverlay } from "../src/static/js/forensic_canvas.js";
 
 const engine = new ForensicCanvasEngine();
 const image = (width, height, data = []) => ({
@@ -31,6 +31,26 @@ test("level sweep uses the same luma measure as its histogram and preserves alph
   engine.processLevelSweep(source, result, 0, 128);
   assert.deepEqual([...result.data.slice(0, 8)], [42, 42, 42, 255, 43, 43, 43, 128]);
   assert.equal(result.data[11], 0);
+});
+
+test("the initial sweep centers on bright tones present in a dark image and can keep color", () => {
+  const source = image(2, 1, [30, 10, 10, 255, 40, 20, 20, 255]);
+  const result = image(2, 1);
+  const { bins } = engine.computeLumaHistogram(source);
+  const position = initialSweepPosition(bins, 32);
+  assert.equal(position, 8 / 223);
+  engine.processLevelSweep(source, result, position, 32, "rgb");
+  assert.deepEqual([...result.data.slice(0, 4)], [175, 16, 16, 255]);
+});
+
+test("automatic ELA gain varies with the residual and handles an unchanged frame", () => {
+  const differences = new Uint8ClampedArray(400);
+  assert.equal(initialElaGain(differences), 20);
+  for (let i = 0; i < differences.length; i += 4) differences[i] = 4;
+  differences[0] = 255;
+  assert.equal(initialElaGain(differences), 40);
+  for (let i = 0; i < differences.length; i += 4) differences[i] = 32;
+  assert.equal(initialElaGain(differences), 5);
 });
 
 test("luminance gradients work on single-column images without fake borders", () => {

@@ -3,7 +3,7 @@ import { statisticalOutputs } from "./statistical-outputs.js";
 import { setToolBusy, syncTabBusy } from "./tool-activity.js";
 import {initSteg, selectStegTarget} from "./steg-view.js";
 import { cloneSettings } from "./clone-settings.js";
-import { ForensicCanvasEngine, hasTransparency, pixelLuma, blendPixels, renderThumbnailProofOverlay } from "./forensic_canvas.js";
+import { ForensicCanvasEngine, hasTransparency, pixelLuma, blendPixels, initialElaGain, initialSweepPosition, renderThumbnailProofOverlay } from "./forensic_canvas.js";
 import { inspectionView, setInspectionTarget, clearInspectionTargets } from "./inspection-view.js";
 import { ComparisonSlider } from "./slider.js";
 import { inspectLocalFile } from "./local-inspector.js";
@@ -33,13 +33,13 @@ const state = {
   canvasComparisonTools: new Set(),
   // Canvas tool parameters
   magnifierZoom: 4,
-  magnifierEnhancement: "none",
+  magnifierEnhancement: "histeq",
   magnifierLocked: false,
   magnifierLockPos: null,
   levelSweepPos: 0.5,
   levelSweepWidth: 32,
   luminanceIntensity: 2.0,
-  noiseAmplitude: 5.0,
+  noiseAmplitude: 1,
   noiseEqualize: true,
   noiseMode: "median",
   elaQuality: 90,
@@ -52,6 +52,8 @@ const forensicCanvas = new ForensicCanvasEngine();
 let sourceImgElement = null;
 let canvasSource = null;
 let magnifierCrop = null;
+let quantizedRequest = null;
+let quantizedResult = null;
 let elaPreview = null;
 let elaRenderQueue = Promise.resolve();
 let iccInspection = null;
@@ -766,13 +768,39 @@ function initRibbonUploads() {
     });
   }
   const cloneForm = document.getElementById("clone-settings");
-  cloneForm?.addEventListener("submit", event => event.preventDefault());
+  cloneForm.addEventListener("submit", event => event.preventDefault());
+  cloneForm.addEventListener("change", event => {
+    if (event.target.name === "fullResolution") cloneForm.elements.namedItem("maxImageSize").disabled = event.target.checked;
+    if (["showQuantized", "detail", "difference", "blockExponent", "maxImageSize", "fullResolution"].includes(event.target.name)) {
+      void renderQuantizedPreview();
+    }
+  });
+  const cloneRanges = [...cloneForm.querySelectorAll('input[type="range"]')];
+  function syncCloneRanges() {
+    for (const input of cloneRanges) {
+      const value = input.valueAsNumber;
+      cloneForm.querySelector(`output[for="${input.id}"]`).value = input.name === "blockExponent"
+        ? `${2 ** value} × ${2 ** value}`
+        : String(value);
+      syncSliderTrack(input);
+    }
+  }
+  const { detail, difference, cluster } = cloneSettings();
   const clonePresets = {
-    sensitive: { detail: 20, difference: 11, cluster: 10 },
-    balanced: { detail: 45, difference: 7, cluster: 16 },
-    strict: { detail: 75, difference: 4, cluster: 24 },
+    sensitive: { detail: 8, difference: 11, cluster: 5 },
+    balanced: { detail, difference, cluster },
+    strict: { detail: 45, difference: 4, cluster: 16 },
   };
   const presetButtons = document.querySelectorAll(".clone-preset-btn");
+  cloneForm.addEventListener("input", event => {
+    if (!cloneRanges.includes(event.target)) return;
+    syncCloneRanges();
+    for (const button of presetButtons) {
+      const preset = clonePresets[button.dataset.clonePreset];
+      button.classList.toggle("active", Object.entries(preset).every(([name, value]) =>
+        cloneForm.elements.namedItem(name).valueAsNumber === value));
+    }
+  });
   for (const btn of presetButtons) {
     btn.addEventListener("click", () => {
       const preset = clonePresets[btn.dataset.clonePreset];
@@ -781,6 +809,8 @@ function initRibbonUploads() {
         const input = cloneForm.querySelector(`[name="${k}"]`);
         if (input) input.value = String(v);
       }
+      syncCloneRanges();
+      if (cloneForm.elements.namedItem("showQuantized").checked) void renderQuantizedPreview();
       for (const b of presetButtons) {
         const active = b === btn;
         b.classList.toggle("active", active);
@@ -866,6 +896,49 @@ async function importImages(files, role) {
   }
 }
 
+function readSpatialOptions() {
+  const form = document.getElementById("clone-settings");
+  return {
+    ...cloneSettings(Object.fromEntries(new FormData(form))),
+    fullResolution: form.elements.namedItem("fullResolution").checked,
+    showMore: form.elements.namedItem("showMore").checked,
+    showLines: document.getElementById("clone-show-lines").checked,
+  };
+}
+
+function clearQuantizedPreview() {
+  quantizedRequest?.abort();
+  quantizedRequest = null;
+  if (quantizedResult) releaseEvidence(quantizedResult);
+  quantizedResult = null;
+  document.getElementById("clone-quantized-image").removeAttribute("src");
+  document.getElementById("clone-quantized-preview").hidden = true;
+}
+
+async function renderQuantizedPreview() {
+  clearQuantizedPreview();
+  const item = state.currentImage;
+  const form = document.getElementById("clone-settings");
+  if (!item || !form.elements.namedItem("showQuantized").checked) return;
+  const request = new AbortController();
+  quantizedRequest = request;
+  const panel = document.getElementById("clone-quantized-preview");
+  const status = document.getElementById("clone-quantized-status");
+  panel.hidden = false;
+  status.textContent = "Rendering quantized blocks…";
+  try {
+    const settings = readSpatialOptions();
+    const result = await analyzeModule("keypoint", item, [], request.signal, { ...settings, showQuantized: true });
+    if (quantizedRequest !== request) return releaseEvidence(result);
+    quantizedResult = result;
+    status.textContent = result.findings[0] ?? "";
+    const url = result.evidence_files[0]?.url;
+    if (url) document.getElementById("clone-quantized-image").src = url;
+  } catch (error) {
+    if (!request.signal.aborted) status.textContent = error.message;
+  }
+}
+
 function refreshAdvancedInputControls() {
   const mode = document.getElementById("keypoint-mode")?.value || "copy-move";
   const pairwiseMode = mode === "pairwise";
@@ -880,7 +953,7 @@ function refreshAdvancedInputControls() {
     ? "Compare this target with an image added here. ORB matches are exploratory and do not verify shared geometry or authenticity."
     : isRegionsTab
       ? "Extracts ORB keypoints within this image and checks for pairs fitting a common affine transform. Genuine repeated objects can also match."
-      : "Find similarly textured blocks with a shared displacement. Repeated scene patterns can also match.";
+      : "Find repeated texture at consistent displacements. Change the settings and run copy-move again to update the overlay.";
   keypointInputPanel?.classList.toggle("hidden", !pairwiseMode);
   if (keypointInputTitle) keypointInputTitle.textContent = pairwiseMode ? "Add a comparison image" : "Copy-move search";
   if (keypointInputDescription) keypointInputDescription.textContent = pairwiseMode
@@ -897,6 +970,7 @@ function refreshAdvancedInputControls() {
 
   pairwiseControls?.classList.toggle("hidden", mode !== "pairwise");
   document.getElementById("clone-settings")?.classList.toggle("hidden", pairwiseMode || isRegionsTab);
+  document.getElementById("tool-content-keypoint").classList.toggle("hide-quantized", pairwiseMode || isRegionsTab);
   document.querySelectorAll('.nav-tab[data-target="tab-keypoint"]').forEach((tab) => {
     const active = state.activeTab === "tab-keypoint" && tab.dataset.analysisMode === mode;
     tab.classList.toggle("active", active);
@@ -1017,6 +1091,8 @@ function initClearLocalCase() {
   document.getElementById("btn-clear-local")?.addEventListener("click", async () => {
     if (state.intakeBusy || !window.confirm("Remove all images from this browser’s local case?")) return;
     clearPcaPreview(true);
+    document.querySelector('#clone-settings [name="showQuantized"]').checked = false;
+    clearQuantizedPreview();
     clearContentCredentials();
     stringsWorker?.terminate();
     stringsWorker = null;
@@ -1066,6 +1142,8 @@ function initClearLocalCase() {
 function selectSessionImage(item) {
   if (item.role !== "suspect" || state.currentImage?.id === item.id) return;
   cancelAnalysis();
+  document.querySelector('#clone-settings [name="showQuantized"]').checked = false;
+  clearQuantizedPreview();
   closeLightbox();
   for (const tool of state.comparingTools) setToolComparison(tool, null);
   setInspectionTarget(item.id);
@@ -1091,10 +1169,10 @@ function readPcaOptions() {
   const raw = form ? Object.fromEntries(new FormData(form)) : {};
   const component = Number(raw.component) || 3;
   const mode = raw.mode || "projection";
-  const enhancement = raw.enhancement || "auto";
+  const enhancement = raw.enhancement || "equalize";
   const linearize = Boolean(raw.linearize);
   const invert = Boolean(raw.invert);
-  return { component, mode, enhancement, linearize, invert };
+  return { component, mode, enhancement, linearize, invert, input: raw.input || "color", opacity: Number(raw.opacity ?? 100) };
 }
 
 function formatPcaSummary(options) {
@@ -1104,8 +1182,10 @@ function formatPcaSummary(options) {
     difference: "Difference",
     component: "Component",
   };
-  const enhName = options.enhancement === "none" ? "No stretch" : "Auto contrast";
+  const enhName = { none: "No stretch", auto: "Auto contrast", equalize: "Histogram equalization" }[options.enhancement];
   const parts = [`PC${options.component}`, modeNames[options.mode] || options.mode, enhName];
+  if (options.input === "gradient") parts.push("Luminance gradient");
+  if (options.opacity < 100) parts.push(`${options.opacity}% opacity`);
   if (options.linearize) parts.push("Linearized");
   if (options.invert) parts.push("Inverted");
   return {
@@ -1216,10 +1296,13 @@ async function runPcaPreview(item = state.currentImage, { switchToTab = false, f
 
 function syncPcaPresets(form) {
   const options = readPcaOptions();
+  document.getElementById("pca-component-value").value = `PC${options.component}`;
+  for (const range of form.querySelectorAll('input[type="range"]')) syncSliderTrack(range);
   for (const preset of form.querySelectorAll("[data-pca-component]")) {
     const selected = Number(preset.dataset.pcaComponent) === options.component
       && preset.dataset.pcaMode === options.mode
-      && options.enhancement === "auto" && !options.linearize && !options.invert;
+      && options.enhancement === "equalize" && options.input === "color"
+      && options.opacity === 100 && !options.linearize && !options.invert;
     preset.setAttribute("aria-pressed", String(selected));
   }
 }
@@ -1260,6 +1343,7 @@ function initPcaPreview() {
     event.preventDefault();
     updatePreview();
   });
+  form.addEventListener("input", () => syncPcaPresets(form));
   form.addEventListener("change", updatePreview);
 }
 
@@ -1645,6 +1729,7 @@ function setupClientCanvasTools(imageUrl) {
   elaQSlider.value = state.elaQuality;
   syncSliderTrack(elaQSlider);
   document.getElementById("ela-quality-val").textContent = state.elaQuality;
+  document.getElementById("ela-auto-gain").checked = true;
 
   const image = new Image();
   sourceImgElement = image;
@@ -1668,6 +1753,7 @@ function setupClientCanvasTools(imageUrl) {
       transparent: hasTransparency(pixels),
       histogram: null,
       jpeg: Boolean(metadata?.jpeg_structure),
+      jpegOrientation: metadata?.jpeg_structure ? metadata.orientation : null,
     };
     updateELAControls(canvasSource.transparent);
     initMagnifier();
@@ -1736,26 +1822,29 @@ function renderMagnifierLens(mx, my, announce = false) {
   lens.style.height = `${size}px`;
   lens.classList.add("active");
 
-  const zoom = state.magnifierZoom;
+  const [red, green, blue, alpha] = drawLoupe(
+    lensCanvas, image, mx, my, size, state.magnifierZoom, state.magnifierEnhancement);
+  updateMagnifierHUD(mx, my, red, green, blue, alpha, announce);
+}
+
+function drawLoupe(lensCanvas, image, mx, my, size, zoom, enhancement) {
   const radius = Math.floor((size - 1) / (2 * zoom));
   const cropSize = radius * 2 + 1;
-  if (!magnifierCrop) magnifierCrop = document.createElement("canvas");
-  magnifierCrop.width = cropSize;
-  magnifierCrop.height = cropSize;
-  const cropContext = magnifierCrop.getContext("2d", { willReadFrequently: true });
-  cropContext.drawImage(image, mx - radius, my - radius, cropSize, cropSize, 0, 0, cropSize, cropSize);
-  const data = cropContext.getImageData(0, 0, cropSize, cropSize);
-  const center = (radius * cropSize + radius) * 4;
-  const [red, green, blue, alpha] = data.data.subarray(center, center + 4);
-
-  switch (state.magnifierEnhancement) {
-    case "histeq": forensicCanvas.equalizeRGB(data); break;
-    case "contrast": forensicCanvas.autoContrast(data); break;
-    case "contrast-channel": forensicCanvas.autoContrast(data, true); break;
-    case "edges": forensicCanvas.laplacianEdges(data); break;
-    case "invert": forensicCanvas.invertColors(data); break;
+  magnifierCrop ??= document.createElement("canvas");
+  if (magnifierCrop.width !== cropSize || magnifierCrop.height !== cropSize) {
+    magnifierCrop.width = cropSize;
+    magnifierCrop.height = cropSize;
   }
-  if (state.magnifierEnhancement !== "none") cropContext.putImageData(data, 0, 0);
+  const cropContext = magnifierCrop.getContext("2d", { willReadFrequently: true });
+  cropContext.clearRect(0, 0, cropSize, cropSize);
+  cropContext.drawImage(image, mx - radius, my - radius, cropSize, cropSize, 0, 0, cropSize, cropSize);
+  const pixels = cropContext.getImageData(0, 0, cropSize, cropSize);
+  const center = (radius * cropSize + radius) * 4;
+  const originalPixel = pixels.data.slice(center, center + 4);
+  if (enhancement !== "none") {
+    forensicCanvas.enhancePixels(pixels, enhancement);
+    cropContext.putImageData(pixels, 0, 0);
+  }
 
   lensCanvas.width = size;
   lensCanvas.height = size;
@@ -1764,7 +1853,7 @@ function renderMagnifierLens(mx, my, announce = false) {
   const drawSize = cropSize * zoom;
   const offset = Math.floor((size - drawSize) / 2);
   lensContext.drawImage(magnifierCrop, offset, offset, drawSize, drawSize);
-  updateMagnifierHUD(mx, my, red, green, blue, alpha, announce);
+  return originalPixel;
 }
 
 function updateMagnifierHUD(x, y, red, green, blue, alpha, announce) {
@@ -1811,8 +1900,16 @@ function paintCanvasTool(tool, transform) {
 
 function renderLevelSweep() {
   paintCanvasTool("level-sweep", (pixels, output) => {
-    forensicCanvas.processLevelSweep(pixels, output, state.levelSweepPos, state.levelSweepWidth);
-    canvasSource.histogram ??= forensicCanvas.computeLumaHistogram(pixels);
+    if (!canvasSource.histogram) {
+      canvasSource.histogram = forensicCanvas.computeLumaHistogram(pixels);
+      const slider = document.getElementById("sweep-pos-slider");
+      slider.value = initialSweepPosition(canvasSource.histogram.bins, state.levelSweepWidth).toFixed(2);
+      state.levelSweepPos = slider.valueAsNumber;
+      document.getElementById("sweep-pos-val").textContent = slider.value;
+      syncSliderTrack(slider);
+    }
+    forensicCanvas.processLevelSweep(pixels, output, state.levelSweepPos, state.levelSweepWidth,
+      document.getElementById("sweep-channels").value);
     forensicCanvas.drawSweepHistogram(
       document.getElementById("histogram-preview-canvas"),
       canvasSource.histogram,
@@ -1824,7 +1921,8 @@ function renderLevelSweep() {
 
 function renderLuminanceGradient() {
   paintCanvasTool("luminance", (pixels, output) =>
-    forensicCanvas.processLuminanceGradient(pixels, output, state.luminanceIntensity));
+    forensicCanvas.processLuminanceGradient(pixels, output, state.luminanceIntensity,
+      document.getElementById("luminance-normalize").checked, document.getElementById("luminance-equalize").checked));
 }
 
 function renderNoiseAnalysis() {
@@ -1833,7 +1931,7 @@ function renderNoiseAnalysis() {
 }
 
 function updateELAControls(disabled) {
-  for (const id of ["ela-quality-slider", "ela-scale-slider", "ela-display-mode", "btn-scan-ghost-curve"]) {
+  for (const id of ["ela-quality-slider", "ela-scale-slider", "ela-auto-gain", "ela-display-mode", "btn-scan-ghost-curve"]) {
     const el = document.getElementById(id);
     if (el) el.disabled = disabled;
   }
@@ -1861,7 +1959,7 @@ async function renderFastELA() {
     setToolBusy("ela", true, preview);
     preview.result = elaRenderQueue.then(() => {
       if (preview !== elaPreview) return null;
-      return forensicCanvas.processFastELA(source.preview, source.pixels, quality);
+      return forensicCanvas.processFastELA(source.preview, source.pixels, quality, source.jpegOrientation);
     }).finally(() => setToolBusy("ela", false, preview));
     elaRenderQueue = preview.result.catch(() => {});
   }
@@ -1877,6 +1975,14 @@ async function renderFastELA() {
     const context = canvas.getContext("2d");
     const output = (canvas._outputImageData ||= context.createImageData(width, height));
     const out = output.data;
+    if (document.getElementById("ela-auto-gain").checked) {
+      preview.automaticGain ??= initialElaGain(differences);
+      state.elaScale = preview.automaticGain;
+      const slider = document.getElementById("ela-scale-slider");
+      slider.value = state.elaScale;
+      document.getElementById("ela-scale-val").textContent = `${state.elaScale}×`;
+      syncSliderTrack(slider);
+    }
     const gain = state.elaScale;
     const opacity = Number(document.querySelector('[data-layer-opacity="ela"]').value) / 100;
     if (state.elaDisplayMode === "ghost") {
@@ -1975,11 +2081,14 @@ function initClientToolControls() {
   }
 
   const zoomButtons = document.querySelectorAll("[data-zoom]");
+  const zoomSlider = bindRange("magnifier-zoom", "magnifierZoom", value => {
+    selectPreset(zoomButtons, "zoom", value);
+    return `${value}×`;
+  }, renderMagnifierAtCurrentPoint);
   for (const button of zoomButtons) {
     button.addEventListener("click", () => {
-      state.magnifierZoom = Number(button.dataset.zoom);
-      selectPreset(zoomButtons, "zoom", state.magnifierZoom);
-      renderMagnifierAtCurrentPoint();
+      zoomSlider.value = button.dataset.zoom;
+      zoomSlider.dispatchEvent(new Event("input"));
     });
   }
   document.getElementById("magnifier-enhancement-select").addEventListener("change", (event) => {
@@ -2006,17 +2115,18 @@ function initClientToolControls() {
 
   const sweepPosition = bindRange("sweep-pos", "levelSweepPos", (value) => value.toFixed(2), renderLevelSweep);
   bindRange("sweep-width", "levelSweepWidth", String, renderLevelSweep);
+  document.getElementById("sweep-channels").addEventListener("change", renderLevelSweep);
   document.getElementById("level-sweep-canvas").addEventListener("wheel", (event) => {
     if (!event.shiftKey || !event.deltaY || !canvasSource) return;
     event.preventDefault();
-    sweepPosition.value = Math.max(0, Math.min(1, sweepPosition.valueAsNumber + (event.deltaY > 0 ? -0.02 : 0.02)));
+    sweepPosition.value = Math.max(0, Math.min(1, sweepPosition.valueAsNumber + Math.max(0.01, state.levelSweepWidth / 512) * (event.deltaY > 0 ? -1 : 1)));
     sweepPosition.dispatchEvent(new Event("input"));
   }, { passive: false });
 
   const luminanceButtons = document.querySelectorAll(".lum-preset-btn");
   const luminanceRange = bindRange("luminance-intensity", "luminanceIntensity", (value) => {
     selectPreset(luminanceButtons, "lum", value);
-    return `${value.toFixed(1)}×`;
+    return `${value.toFixed(2)}×`;
   }, renderLuminanceGradient);
   for (const button of luminanceButtons) {
     button.addEventListener("click", () => {
@@ -2024,7 +2134,10 @@ function initClientToolControls() {
       luminanceRange.dispatchEvent(new Event("input"));
     });
   }
-  bindRange("noise-amp", "noiseAmplitude", (value) => `${value.toFixed(1)}×`, renderNoiseAnalysis);
+  for (const id of ["luminance-normalize", "luminance-equalize"]) {
+    document.getElementById(id).addEventListener("change", renderLuminanceGradient);
+  }
+  bindRange("noise-amp", "noiseAmplitude", (value) => `${value}×`, renderNoiseAnalysis);
   document.getElementById("noise-mode-select")?.addEventListener("change", (event) => {
     state.noiseMode = event.currentTarget.value;
     schedule(renderNoiseAnalysis);
@@ -2034,7 +2147,10 @@ function initClientToolControls() {
     schedule(renderNoiseAnalysis);
   });
   bindRange("ela-quality", "elaQuality", String, renderFastELA);
-  bindRange("ela-scale", "elaScale", (value) => `${value}×`, renderFastELA);
+  const elaScale = bindRange("ela-scale", "elaScale", (value) => `${value}×`, renderFastELA);
+  const autoGain = document.getElementById("ela-auto-gain");
+  elaScale.addEventListener("input", () => { autoGain.checked = false; });
+  autoGain.addEventListener("change", () => schedule(renderFastELA));
   document.getElementById("ela-display-mode")?.addEventListener("change", (event) => {
     state.elaDisplayMode = event.currentTarget.value;
     schedule(renderFastELA);
@@ -2205,10 +2321,8 @@ function executeAnalysis(keys, { skipGhost = false } = {}) {
     const references = key === "prnu" ? matchingResidualReferences(image, state.sessionImages)
       : key === "keypoint-pairwise" ? state.sessionImages.filter(item => item.id === state.keypointReferenceId)
       : [];
-    const settings = key === "keypoint" ? {
-      ...cloneSettings(Object.fromEntries(new FormData(document.getElementById("clone-settings")))),
-      showLines: document.getElementById("clone-show-lines")?.checked ?? true,
-    } : key === "statistical" ? { skipGhost: skipGhostForRun } : undefined;
+    const settings = key === "keypoint" ? readSpatialOptions()
+      : key === "statistical" ? { skipGhost: skipGhostForRun } : undefined;
     const result = await analyzeModule(key, image, references, signal, settings, (name, partial) => {
       if (signal.aborted || state.analysisJob !== job) return;
       if (partial) drafts.set(key, { ...partial, skipGhost: skipGhostForRun });
@@ -2399,9 +2513,11 @@ const metricLabels = {
   foreign_quality: "Browser quality at candidate minimum",
   largest_cluster: "Largest cluster",
   chi_per_dof: "χ²/dof",
-  candidate_blocks: "Candidate blocks",
+  candidate_blocks: "Near-exact search blocks",
+  approximate_blocks: "Approximate search blocks",
+  qualifying_clusters: "Qualifying clusters",
+  clusters_count: "Displayed clusters",
   matched_pairs: "Matched pairs",
-  clusters_count: "Displacement clusters",
   target_keypoints: "Target keypoints",
   reference_keypoints: "Reference keypoints",
   matched_descriptors: "Matched descriptors",
@@ -2517,11 +2633,12 @@ function syncToolDockContext(tool, key, activeTab) {
   } else if (tool === "keypoint" && key === "keypoint") {
     const isRegions = activeTab?.id === "Feature matching";
     document.getElementById("clone-settings")?.classList.toggle("hidden", isRegions);
+    document.getElementById("tool-content-keypoint").classList.toggle("hide-quantized", isRegions);
     const kpAbout = document.getElementById("keypoint-main-description");
     if (kpAbout) {
       kpAbout.textContent = isRegions
         ? "Extracts ORB keypoints within this image and checks for pairs fitting a common affine transform. Genuine repeated objects can also match."
-        : "Find similarly textured blocks with a shared displacement. Repeated scene patterns can also match.";
+        : "Find repeated texture at consistent displacements. Change the settings and run copy-move again to update the overlay.";
     }
   }
 }

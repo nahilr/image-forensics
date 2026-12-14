@@ -536,8 +536,8 @@
                       </select>
                       <label class="inline-range-control">
                         <span id="thumbnail-opacity-label">Thumbnail opacity</span>
-                        <input id="thumbnail-opacity" type="range" min="0" max="100" value="50">
-                        <span id="thumbnail-opacity-value" class="font-mono text-xs text-zinc-200 tabular-nums w-10 text-right">50%</span>
+                        <input id="thumbnail-opacity" type="range" min="0" max="100" value="100">
+                        <span id="thumbnail-opacity-value" class="font-mono text-xs text-zinc-200 tabular-nums w-10 text-right">100%</span>
                       </label>
                     </div>
                   </div>
@@ -802,11 +802,19 @@
                 </div>
               </div>
 
+              <div class="dock-slider-row">
+                <div class="dock-slider-head">
+                  <label for="magnifier-zoom-slider" class="dock-label">Magnification</label>
+                  <output id="magnifier-zoom-val" for="magnifier-zoom-slider" class="dock-val">4×</output>
+                </div>
+                <input type="range" id="magnifier-zoom-slider" min="2" max="16" step="1" value="4">
+              </div>
+
               <div class="dock-control">
                 <label for="magnifier-enhancement-select" class="dock-label">Loupe filter</label>
                 <select id="magnifier-enhancement-select" class="select-input w-full">
                   <option value="none">None (original pixels)</option>
-                  <option value="histeq">Histogram equalization</option>
+                  <option value="histeq" selected>Histogram equalization</option>
                   <option value="contrast">Auto contrast</option>
                   <option value="contrast-channel">Auto contrast by channel</option>
                   <option value="edges">Laplacian edges</option>
@@ -892,11 +900,17 @@
                 <input type="range" id="sweep-width-slider" aria-label="Luminance slice width" min="8" max="128" step="1" value="32">
               </div>
 
+              <label class="param-field">Sweep channels
+                <select id="sweep-channels" class="select-input">
+                  <option value="rgb">RGB</option>
+                  <option value="luma">Luminance</option>
+                </select>
+              </label>
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
                   <label for="opacity-level-sweep" class="dock-label">Layer opacity</label>
                 </div>
-                <input id="opacity-level-sweep" type="range" data-layer-opacity="level-sweep" min="0" max="100" value="100" aria-label="Level sweep layer opacity">
+                <input id="opacity-level-sweep" type="range" data-layer-opacity="level-sweep" min="0" max="100" value="95" aria-label="Level sweep layer opacity">
               </div>
             </div>
 
@@ -954,16 +968,24 @@
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
                   <label for="luminance-intensity-slider" class="dock-label">Fine gain</label>
-                  <span id="luminance-intensity-val" class="dock-val">2.0×</span>
+                  <span id="luminance-intensity-val" class="dock-val">2.00×</span>
                 </div>
-                <input type="range" id="luminance-intensity-slider" aria-label="Gradient gain" min="1" max="16" step="0.5" value="2.0">
+                <input type="range" id="luminance-intensity-slider" aria-label="Gradient gain" min="1" max="16" step="0.01" value="2.0">
               </div>
 
+              <label class="dock-checkbox-row">
+                <input type="checkbox" id="luminance-normalize" checked>
+                <span>Normalize gradient</span>
+              </label>
+              <label class="dock-checkbox-row">
+                <input type="checkbox" id="luminance-equalize">
+                <span>Equalize histogram</span>
+              </label>
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
                   <label for="opacity-luminance" class="dock-label">Layer opacity</label>
                 </div>
-                <input id="opacity-luminance" type="range" data-layer-opacity="luminance" min="0" max="100" value="100" aria-label="Luminance layer opacity">
+                <input id="opacity-luminance" type="range" data-layer-opacity="luminance" min="0" max="100" value="95" aria-label="Luminance layer opacity">
               </div>
             </div>
 
@@ -1019,9 +1041,9 @@
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
                   <label for="noise-amp-slider" class="dock-label">Amplitude</label>
-                  <span id="noise-amp-val" class="dock-val">5.0×</span>
+                  <span id="noise-amp-val" class="dock-val">1×</span>
                 </div>
-                <input type="range" id="noise-amp-slider" aria-label="Noise residual amplitude" min="1" max="30" step="0.5" value="5.0">
+                <input type="range" id="noise-amp-slider" aria-label="Noise residual amplitude" min="1" max="100" step="1" value="1">
               </div>
 
               <label class="dock-checkbox-row">
@@ -1033,7 +1055,7 @@
                 <div class="dock-slider-head">
                   <label for="opacity-noise" class="dock-label">Layer opacity</label>
                 </div>
-                <input id="opacity-noise" type="range" data-layer-opacity="noise" min="0" max="100" value="100" aria-label="Noise layer opacity">
+                <input id="opacity-noise" type="range" data-layer-opacity="noise" min="0" max="100" value="95" aria-label="Noise layer opacity">
               </div>
             </div>
 
@@ -1101,14 +1123,18 @@
                   <label for="ela-scale-slider" class="dock-label">Difference gain</label>
                   <span id="ela-scale-val" class="dock-val">20×</span>
                 </div>
-                <input type="range" id="ela-scale-slider" aria-label="ELA difference gain" min="5" max="50" step="5" value="20">
+                <input type="range" id="ela-scale-slider" aria-label="ELA difference gain" min="0" max="100" step="1" value="20">
               </div>
 
+              <label class="dock-checkbox-row">
+                <input type="checkbox" id="ela-auto-gain" checked>
+                <span>Automatic gain</span>
+              </label>
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
                   <label for="opacity-ela" class="dock-label">Layer opacity</label>
                 </div>
-                <input id="opacity-ela" type="range" data-layer-opacity="ela" min="0" max="100" value="100" aria-label="ELA layer opacity">
+                <input id="opacity-ela" type="range" data-layer-opacity="ela" min="0" max="100" value="95" aria-label="ELA layer opacity">
               </div>
 
               <div class="pt-1 border-t border-white/10 space-y-2">
@@ -1185,13 +1211,16 @@
                     <button type="button" class="view-btn" data-pca-component="1" data-pca-mode="projection" aria-pressed="false">PC1 Projection</button>
                   </div>
                 </div>
+                <label class="param-field">Input
+                  <select name="input" class="select-input">
+                    <option value="color">Color</option>
+                    <option value="gradient">Luminance gradient</option>
+                  </select>
+                </label>
                 <div>
                   <label for="pca-component" class="dock-label">Component</label>
-                  <select id="pca-component" name="component" class="select-input mt-1">
-                    <option value="1">PC1 (Dominant axis)</option>
-                    <option value="2">PC2 (Secondary axis)</option>
-                    <option value="3" selected>PC3 (Residual axis)</option>
-                  </select>
+                  <output id="pca-component-value" for="pca-component" class="dock-val">PC3</output>
+                  <input type="range" id="pca-component" name="component" min="1" max="3" step="1" value="3">
                 </div>
                 <div>
                   <label for="pca-mode" class="dock-label">Mode</label>
@@ -1205,10 +1234,14 @@
                 <div>
                   <label for="pca-enhancement" class="dock-label">Enhancement</label>
                   <select id="pca-enhancement" name="enhancement" class="select-input mt-1">
+                    <option value="equalize">Histogram equalization</option>
                     <option value="auto">Auto contrast</option>
                     <option value="none">None</option>
                   </select>
                 </div>
+                <label class="param-field">Layer opacity
+                  <input type="range" name="opacity" min="0" max="100" step="1" value="100">
+                </label>
                 <div class="flex flex-wrap gap-3 pt-1">
                   <label class="dock-checkbox-row"><input type="checkbox" name="linearize"><span>Linearize sRGB</span></label>
                   <label class="dock-checkbox-row"><input type="checkbox" name="invert"><span>Invert</span></label>
@@ -1249,6 +1282,10 @@
           <div class="studio-stage-scrollable space-y-4">
             <div id="keypoint-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Keypoint media filters"></div>
             <div id="tool-content-keypoint" class="w-full">
+              <div id="clone-quantized-preview" class="panel-card space-y-3" hidden>
+                <p id="clone-quantized-status" role="status"></p>
+                <img id="clone-quantized-image" class="max-w-full" alt="Quantized luminance blocks">
+              </div>
               <div id="keypoint-evidence-gallery" class="evidence-groups">
                 <div class="evidence-empty">Select Run copy-move to search for repeated regions.</div>
               </div>
@@ -1281,16 +1318,36 @@
                 <button type="button" class="segmented-btn flex-1 clone-preset-btn" data-clone-preset="strict">Strict</button>
               </div>
               <label class="param-field">
-                <span>Min detail variance</span>
-                <input class="field-input" type="number" name="detail" min="0" max="200" value="45">
+                <span>Min detail variance <output class="dock-val" for="clone-detail">20</output></span>
+                <input type="range" id="clone-detail" name="detail" min="0" max="200" step="1" value="20">
               </label>
               <label class="param-field">
-                <span>Max pixel difference</span>
-                <input class="field-input" type="number" name="difference" min="0" max="30" value="7">
+                <span>Max approximate difference <output class="dock-val" for="clone-difference">7</output></span>
+                <input type="range" id="clone-difference" name="difference" min="0" max="30" step="0.1" value="7">
               </label>
               <label class="param-field">
-                <span>Min cluster blocks</span>
-                <input class="field-input" type="number" name="cluster" min="4" max="100" value="16">
+                <span>Min cluster blocks <output class="dock-val" for="clone-cluster">8</output></span>
+                <input type="range" id="clone-cluster" name="cluster" min="1" max="100" step="1" value="8">
+              </label>
+              <label class="param-field">
+                <span>Block size <output class="dock-val" for="clone-blockExponent">16 × 16</output></span>
+                <input type="range" id="clone-blockExponent" name="blockExponent" min="1" max="5" step="1" value="4">
+              </label>
+              <label class="param-field">
+                <span>Max image side (px) <output class="dock-val" for="clone-maxImageSize">1024</output></span>
+                <input type="range" id="clone-maxImageSize" name="maxImageSize" min="128" max="2048" step="1" value="1024">
+              </label>
+              <label class="dock-checkbox-row">
+                <input type="checkbox" name="fullResolution">
+                <span>Use full resolution</span>
+              </label>
+              <label class="dock-checkbox-row">
+                <input type="checkbox" name="showQuantized">
+                <span>Show quantized blocks</span>
+              </label>
+              <label class="dock-checkbox-row">
+                <input type="checkbox" name="showMore">
+                <span>Show more candidate clusters</span>
               </label>
               <label class="dock-checkbox-row">
                 <input type="checkbox" id="clone-show-lines" checked>
@@ -1300,7 +1357,7 @@
 
             <div class="dock-card dock-description-card">
               <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="keypoint-main-description" class="dock-description-text">Find similarly textured blocks with a shared displacement. Repeated scene patterns can also match.</p>
+              <p id="keypoint-main-description" class="dock-description-text">Find repeated texture at consistent displacements. Change the settings and run copy-move again to update the overlay.</p>
             </div>
 
             <div id="outputs-keypoint" class="dock-outputs-mount"></div>

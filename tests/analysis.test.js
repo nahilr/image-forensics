@@ -4,6 +4,8 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import cvModule from "@techstark/opencv-js";
 import { readBaselineCoefficients } from "../src/static/js/jpeg-coefficients.js";
+import { ForensicCanvasEngine, blendPixels, jpegRecompressionFrame } from "../src/static/js/forensic_canvas.js";
+import { findApproximateClonePairs, paintQuantizedCloneBlock } from "../src/static/js/spatial-clone-features.js";
 import { cloneSettings } from "../src/static/js/clone-settings.js";
 import { jpegWithoutExif, readHiddenPng } from "../src/static/js/hidden-pixels.js";
 import { statisticalOutputs } from "../src/static/js/statistical-outputs.js";
@@ -23,7 +25,7 @@ function loadWorker(name, helpers, globals = {}) {
   const url = new URL(`../src/static/js/${name}.worker.js`, import.meta.url);
   const source = readFileSync(url, "utf8").replace(/^import .*\n/gm, "");
   return runInNewContext(`${source}\n({ ${helpers.join(", ")} })`, {
-    self: { addEventListener() {} }, OffscreenCanvas: TestCanvas, cloneSettings, readBaselineCoefficients, Uint8Array,
+    self: { addEventListener() {} }, OffscreenCanvas: TestCanvas, cloneSettings, findApproximateClonePairs, paintQuantizedCloneBlock, readBaselineCoefficients, Uint8Array, ForensicCanvasEngine, blendPixels, jpegRecompressionFrame,
     ...globals,
   }, { filename: url.pathname });
 }
@@ -217,6 +219,41 @@ test("copy-move matching locates a contiguous exact copy with an off-grid transl
   const result = await generateSpatialCopyMove(input);
   assert.equal(result.metrics.coherent_candidate, true);
   assert.deepEqual(Array.from(result.metrics.clusters[0].displacement_px), [dx, dy]);
+});
+
+test("copy-move finds a perturbed patch at a displacement off both sampling axes", async () => {
+  let seed = 123456789;
+  const input = image(144, 128, () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return 12 + (seed >>> 24) % 220;
+  });
+  const dx = 61, dy = 43;
+  for (let y = 11; y < 53; y++) {
+    for (let x = 13; x < 55; x++) {
+      const source = (y * input.width + x) * 4;
+      const target = source + (dy * input.width + dx) * 4;
+      const changed = input.data[source] + 4 + ((x + 3 * y) % 7 - 3);
+      input.data.set([changed, changed, changed, 255], target);
+    }
+  }
+  const result = await generateSpatialCopyMove(input);
+  assert.ok(result.blob);
+  const detected = result.metrics.clusters.find(cluster =>
+    cluster.match_type === "approximate"
+    && cluster.displacement_px[0] === dx
+    && cluster.displacement_px[1] === dy);
+  assert.ok(detected, JSON.stringify(result.metrics.clusters));
+  assert.ok(detected.candidate_matches >= 8);
+});
+
+test("the quantized preview uses the selected approximate descriptor tolerance", async () => {
+  const input = image(16, 16, (x, y) => 40 + 8 * Math.floor(x / 4) + 6 * Math.floor(y / 4));
+  const fine = await generateSpatialCopyMove(input, { showQuantized: true, difference: 3 });
+  assert.equal(fine.metrics.candidate_blocks, 1);
+  const finePixels = TestCanvas.lastPixels.slice();
+  const coarse = await generateSpatialCopyMove(input, { showQuantized: true, difference: 20 });
+  assert.equal(coarse.metrics.quantized_preview, true);
+  assert.notDeepEqual(TestCanvas.lastPixels, finePixels);
 });
 
 test("pairwise RANSAC preserves correct projective correspondence and rejects outliers", async () => {

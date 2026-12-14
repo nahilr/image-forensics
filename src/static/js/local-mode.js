@@ -424,21 +424,34 @@ function describeWorkerResult(result, output) {
   } else if (result.key === "statistical") {
     describeStatistics(result, output);
   } else if (result.key === "keypoint") {
+    if (m.quantized_preview) {
+      result.findings.push(`Displayed ${m.candidate_blocks} blocks with enough detail for approximate matching. Black areas were skipped.`);
+      result.evidence_files.push(evidence(
+        "spatial_copy_move_candidates.png", output.evidence, "Quantized copy-move blocks", false, "Copy-move",
+        { kind: "map", description: "Quantized luminance cells used to inspect spatial block descriptors." },
+      ));
+      return;
+    }
     const top = m.clusters?.[0];
-    if (m.clone_settings) result.findings.push(`Spatial thresholds: minimum detail variance ${m.clone_settings.detail}, maximum approximate difference ${m.clone_settings.difference}, minimum cluster ${m.clone_settings.cluster} blocks.`);
-    result.findings.push(`Evaluated ${m.candidate_blocks || 0} sampled blocks. Retained ${m.matched_pairs || 0} candidate pairs across ${m.clusters_count || 0} displacement clusters.`);
-    if (top) result.findings.push(`Leading displacement: (${top.displacement_px.join(", ")}) px in the analysis image, with ${top.candidate_matches} block matches.`);
+    if (m.clone_settings) {
+      const { detail, difference, cluster, blockExponent } = m.clone_settings;
+      const size = 2 ** (blockExponent ?? 4);
+      result.findings.push(`Spatial thresholds: minimum detail variance ${detail}, maximum approximate difference ${difference}, minimum cluster ${cluster} blocks, block size ${size} × ${size} px.`);
+    }
+    result.findings.push(`Evaluated ${m.candidate_blocks || 0} near-exact search blocks and ${m.approximate_blocks || 0} approximate search blocks. Displayed ${m.clusters_count || 0} clusters from ${m.qualifying_clusters ?? m.clusters_count ?? 0} qualifying displacement groups.`);
+    if (m.overlapping_clusters) result.findings.push("Gray areas show overlapping blocks with local repetition.");
+    if (top) result.findings.push(`Leading displacement: (${top.displacement_px.join(", ")}) px in the analysis image, with ${top.candidate_matches} ${top.match_type || "candidate"} block matches.`);
     if (m.coherent_candidate) observation(result, "repeated_regions", "Repeated-region candidate", "Blocks with similar appearance share a displacement. Genuine repeated patterns can also match.");
     result.evidence_files.push(evidence(
       "spatial_copy_move_candidates.png", output.evidence, "Spatial copy-move candidates",
       Boolean(output.evidence), "Copy-move",
       {
         kind: "overlay",
-        description: "Blocks sharing a displacement cluster, overlaid on the analysis image. Genuine repeated patterns can also match.",
-        unavailableReason: "No candidate cluster met the displacement and coherence thresholds for this image.",
+        description: "Colored areas show separated regions with matching blocks. Gray areas show local repetition in overlapping blocks. Repeated scene patterns can also match.",
+        unavailableReason: "No candidate cluster met the current similarity and spatial support settings.",
       },
     ));
-    result.limitations.push("Block matching tests translations. Scene repetition and the fixed block size affect which regions match.");
+    result.limitations.push("Block matching tests translations. Scene repetition and the selected block size affect which regions match.");
   } else if (result.key === "keypoint-pairwise") {
     result.findings.push(`Compared ${m.target_keypoints} target and ${m.reference_keypoints} reference keypoints. ORB descriptor filtering retained ${m.matched_descriptors} candidates.`);
     const fitted = m.geometry_status === "supported";
@@ -555,7 +568,7 @@ export async function analyzeModule(key, image, references, signal, options, onO
       });
       signal.throwIfAborted();
       describeWorkerResult(result, output);
-      if (key === "keypoint" && result.status === "complete") {
+      if (key === "keypoint" && result.status === "complete" && !result.metrics?.quantized_preview) {
         onOutput?.("repeated_region_feature_matches.png", result);
         await addRegionFeatureCheck(result, image, signal);
       }

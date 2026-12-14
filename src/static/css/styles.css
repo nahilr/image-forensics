@@ -2590,3 +2590,10 @@ input[type="range"]:not(.slider-range):focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+
+.hide-quantized #clone-quantized-preview,
+#clone-quantized-image:not([src]),
+#tool-content-keypoint:not(.hide-quantized) #clone-quantized-preview:not([hidden]) + #keypoint-evidence-gallery {
+  display: none;
+}

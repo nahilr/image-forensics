@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { findApproximateClonePairs } from "../src/static/js/spatial-clone-features.js";
 import { cloneSettings } from "../src/static/js/clone-settings.js";
 
 const width = 192, height = 144;
@@ -31,7 +32,7 @@ class MaskCanvas {
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const workerSource = readFileSync(new URL("../src/static/js/local-analysis.worker.js", import.meta.url), "utf8");
 const run = runInNewContext(workerSource.replace(/^import .*\n/gm, "") + "\ngenerateSpatialCopyMove", {
-  self: { addEventListener() {} }, OffscreenCanvas: MaskCanvas, cloneSettings,
+  self: { addEventListener() {} }, OffscreenCanvas: MaskCanvas, cloneSettings, findApproximateClonePairs,
 });
 
 function scene(seed, repeated = false) {

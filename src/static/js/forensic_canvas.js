@@ -38,6 +38,71 @@ function buildEqLookup(histogram, visiblePixels) {
   return lookup;
 }
 
+// Center the first sweep on the brighter tones actually present in this image.
+export function initialSweepPosition(bins, width) {
+  const target = Math.ceil(bins.reduce((sum, count) => sum + count, 0) * 0.85);
+  let seen = 0;
+  for (let shade = 0; target && shade < bins.length; shade++) {
+    seen += bins[shade];
+    if (seen >= target) {
+      return Math.max(0, Math.min(1, (shade - width / 2) / (255 - width)));
+    }
+  }
+  return 0.5;
+}
+
+// Use one gain for all channels and leave room for strong residuals.
+export function initialElaGain(differences) {
+  const bins = new Uint32Array(256);
+  const stride = 4 * Math.max(1, Math.floor(differences.length / (4 * 65536)));
+  let count = 0;
+  for (let i = 0; i < differences.length; i += stride) {
+    bins[Math.max(differences[i], differences[i + 1], differences[i + 2])]++;
+    count++;
+  }
+  const target = Math.ceil(count * 0.95);
+  const highlight = Math.ceil(count * 0.99);
+  let seen = 0;
+  let gain = 20;
+  for (let value = 0; value < bins.length; value++) {
+    if (seen < target && seen + bins[value] >= target && value) gain = Math.round(160 / value);
+    seen += bins[value];
+    if (seen >= highlight) return Math.max(1, Math.min(100, gain, Math.floor(254 / Math.max(1, value))));
+  }
+  return gain;
+}
+
+// Work in the stored JPEG raster so EXIF rotation does not move the 8 × 8 grid.
+export function jpegRecompressionFrame(canvas, orientation, createCanvas) {
+  const swap = orientation >= 5 && orientation <= 8;
+  const width = swap ? canvas.height : canvas.width;
+  const height = swap ? canvas.width : canvas.height;
+  const matrix = {
+    2: [-1, 0, 0, 1, width, 0],
+    3: [-1, 0, 0, -1, width, height],
+    4: [1, 0, 0, -1, 0, height],
+    5: [0, 1, 1, 0, 0, 0],
+    6: [0, 1, -1, 0, height, 0],
+    7: [0, -1, -1, 0, height, width],
+    8: [0, -1, 1, 0, 0, width],
+  }[orientation];
+  if (!matrix) return { canvas, draw: (context, image) => context.drawImage(image, 0, 0) };
+
+  const stored = createCanvas(width, height);
+  const transform = new DOMMatrix(matrix);
+  const context = stored.getContext("2d");
+  context.setTransform(transform.inverse());
+  context.drawImage(canvas, 0, 0);
+  return {
+    canvas: stored,
+    draw(context, image) {
+      context.setTransform(transform);
+      context.drawImage(image, 0, 0);
+      context.resetTransform();
+    },
+  };
+}
+
 export class ForensicCanvasEngine {
   constructor() {
     this._lapBuf = null;
@@ -163,6 +228,16 @@ export class ForensicCanvasEngine {
     }
   }
 
+  enhancePixels(pixels, enhancement) {
+    switch (enhancement) {
+      case "histeq": this.equalizeRGB(pixels); break;
+      case "contrast": this.autoContrast(pixels); break;
+      case "contrast-channel": this.autoContrast(pixels, true); break;
+      case "edges": this.laplacianEdges(pixels); break;
+      case "invert": this.invertColors(pixels); break;
+    }
+  }
+
   computeLumaHistogram(source) {
     const { data } = source;
     const lumaBuf = this._getLuma(source);
@@ -201,22 +276,22 @@ export class ForensicCanvasEngine {
     context.strokeRect(sliceLeft, 0.5, sliceWidth, plotHeight - 1);
   }
 
-  processLevelSweep(sourceObj, { data: output }, position, width) {
+  processLevelSweep(sourceObj, { data: output }, position, width, channels = "luma") {
     const source = sourceObj.data;
-    const luma = this._getLuma(sourceObj);
+    const luma = channels === "luma" ? this._getLuma(sourceObj) : null;
     const lower = position * (255 - width);
     const gain = 255 / width;
     const len = source.length;
     for (let p = 0, index = 0; index < len; p++, index += 4) {
-      const shade = (luma[p] - lower) * gain;
-      output[index] = shade;
-      output[index + 1] = shade;
-      output[index + 2] = shade;
+      output[index] = ((luma?.[p] ?? source[index]) - lower) * gain;
+      output[index + 1] = ((luma?.[p] ?? source[index + 1]) - lower) * gain;
+      output[index + 2] = ((luma?.[p] ?? source[index + 2]) - lower) * gain;
       output[index + 3] = source[index + 3];
     }
   }
 
-  processLuminanceGradient(sourceObj, { data: output }, gain) {
+  processLuminanceGradient(sourceObj, destination, gain, normalize = true, equalize = false) {
+    const output = destination.data;
     const { data: source, width, height } = sourceObj;
     const luma = this._getLuma(sourceObj);
     const inv255Gain = gain / 255;
@@ -238,14 +313,15 @@ export class ForensicCanvasEngine {
         const lAbove = source[above * 4 + 3] ? luma[above] : center;
         const dx = (lRight - lLeft) * inv255Gain;
         const dy = (lBelow - lAbove) * inv255Gain;
-        const invNormal = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+        const invNormal = normalize ? 1 / Math.sqrt(dx * dx + dy * dy + 1) : 1;
         const index = pixel * 4;
         output[index] = 128 - 127 * dx * invNormal;
         output[index + 1] = 128 - 127 * dy * invNormal;
-        output[index + 2] = 128 + 127 * invNormal;
+        output[index + 2] = normalize ? 128 + 127 * invNormal : 128;
         output[index + 3] = source[index + 3];
       }
     }
+    if (equalize) this.equalizeRGB(destination);
   }
 
   processNoiseAnalysis({ data: source, width, height }, destination, amplitude, equalize, mode = "median") {
@@ -378,9 +454,15 @@ export class ForensicCanvasEngine {
     if (equalize) this.equalizeRGB(destination);
   }
 
-  async processFastELA(sourceCanvas, original, quality) {
+  async processFastELA(sourceCanvas, original, quality, orientation) {
     const { width, height } = sourceCanvas;
-    const blob = await new Promise((resolve) => sourceCanvas.toBlob(resolve, "image/jpeg", quality / 100));
+    const frame = jpegRecompressionFrame(sourceCanvas, orientation, (w, h) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      return canvas;
+    });
+    const blob = await new Promise((resolve) => frame.canvas.toBlob(resolve, "image/jpeg", quality / 100));
     if (blob?.type !== "image/jpeg") throw new Error("The browser could not encode a JPEG preview.");
 
     const recompressed = await createImageBitmap(blob);
@@ -389,7 +471,7 @@ export class ForensicCanvasEngine {
       canvas.width = width;
       canvas.height = height;
       const context = canvas.getContext("2d", { willReadFrequently: true });
-      context.drawImage(recompressed, 0, 0);
+      frame.draw(context, recompressed);
       const { data } = context.getImageData(0, 0, width, height);
       const orig = original.data;
       const len = data.length;
