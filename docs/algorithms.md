@@ -51,7 +51,7 @@ The separate on-demand C2PA reader displays embedded claims using the Content Au
 
 `exifr` is called with `ifd1`, `interop`, `icc`, `iptc`, `jfif`, and `ihdr` enabled, no value translation, and no merged output, so tags remain separated by group (`EXIF.*`, `XMP.*`, `IPTC.*`, `ICC.*`, `IFD1.*`). For JPEG and PNG only the bytes up to the primary terminator are handed to the parser, so appended payloads are not misread as metadata.
 
-The **EXIF / XMP / IPTC** view groups fields by the outermost source in their parsed path. Primary image, thumbnail, EXIF, GPS and interoperability directories have separate sections. All XMP namespaces stay under XMP, including properties named after other standards. Each section has a source explanation and a matching tag count. Filtering searches source titles, full paths and displayed values without changing the original records.
+The **EXIF / XMP / IPTC** view groups tags by source, then by category. EXIF groups its directories, XMP groups its namespaces, and native IPTC groups related fields such as descriptions, credits, and location. ICC, JFIF, and PNG header tags have their own sections. Filtering searches sources, categories, full tag paths, and displayed values.
 
 Derived fields:
 
@@ -226,10 +226,10 @@ Portable HTML additionally renders report-only PC3, baseline ELA, thumbnail RGB 
 | File | Tool | Content |
 | --- | --- | --- |
 | `thumbnail_vs_primary.png` | Metadata | Embedded thumbnail beside the decoded primary image. |
-| `browser_2d_fft_spectrum.png` | Statistics | Shifted log-magnitude spectrum. |
-| `browser_block_grid_map.png` | Statistical analysis | Per-tile phase agreement overlay. |
-| `browser_dct_energy_map.png` | Statistical analysis | 8×8 DCT AC coefficient energy heatmap. |
-| `browser_jpeg_ghost_map.png` | Statistical analysis | Largest lower-quality ghost cluster. |
+| `browser_2d_fft_spectrum.png` | Frequency & JPEG analysis | Shifted log-magnitude spectrum. |
+| `browser_block_grid_map.png` | Frequency & JPEG analysis | Per-tile phase agreement overlay. |
+| `browser_dct_energy_map.png` | Frequency & JPEG analysis | 8×8 DCT AC coefficient energy heatmap. |
+| `browser_jpeg_ghost_map.png` | Frequency & JPEG analysis | Largest lower-quality ghost cluster. |
 | `spatial_copy_move_candidates.png` | Copy-move | Cluster overlay. |
 | `repeated_region_feature_matches.png` | Copy-move ORB | ORB affine inliers. |
 | `pairwise_orb_matches.png` | Pairwise | Side-by-side correspondences. |

@@ -1,10 +1,10 @@
-export const automaticKeys = ["metadata", "ela", "statistical", "shadow"];
+export const automaticKeys = ["metadata", "ela", "statistical", "keypoint", "shadow"];
 export const suiteKeys = ["metadata", "ela", "statistical", "keypoint", "shadow"];
 
 export const moduleLabels = {
   metadata: "Exif & metadata",
   ela: "Error level analysis",
-  statistical: "Image statistics",
+  statistical: "Frequency & JPEG analysis",
   keypoint: "Spatial copy-move",
   "keypoint-pairwise": "Pairwise ORB matching",
   prnu: "Reference residuals",

@@ -96,8 +96,6 @@
     <!-- LEFT NAVIGATION RAIL -->
     <aside id="sidebar-tools" class="sidebar-tools" tabindex="-1" aria-label="Analysis navigation">
       <div class="sidebar-header">
-        <span class="sidebar-header-title">Workspace</span>
-        <span id="sidebar-alert-pill" class="sidebar-alert-pill">0 flags</span>
         <button class="sidebar-close" type="button" data-close-sidebar aria-label="Close navigation">×</button>
       </div>
 
@@ -216,10 +214,22 @@
               </svg>
             </span>
             <span class="nav-tab-text">
-              <span class="nav-tab-label">Statistical analysis</span>
-              <span class="nav-tab-sub">Frequency, color PCA, and JPEG checks</span>
+              <span class="nav-tab-label">Frequency &amp; JPEG analysis</span>
+              <span class="nav-tab-sub">FFT, block grid, DCT &amp; ghost sweep</span>
             </span>
             <span id="badge-nav-statistical" class="nav-tab-badge hidden"></span>
+          </button>
+
+          <button class="nav-tab" data-target="tab-pca">
+            <span class="nav-tab-icon">
+              <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 20h16M4 20V4m3 12L19 5m-8 9 5 2"/>
+              </svg>
+            </span>
+            <span class="nav-tab-text">
+              <span class="nav-tab-label">Interactive PCA</span>
+              <span class="nav-tab-sub">Color decomposition</span>
+            </span>
           </button>
 
           <button class="nav-tab" data-target="tab-keypoint" data-analysis-mode="copy-move">
@@ -294,11 +304,14 @@
       </nav>
 
       <div class="sidebar-status">
-        <div id="system-status-indicator" class="flex items-center gap-2" role="status" aria-live="polite" aria-atomic="true">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="system-status-text">Ready</span>
+        <div class="sidebar-status-message">
+          <span id="system-status-text" role="status" aria-live="polite" aria-atomic="true"></span>
         </div>
-        <span id="offline-status">Caching app for offline use</span>
+        <a class="sidebar-source-link" href="https://github.com/nahilr/image-forensics" target="_blank" rel="noopener" aria-label="GitHub repository" title="GitHub repository">
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+            <path d="M12 .75a11.25 11.25 0 0 0-3.56 21.92c.56.1.77-.24.77-.54v-2.09c-3.13.68-3.79-1.33-3.79-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.72 1.16 1.72 1.16 1.01 1.72 2.64 1.22 3.29.93.1-.73.39-1.22.71-1.5-2.5-.28-5.13-1.25-5.13-5.56 0-1.23.44-2.23 1.16-3.02-.12-.28-.5-1.43.11-2.98 0 0 .95-.3 3.1 1.15a10.8 10.8 0 0 1 5.64 0c2.15-1.45 3.1-1.15 3.1-1.15.61 1.55.23 2.7.11 2.98.72.79 1.16 1.79 1.16 3.02 0 4.32-2.63 5.27-5.14 5.55.4.35.76 1.03.76 2.08v3.1c0 .3.2.65.77.54A11.25 11.25 0 0 0 12 .75Z"/>
+          </svg>
+        </a>
       </div>
     </aside>
 
@@ -460,10 +473,10 @@
           <div class="studio-stage-scrollable space-y-4">
             <div class="subtabs-bar" id="metadata-tablist" aria-label="Metadata sections">
               <button type="button" class="subtab-btn" id="meta-tab-summary" aria-selected="true" aria-controls="meta-panel-summary">Summary &amp; GPS</button>
+              <button type="button" class="subtab-btn" id="meta-tab-tags" aria-selected="false" aria-controls="meta-panel-tags">EXIF / XMP / IPTC</button>
               <button type="button" class="subtab-btn" id="meta-tab-structure" aria-selected="false" aria-controls="meta-panel-structure">Embedded thumbnail</button>
               <button type="button" class="subtab-btn" id="meta-tab-jpeg" aria-selected="false" aria-controls="meta-panel-jpeg">JPEG structure</button>
               <button type="button" class="subtab-btn" id="meta-tab-pixels" aria-selected="false" aria-controls="meta-panel-pixels">Color profile (ICC)</button>
-              <button type="button" class="subtab-btn" id="meta-tab-tags" aria-selected="false" aria-controls="meta-panel-tags">Metadata tags</button>
               <button type="button" class="subtab-btn" id="meta-tab-c2pa" aria-selected="false" aria-controls="meta-panel-c2pa">C2PA credentials</button>
             </div>
 
@@ -514,7 +527,7 @@
                     <h3 class="panel-heading">Metadata by source</h3>
                     <span id="exif-tag-count" role="status" class="text-xs text-zinc-400 font-mono"></span>
                   </div>
-                  <input type="search" id="exif-search-input" aria-label="Filter metadata tags" placeholder="Filter by source, tag or value…" class="field-input w-full sm:w-72">
+                  <input type="search" id="exif-search-input" aria-label="Filter metadata tags" placeholder="Filter by source, category, tag or value…" class="field-input w-full sm:w-72">
                 </div>
               </div>
               <div id="metadata-sources" class="mt-4 space-y-4"></div>
@@ -1157,9 +1170,9 @@
       <section id="tab-statistical" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
-            <h2 class="workspace-heading">Statistical analysis</h2>
+            <h2 class="workspace-heading">Frequency &amp; JPEG analysis</h2>
             <button type="button" class="view-btn" data-run-module="statistical">
-              Run full statistical checks
+              Run full frequency and JPEG checks
             </button>
           </div>
           <div class="inspection-actions">
@@ -1175,40 +1188,71 @@
 
         <div class="studio-body">
           <div class="studio-stage-scrollable space-y-4">
-            <div id="statistical-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Statistical analysis tools"></div>
+            <div id="statistical-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Frequency &amp; JPEG analysis tools"></div>
 
             <div id="tool-content-statistical" class="w-full">
               <div id="statistical-evidence-gallery" class="evidence-groups">
-                <div class="evidence-empty">Basic statistical results appear after image load. Run full statistical checks to include the JPEG ghost sweep.</div>
+                <div class="evidence-empty">Frequency and JPEG results appear after image load. Run full frequency and JPEG checks to include the JPEG ghost sweep.</div>
               </div>
 
-              <article id="pca-preview-card" class="evidence-card hidden">
-                <div class="evidence-card-body">
-                  <div class="evidence-card-main">
-                    <span id="pca-preview-status" role="status" class="text-xs font-mono text-zinc-400"></span>
-                  </div>
-                  <div class="evidence-card-actions">
-                    <a id="pca-preview-download" class="evidence-action hidden" download="pca_preview.png">Download</a>
-                  </div>
-                </div>
-                <button id="pca-preview-zoom" type="button" class="evidence-card-preview hidden" aria-label="Enlarge Interactive PCA preview">
-                  <img id="pca-preview-image" alt="" class="evidence-card-img">
-                </button>
-              </article>
             </div>
           </div>
 
           <aside class="studio-dock" aria-label="Statistical controls, description, and outputs">
-            <div id="pca-controls-card" class="dock-card space-y-3 hidden">
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p id="statistical-description" class="dock-description-text">Inspect frequency patterns and JPEG compression.</p>
+            </div>
+
+            <div id="outputs-statistical" class="dock-outputs-mount"></div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="tab-pca" class="tab-content hidden studio-view">
+        <div class="studio-header">
+          <div class="studio-title-group">
+            <h2 class="workspace-heading">Interactive PCA</h2>
+          </div>
+          <div class="inspection-actions">
+            <div class="inspection-slot"></div>
+            <button class="btn-toggle-compare" data-tool="pca" type="button" aria-pressed="false" disabled>
+              <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+              </svg>
+              <span>Compare</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="studio-body">
+          <div id="tool-content-pca" class="studio-stage-scrollable space-y-4">
+            <article id="pca-preview-card" class="evidence-card">
+              <div class="evidence-card-body">
+                <div class="evidence-card-main">
+                  <span id="pca-preview-status" role="status" class="text-xs font-mono text-zinc-400"></span>
+                </div>
+                <div class="evidence-card-actions">
+                  <a id="pca-preview-download" class="evidence-action hidden" download="pca_preview.png">Download</a>
+                </div>
+              </div>
+              <button id="pca-preview-zoom" type="button" class="evidence-card-preview hidden" aria-label="Enlarge Interactive PCA preview">
+                <img id="pca-preview-image" alt="" class="evidence-card-img">
+              </button>
+            </article>
+          </div>
+
+          <aside class="studio-dock" aria-label="PCA controls">
+            <div id="pca-controls-card" class="dock-card space-y-3">
               <div class="dock-card-header"><span>Interactive PCA</span></div>
               <form id="pca-preview-form" class="space-y-3">
                 <div role="group" aria-labelledby="pca-presets-label">
                   <div id="pca-presets-label" class="dock-label">Presets</div>
                   <div class="mt-1 flex flex-wrap gap-1.5">
-                    <button type="button" class="view-btn" data-pca-component="3" data-pca-mode="projection" aria-pressed="true">PC3 Projection</button>
+                    <button type="button" class="view-btn" data-pca-component="3" data-pca-mode="projection" aria-pressed="false">PC3 Projection</button>
                     <button type="button" class="view-btn" data-pca-component="2" data-pca-mode="projection" aria-pressed="false">PC2 Projection</button>
                     <button type="button" class="view-btn" data-pca-component="1" data-pca-mode="distance" aria-pressed="false">PC1 Distance</button>
-                    <button type="button" class="view-btn" data-pca-component="1" data-pca-mode="projection" aria-pressed="false">PC1 Projection</button>
+                    <button type="button" class="view-btn" data-pca-component="1" data-pca-mode="projection" aria-pressed="true">PC1 Projection</button>
                   </div>
                 </div>
                 <label class="param-field">Input
@@ -1219,8 +1263,8 @@
                 </label>
                 <div>
                   <label for="pca-component" class="dock-label">Component</label>
-                  <output id="pca-component-value" for="pca-component" class="dock-val">PC3</output>
-                  <input type="range" id="pca-component" name="component" min="1" max="3" step="1" value="3">
+                  <output id="pca-component-value" for="pca-component" class="dock-val">PC1</output>
+                  <input type="range" id="pca-component" name="component" min="1" max="3" step="1" value="1">
                 </div>
                 <div>
                   <label for="pca-mode" class="dock-label">Mode</label>
@@ -1248,13 +1292,6 @@
                 </div>
               </form>
             </div>
-
-            <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="pca-preview-heading" class="dock-description-text">Inspect frequency patterns, principal color components, and JPEG compression.</p>
-            </div>
-
-            <div id="outputs-statistical" class="dock-outputs-mount"></div>
           </aside>
         </div>
       </section>

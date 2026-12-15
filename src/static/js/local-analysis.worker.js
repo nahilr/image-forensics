@@ -1754,7 +1754,7 @@ async function portablePreviews(file, metadata, options) {
       previews.push({ label, tool, unavailableReason: error.message || String(error) });
     }
   };
-  if (options.pca) await add("PC3 projection", "Statistical analysis", async () =>
+  if (options.pca) await add("PC3 projection", "Color decomposition", async () =>
     (await generatePcaNoise(await loadPixels(file))).blob);
   if (options.ela) await add("Baseline ELA difference", "Error level analysis", async () =>
     (await ela(file, metadata, true)).blob);
@@ -1883,7 +1883,7 @@ self.addEventListener("message", async (event) => {
           : decodeFailure ?? unavailable("JPEG ghost analysis requires a JPEG source.");
         finishOutput("ghost", ghost, sample);
       } else {
-        metrics.ghost = { status: "not_run", reason: "Run full statistical checks to include the JPEG ghost sweep." };
+        metrics.ghost = { status: "not_run", reason: "Run full frequency and JPEG checks to include the JPEG ghost sweep." };
       }
 
       try {

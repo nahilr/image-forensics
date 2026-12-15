@@ -1,31 +1,68 @@
-// The inspector prefixes every XMP namespace with "XMP.". Classify by the
-// outermost section so XMP.exif and XMP.iptc cannot be mistaken for native tags.
 const sources = new Map([
-  ["ifd0", ["TIFF / EXIF · Primary image", "IFD0 is the main image directory. It can record camera make and model, orientation, software and modification time. Editors can rewrite these fields."]],
-  ["exif", ["EXIF · Capture settings", "The EXIF directory can record exposure, lens, sensitivity and capture time. Check time zone fields before comparing timestamps. These values can be edited."]],
-  ["gps", ["EXIF · GPS", "The GPS directory holds coordinates, reference directions, altitude and time when present. Coordinates can be added later and may reveal a private location."]],
-  ["ifd1", ["TIFF / EXIF · Thumbnail", "IFD1 describes a secondary image, often an embedded preview. Its dimensions, orientation and compression can differ from the main image."]],
-  ["interop", ["EXIF · Interoperability", "These fields describe compatibility conventions for reading the image and may reference a related image."]],
-  ["xmp", ["XMP", "Extensible Metadata Platform stores named properties in an XML packet. Namespaces such as dc, photoshop and exif indicate the property vocabulary. Values may duplicate or differ from native EXIF and IPTC records."]],
-  ["iptc", ["IPTC", "IPTC Information Interchange Model fields can hold captions, credits, keywords and rights information. Publishing software can copy them into XMP or update them independently."]],
-  ["icc", ["ICC · Color profile", "The embedded color profile describes how to interpret color values. Its creator and date refer to the profile and may differ from the camera or capture date."]],
-  ["jfif", ["JFIF · JPEG header", "The JPEG File Interchange Format header describes version, pixel density, units and optional thumbnail information. Density alone cannot establish the original print size."]],
-  ["ihdr", ["IHDR · PNG header", "The PNG header specifies stored dimensions, bit depth, color type, compression, filtering and interlacing. These describe the current file encoding."]],
+  ["exif", ["EXIF", "EXIF directories can record camera settings, capture time, location, and thumbnail information. Editors can rewrite these fields."]],
+  ["xmp", ["XMP", "XMP stores properties in named namespaces. Values can duplicate or differ from native EXIF or IPTC records."]],
+  ["iptc", ["IPTC", "IPTC IIM tags record content, credits, rights, and publishing information. Applications can copy these fields into XMP."]],
+  ["icc", ["ICC", "The embedded color profile describes how to interpret color values. Its creator and date refer to the profile."]],
+  ["jfif", ["JFIF", "This JPEG header records version, pixel density, units, and optional thumbnail information."]],
+  ["ihdr", ["PNG", "The IHDR chunk records stored dimensions, bit depth, color type, and encoding settings."]],
 ]);
+
+const exifDirectories = new Map([
+  ["ifd0", "Primary image (IFD0)"],
+  ["exif", "Capture settings"],
+  ["gps", "GPS"],
+  ["ifd1", "Thumbnail (IFD1)"],
+  ["interop", "Interoperability"],
+]);
+
+const iptcCategories = new Map([
+  ["Content", "ObjectName Headline Caption LocalCaption RasterizedCaption Keywords SubjectReference Category SupplementalCategories ObjectTypeReference ObjectAttributeReference LanguageIdentifier ImageType ImageOrientation"],
+  ["Credits and rights", "Byline BylineTitle Credit Source CopyrightNotice Contact Writer OwnerID"],
+  ["Location", "City Sublocation State Country CountryCode ContentLocationName ContentLocationCode"],
+  ["Dates and workflow", "ApplicationRecordVersion DateCreated TimeCreated DigitalCreationDate DigitalCreationTime ReleaseDate ReleaseTime ExpirationDate ExpirationTime EditorialUpdate EditStatus Urgency SpecialInstructions ActionAdvised ReferenceService ReferenceDate ReferenceNumber OriginalTransmissionReference OriginatingProgram ProgramVersion ObjectCycle JobID"],
+].flatMap(([category, names]) => names.split(" ").map(name => [name.toLowerCase(), category])));
+
+function metadataCategory(directory, field, property) {
+  // XMP properties stay under their namespace even when it is EXIF or IPTC.
+  switch (directory) {
+    case "xmp": return property === undefined ? "Properties" : field;
+    case "iptc": return iptcCategories.get(field.toLowerCase()) ?? "Other fields";
+    case "icc": return "Color profile";
+    case "jfif": return "JPEG header";
+    case "ihdr": return "Image header";
+    default: return exifDirectories.get(directory) ?? "Tags";
+  }
+}
 
 export function metadataGroups(tags) {
   const groups = new Map();
   for (const [path, value] of Object.entries(tags)) {
-    const source = path.includes(".") ? path.split(".",1)[0] : "";
-    const key = source.toLowerCase();
+    const [prefix, field, property] = path.split(".");
+    const directory = field === undefined ? "" : prefix.toLowerCase();
+    const key = exifDirectories.has(directory) ? "exif" : directory;
+    const category = metadataCategory(directory, field, property);
     if (!groups.has(key)) {
-      const [title, info] = sources.get(key) ?? (source
-        ? [source, "The metadata parser returned these fields under the " + source + " section. Their meaning depends on the file format and writing application."]
+      const [title, info] = sources.get(key) ?? (key
+        ? [prefix, "These fields come from the same section in the metadata parser. Their meaning depends on the file format."]
         : ["Unspecified source", "These tags have no source directory in the parsed metadata."]);
-      groups.set(key, {title, info, entries:[]});
+      groups.set(key, { title, info, categories: new Map() });
     }
-    groups.get(key).entries.push([path, typeof value === "object" ? JSON.stringify(value) : String(value)]);
+    const { categories } = groups.get(key);
+    if (!categories.has(category)) categories.set(category, []);
+    categories.get(category).push([path, typeof value === "object" ? JSON.stringify(value) : String(value)]);
   }
-  const order = new Set([...sources.keys(), ...groups.keys()]);
-  return [...order].filter(key => groups.has(key)).map(key => groups.get(key));
+
+  const sourceOrder = new Set([...sources.keys(), ...groups.keys()]);
+  return [...sourceOrder].filter(key => groups.has(key)).map(key => {
+    const { title, info, categories } = groups.get(key);
+    const categoryOrder = key === "exif"
+      ? [...exifDirectories.values()]
+      : key === "xmp" ? [...categories.keys()].sort() : [...categories.keys()];
+    return {
+      title,
+      info,
+      categories: categoryOrder.filter(category => categories.has(category))
+        .map(category => ({ title: category, entries: categories.get(category) })),
+    };
+  });
 }

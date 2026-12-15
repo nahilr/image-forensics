@@ -36,13 +36,43 @@ try {
         };
       });
       await page.goto(server.resolvedUrls.local[0]);
-      await page.setInputFiles("#file-input", fixture);
+      // The fixture declares synthetic provenance. Add trailing bytes so the
+      // metadata flags also exercise two distinct subtabs.
+      await page.setInputFiles("#file-input", {
+        name: "forensic-target.jpg",
+        mimeType: "image/jpeg",
+        buffer: Buffer.concat([await readFile(fixture), Buffer.from("Trailing test bytes")]),
+      });
       const wait = predicate => page.waitForFunction(predicate, null, { timeout: 120000 });
       await wait(() => !document.querySelector("#btn-run-all").disabled);
+      await page.locator('[data-target="tab-metadata"]').click();
+      assert.equal(await page.locator("#badge-nav-metadata").textContent(), "2");
+      for (const subtab of ["meta-tab-summary", "meta-tab-tags"]) {
+        const tab = page.locator(`#${subtab}`);
+        const dot = tab.locator(".subtab-flag-dot");
+        assert.ok(await dot.isVisible());
+        assert.equal(await dot.textContent(), "");
+        assert.equal(await tab.getAttribute("aria-description"), "1 review flag");
+        await page.locator("#btn-toggle-findings").click();
+        await page.locator(`[data-triage-subtab="${subtab}"]`).click();
+        assert.equal(await tab.getAttribute("aria-selected"), "true");
+        assert.equal(await tab.evaluate(node => node === document.activeElement), true);
+      }
+      assert.equal(await page.locator("#meta-tab-jpeg .subtab-flag-dot").count(), 0);
+      assert.deepEqual((await page.locator("#metadata-tablist .subtab-btn").allTextContents()).slice(0, 2),
+        ["Summary & GPS", "EXIF / XMP / IPTC"]);
+      const sources = page.locator("#metadata-sources");
+      assert.ok(await sources.getByRole("region", { name: "EXIF GPS tags", exact: true }).isVisible());
+      assert.ok(await sources.getByRole("region", { name: "XMP dc tags", exact: true }).isVisible());
+      const search = page.locator("#exif-search-input");
+      await search.fill("Capture settings");
+      assert.ok(await sources.getByRole("region", { name: "EXIF Capture settings tags", exact: true }).isVisible());
+      assert.equal(await sources.getByRole("region", { name: "EXIF GPS tags", exact: true }).count(), 0);
+      await search.fill("");
       const heavyChecks = () => page.evaluate(() => window.requestedChecks.filter(
         key => ["statistical", "keypoint", "keypoint-regions"].includes(key),
       ));
-      assert.deepEqual(await heavyChecks(), []);
+      assert.deepEqual(await heavyChecks(), ["keypoint", "keypoint-regions"]);
       assert.equal(await page.evaluate(() => window.basicStatisticsRequests), 1);
       await page.locator('[data-target="tab-export"]').click();
       const downloadReady = page.waitForEvent("download");
@@ -55,37 +85,39 @@ try {
       }
       await page.locator("#nav-tab-case").click();
       const rows = await page.locator("#case-module-matrix .nav-tab-badge").allTextContents();
-      assert.equal(rows.filter(text => text === "On demand").length, 1);
+      assert.equal(rows.filter(text => text === "On demand").length, 0);
       assert.ok(!rows.some(text => ["Failed", "Pending"].includes(text)), rows.join(", "));
       await page.locator('[data-target="tab-keypoint"][data-analysis-mode="pairwise"]').click();
       await page.setInputFiles("#compare-file-input", reference);
       const pairwise = page.locator('[data-run-module="keypoint-pairwise"]');
       await wait(() => !document.querySelector('[data-run-module="keypoint-pairwise"]').disabled);
-      assert.deepEqual(await heavyChecks(), []);
+      assert.deepEqual(await heavyChecks(), ["keypoint", "keypoint-regions"]);
       await pairwise.click();
       await wait(() => !document.querySelector('[data-run-module="keypoint-pairwise"]').disabled);
-      assert.deepEqual(await heavyChecks(), ["keypoint"]);
+      assert.deepEqual(await heavyChecks(), ["keypoint", "keypoint-regions", "keypoint"]);
 
       await page.locator('[data-target="tab-keypoint"][data-analysis-mode="copy-move"]').click();
       await page.locator('#clone-settings [name="showMore"]').check();
-      assert.deepEqual(await heavyChecks(), ["keypoint"]);
+      assert.deepEqual(await heavyChecks(), ["keypoint", "keypoint-regions", "keypoint"]);
       await page.locator('[data-run-module="keypoint"]').click();
       await wait(() => !document.querySelector('[data-run-module="keypoint"]').disabled);
-      assert.ok((await heavyChecks()).includes("keypoint-regions"));
+      assert.equal((await heavyChecks()).filter(key => key === "keypoint-regions").length, 2);
       await page.locator('[id="output-keypoint-repeated_region_feature_matches.png"]').click();
       const featureReport = await page.locator("#outputs-keypoint").innerText();
       assert.match(featureReport, /Overlapping pairs/);
       assert.match(featureReport, /Separate neighborhoods/i);
 
-      await page.locator("#nav-tab-statistical").click();
-      const statisticalTabs = page.locator("#statistical-output-switcher").getByRole("tab");
-      assert.equal(await statisticalTabs.first().textContent(), "Interactive PCA");
-      assert.equal(await statisticalTabs.first().getAttribute("aria-selected"), "true");
       await wait(() => document.querySelector("#pca-preview-image").naturalWidth > 0);
+      assert.equal(await page.evaluate(() => window.requestedChecks.filter(key => key === "pca-preview").length), 1);
+      await page.locator("#nav-tab-pca").click();
+      await page.locator("#pca-preview-image").waitFor();
+      assert.equal(await page.locator("#pca-preview-download").getAttribute("download"), "pca_pc1_projection.png");
+      await page.locator("#nav-tab-statistical").click();
+      assert.equal(await page.getByRole("tab", { name: "Interactive PCA", exact: true }).count(), 0);
       await page.getByRole("tab", { name: "Frequency (2D FFT)", exact: true }).click();
       await page.locator("#statistical-evidence-gallery img").first().waitFor();
       await page.getByRole("tab", { name: "JPEG ghost sweep", exact: true }).click();
-      assert.match(await page.locator("#statistical-evidence-gallery").textContent(), /Run full statistical checks/);
+      assert.match(await page.locator("#statistical-evidence-gallery").textContent(), /Run full frequency and JPEG checks/);
       assert.ok(!(await heavyChecks()).includes("statistical"));
       await page.locator('[data-run-module="statistical"]').click();
       await wait(() => Boolean(window.resumeSweep));
@@ -103,19 +135,20 @@ try {
       await statisticsRow.press("Enter");
       assert.equal(await page.locator("#tab-statistical").isVisible(), true);
       assert.equal(await page.locator("#center-stage").evaluate(stage => document.activeElement === stage), true);
-      await page.getByRole("tab", { name: "Interactive PCA", exact: true }).click();
+      await page.locator("#nav-tab-pca").click();
       await wait(() => document.querySelector("#pca-preview-image").complete
         && document.querySelector("#pca-preview-image").naturalWidth > 0);
       const originalPca = await page.locator("#pca-preview-image").getAttribute("src");
       await page.setInputFiles("#file-input", reference);
       await wait(() => document.querySelector("#steg-name").textContent === "default.jpg");
-      await page.locator("#nav-tab-statistical").click();
-      await page.getByRole("tab", { name: "Interactive PCA", exact: true }).click();
+      assert.equal(await page.locator("#metadata-tablist .subtab-flag-dot").count(), 0);
+      assert.equal(await page.locator("#meta-tab-tags").getAttribute("aria-description"), null);
+      await page.locator("#nav-tab-pca").click();
       await page.getByRole("button", { name: "PC1 Distance", exact: true }).click();
-      await wait(() => document.querySelector("#pca-preview-status").textContent.startsWith("PC1"));
+      await wait(() => document.querySelector("#pca-preview-status").textContent.startsWith("PC1 · Distance"));
       await page.locator("button[data-ribbon-image]").filter({ hasText: "forensic-target.jpg" }).click();
       assert.equal(await page.locator("#pca-preview-image").getAttribute("src"), originalPca);
-      assert.equal(await page.getByRole("button", { name: "PC3 Projection", exact: true }).getAttribute("aria-pressed"), "true");
+      assert.equal(await page.getByRole("button", { name: "PC1 Projection", exact: true }).getAttribute("aria-pressed"), "true");
       const png = await page.evaluate(async () => {
         const canvas = new OffscreenCanvas(16, 16);
         const context = canvas.getContext("2d");
@@ -134,7 +167,7 @@ try {
       assert.deepEqual(errors, []);
       const finalRows = await page.locator("#case-module-matrix .module-matrix-row").allTextContents();
       assert.ok(!finalRows.some(row => row.includes("Failed")), finalRows.map(row => row.trim()).join("\n"));
-      console.log(engine, "on-demand heavy checks, independent completion, and sweep progress passed");
+      console.log(engine, "automatic copy-move and PCA, manual JPEG sweep, and independent completion passed");
     } finally {
       await browser.close();
     }
