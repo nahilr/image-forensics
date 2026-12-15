@@ -549,6 +549,11 @@ async function addRegionFeatureCheck(result, image, signal) {
   }
 }
 
+export async function runAdvancedAnalysis(image, signal, options) {
+  const output = await runWorker("advanced-analysis", image, [], signal, options);
+  return output.result;
+}
+
 export async function analyzeModule(key, image, references, signal, options, onOutput, onSweep) {
   const start = performance.now();
   const result = {

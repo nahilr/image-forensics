@@ -206,6 +206,7 @@ export function parseJPEGStructure(bytes) {
     coding_mode: null,
     subsampling: null,
     component_count: null,
+    frame_components: [],
     scan_count: 0,
     dht_count: 0,
     restart_interval: null,
@@ -311,6 +312,10 @@ export function parseJPEGStructure(bytes) {
       const info = describeSubsampling(bytes, start, end);
       result.component_count = info.componentCount;
       result.subsampling = info.subsampling;
+      result.frame_components = Array.from({ length: info.componentCount ?? 0 }, (_, index) => ({
+        id: bytes[start + 6 + 3 * index],
+        table_id: bytes[start + 8 + 3 * index],
+      }));
     } else if (marker >= 0xe0 && marker <= 0xef) {
       if (result.app_segments.length < 32) {
         const label = appSegmentLabel(marker, bytes, start, end);

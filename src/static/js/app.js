@@ -1,3 +1,4 @@
+import { createAdvancedViews } from "./advanced-views.js";
 import { AnalysisQueue, analysisSlots } from "./analysis-queue.js";
 import { jpegOutputs, statisticalOutputs } from "./statistical-outputs.js";
 import { setToolBusy, syncTabBusy } from "./tool-activity.js";
@@ -47,6 +48,24 @@ const state = {
   elaDisplayMode: "ela",
   outputFilters: {},         // toolKey -> category filter for grouped evidence ("all" by default)
 };
+
+const advancedViews = createAdvancedViews({
+  getContext: () => ({
+    item: state.currentImage,
+    references: state.sessionImages.filter(item => item.role === "compare"),
+    jpeg: getDisplayedAnalysis("jpeg-compression"),
+    canRun: !state.intakeBusy && !state.analysisJob,
+  }),
+  onStatus: () => {
+    renderDeepDiveModules(state.analysisResults?.analyses);
+    updateCaseControls();
+  },
+  showLocalSpectra: () => {
+    state.outputFilters.statistical = statisticalOutputs.local.name;
+    renderDeepDiveModules(state.analysisResults?.analyses, "statistical");
+    document.getElementById(`output-statistical-${statisticalOutputs.local.name}`)?.focus();
+  },
+});
 
 const forensicCanvas = new ForensicCanvasEngine();
 let sourceImgElement = null;
@@ -696,7 +715,9 @@ function switchTab(targetId) {
     renderFastELA();
   }
 
-  if (targetId === "tab-keypoint") renderDeepDiveModules(state.analysisResults?.analyses);
+  if (["tab-keypoint", "tab-statistical", "tab-jpeg-compression"].includes(targetId)) {
+    renderDeepDiveModules(state.analysisResults?.analyses);
+  }
   renderExecutiveTriage(state.analysisResults?.triage);
   maybeAutoRunReferenceResiduals(targetId);
 }
@@ -1011,9 +1032,9 @@ function updateCaseControls() {
     disable(id, state.intakeBusy);
   }
   disable("btn-clear-local", state.intakeBusy || !state.sessionImages.length);
-  disable("btn-run-all", state.intakeBusy || !state.currentImage || Boolean(state.analysisJob));
+  disable("btn-run-all", state.intakeBusy || !state.currentImage || Boolean(state.analysisJob) || advancedViews.active());
   for (const btn of document.querySelectorAll("[data-run-module]")) {
-    btn.disabled = state.intakeBusy || !state.currentImage || Boolean(state.analysisJob?.has(btn.dataset.runModule));
+    btn.disabled = state.intakeBusy || !state.currentImage || advancedViews.active() || Boolean(state.analysisJob?.has(btn.dataset.runModule));
   }
   refreshAdvancedInputControls();
 }
@@ -1043,6 +1064,7 @@ function initClearLocalCase() {
       clearInspectionTargets(state.sessionImages);
       state.sessionImages = [];
       state.currentImage = null;
+      advancedViews.reset(null);
       resetPixelInspections();
       selectStegTarget(null);
       state.analysisResults = null;
@@ -1079,6 +1101,7 @@ function selectSessionImage(item) {
   for (const tool of state.comparingTools) setToolComparison(tool, null);
   setInspectionTarget(item.id);
   state.currentImage = item;
+  advancedViews.reset(item);
   selectStegTarget(item);
   clearPcaPreview();
   restorePcaOptions(item.id);
@@ -2200,7 +2223,7 @@ function queueAnalysis(job, keys) {
 }
 
 function runAnalysisSuite(key = "all") {
-  if (!state.currentImage || state.intakeBusy) return;
+  if (!state.currentImage || state.intakeBusy || advancedViews.active()) return;
   if (state.analysisJob) {
     if (key !== "all") queueAnalysis(state.analysisJob, [key]);
     updateCaseControls();
@@ -2248,8 +2271,13 @@ function executeAnalysis(keys, { skipGhost = false } = {}) {
     const references = key === "prnu" ? matchingResidualReferences(image, state.sessionImages)
       : key === "keypoint-pairwise" ? state.sessionImages.filter(item => item.id === state.keypointReferenceId)
       : [];
+    const readGhostValue = name => document.getElementById(`ghost-quality-${name}`).valueAsNumber;
     const settings = key === "keypoint" ? readSpatialOptions()
-      : key === "jpeg-compression" ? { skipGhost: skipGhostForRun } : undefined;
+      : key === "jpeg-compression" ? {
+        skipGhost: skipGhostForRun,
+        ghostRange: { min: readGhostValue("min"), max: readGhostValue("max"), step: readGhostValue("step") },
+      }
+      : key === "statistical" ? { fftWindow: document.getElementById("fft-window-select").value } : undefined;
     const result = await analyzeModule(key, image, references, signal, settings, (name, partial) => {
       if (signal.aborted || state.analysisJob !== job) return;
       if (partial) drafts.set(key, { ...partial, skipGhost: skipGhostForRun });
@@ -2288,7 +2316,7 @@ function executeAnalysis(keys, { skipGhost = false } = {}) {
       const failed = [...job.completed].some(key => results[key]?.status === "error");
       setSystemStatus(failed ? "Analysis finished with errors" : "Analysis complete", failed ? "error" : "success");
     } else updateStatus();
-    renderAnalysisViews(key === "keypoint-pairwise" ? "keypoint" : key);
+    renderAnalysisViews(finished ? undefined : key === "keypoint-pairwise" ? "keypoint" : key);
     if (finished) {
       if (!pcaPending && !pcaCache.has(image.id)) runPcaPreview(image);
       maybeAutoRunReferenceResiduals();
@@ -2398,6 +2426,17 @@ function outputTabLabel(file, fallback = "") {
   return compactTabLabels[file?.name] || file?.label || file?.name || fallback;
 }
 
+const analysisTabOrder = {
+  statistical: [
+    statisticalOutputs.fft.name, "region-spectra", statisticalOutputs.local.name,
+    statisticalOutputs.radial.name, statisticalOutputs.directional.name, "detail-map", "resampling-map",
+  ],
+  "jpeg-compression": [
+    jpegOutputs.bag.name, jpegOutputs.dct.name, "coefficient-histogram", jpegOutputs.ghost.name,
+    "regional-ghost", "quantization-comparison", "shifted-jpeg",
+  ],
+};
+
 function buildOutputTabs(groups, tool = "") {
   if (tool === "metadata") return [];
   const flatFiles = groups.flatMap(({ category, files }) => files.map((file) => ({ category, file })));
@@ -2418,7 +2457,10 @@ function buildOutputTabs(groups, tool = "") {
         onDemand,
       };
     });
-    return tabs;
+    const order = analysisTabOrder[tool];
+    if (!order) return tabs;
+    const byId = new Map([...tabs, ...advancedViews.tabs(tool)].map(tab => [tab.id, tab]));
+    return order.map(id => byId.get(id)).filter(Boolean);
   }
   if (flatFiles.length <= 1) return [];
   if (groups.every(({ files }) => files.length === 1)) {
@@ -2472,6 +2514,7 @@ const metricLabels = {
   periodicity_ratio: "DCT periodicity ratio",
   mean_dip_depth: "Mean dip depth",
   peak_count: "Local FFT peaks",
+  window: "FFT window",
   max_peak_excess: "Strongest peak above radial mean",
   foreign_quality: "Browser quality at candidate minimum",
   largest_cluster: "Largest cluster",
@@ -2496,7 +2539,7 @@ const metricLabels = {
 };
 
 const metricIgnoreKeys = new Set([
-  "findings", "limitations", "reason", "clusters", "regions", "references", "available", "sun", "solar_position",
+  "findings", "limitations", "reason", "clusters", "regions", "references", "available", "sun", "solar_position", "peaks",
 ]);
 
 const statisticalDockConfigs = {
@@ -2583,6 +2626,9 @@ function scopeToolEntryForTab(tool, key, entry, activeTab) {
 
 function syncToolDockContext(tool, key, activeTab) {
   if (tool === "statistical" || tool === "jpeg-compression") {
+    const controlId = tool === "statistical" ? "fft-window-controls" : "ghost-range-controls";
+    const controlOutput = tool === "statistical" ? statisticalOutputs.fft.name : jpegOutputs.ghost.name;
+    document.getElementById(controlId).classList.toggle("hidden", activeTab?.fileName !== controlOutput);
     const scopeKey = activeTab?.category;
     const statAbout = document.getElementById(`${tool}-description`);
     if (statAbout) {
@@ -2655,6 +2701,26 @@ function renderDeepDiveModules(analyses, onlyTool) {
 
     const { tabs, activeTab } = findActiveOutputTab(key, groups);
     syncToolDockContext(tool, key, activeTab);
+    const advancedControls = document.getElementById(`${tool}-advanced-controls`);
+    const advancedActions = document.getElementById(`${tool}-advanced-actions`);
+    const showPeak = activeTab?.fileName === statisticalOutputs.fft.name &&
+      !activeTab.pending && !activeTab.unavailable && files.some(file => file.name === activeTab.fileName && file.url);
+    if (advancedControls) {
+      document.querySelector(`[data-run-module="${tool}"]`).classList.toggle("hidden", !!activeTab?.advanced);
+      if (!activeTab?.advanced) {
+        advancedActions.replaceChildren();
+        if (!showPeak) advancedControls.replaceChildren();
+      }
+    }
+    if (activeTab?.advanced) {
+      state.outputFilters[key] = activeTab.id;
+      gallery.classList.remove("hidden");
+      if (display.outputMount) renderToolOutputs(display.outputMount, null);
+      renderOutputSwitcher(switcher, tabs, activeTab.id, key);
+      if (state.comparingTools.has(tool)) setToolComparison(tool, null);
+      advancedViews.render(activeTab, gallery, advancedControls, advancedActions, state.activeTab === MODULE_TAB_MAP[tool]);
+      continue;
+    }
     if (activeTab?.pending || activeTab?.unavailable || activeTab?.onDemand) {
       state.outputFilters[key] = activeTab.id;
       wrapper?.classList.remove("hidden");
@@ -2699,6 +2765,8 @@ function renderDeepDiveModules(analyses, onlyTool) {
 
     state.outputFilters[key] = activeTab ? activeTab.id : "all";
 
+    const inspector = gallery.querySelector("[data-peak-inspector]");
+    inspector?.remove();
     renderEvidenceGroups(gallery, {
       entry,
       groups,
@@ -2707,6 +2775,9 @@ function renderDeepDiveModules(analyses, onlyTool) {
       tool,
       compact: false,
     });
+    if (showPeak) {
+      advancedViews.renderPeakInspector(gallery, advancedControls, entry, inspector);
+    }
     renderOutputSwitcher(switcher, tabs, activeTab?.id, key);
     if (tool === "metadata") renderThumbnailOverlay(files.find((file) => file.name === "thumbnail_vs_primary.png")?.url);
     if (state.comparingTools.has(tool) && !canvasComparisons[tool]) {
@@ -2794,6 +2865,18 @@ function renderOutputSwitcher(mount, tabs, activeId, filterKey) {
     else if (label.textContent !== tab.label) label.textContent = tab.label;
     syncSubtabFlag(button);
     button.removeAttribute("aria-label");
+    button.classList.toggle("is-on-demand", tab.onDemand === true);
+    if (tab.onDemand) {
+      button.setAttribute("aria-label", tab.label);
+      button.setAttribute("aria-description", "Not processed. Open this tab to run the analysis.");
+    }
+    const jpegOnly = tab.advanced && tab.unavailable;
+    button.classList.toggle("is-jpeg-only", Boolean(jpegOnly));
+    if (jpegOnly) {
+      button.setAttribute("aria-label", tab.label);
+      button.setAttribute("aria-description", "Requires a JPEG target.");
+    }
+    if (tab.advanced && tab.pending) button.setAttribute("aria-busy", "true");
     if (tab.pending) {
       const processing = button.ariaBusy === "true";
       button.classList.toggle("is-pending", !processing);

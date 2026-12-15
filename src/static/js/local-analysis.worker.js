@@ -1,3 +1,4 @@
+import { coefficientHistogram, detailMap, periodicityMap, regionBounds, regionalGhostCurves } from "./advanced-forensics.js";
 import { jpegOutputs, statisticalOutputs } from "./statistical-outputs.js";
 import GhostWorker from "./jpeg-ghost.worker.js?worker";
 import { ghostLaneCount, scanGhostLane, strongestGhost } from "./jpeg-ghost.js";
@@ -558,7 +559,14 @@ function selectKth(arr, k, left = 0, right = arr.length - 1) {
   return arr[k];
 }
 
-function fftTile(image, srcX, srcY, cropW, cropH, re, im) {
+function fftWindowWeights(length, windowType) {
+  if (length < 3 || windowType === "none") return new Float32Array(length).fill(1);
+  const offset = windowType === "hamming" ? 0.54 : 0.5;
+  const frequency = 2 * Math.PI / (length - 1);
+  return Float32Array.from({ length }, (_, index) => offset - (1 - offset) * Math.cos(frequency * index));
+}
+
+function fftTile(image, srcX, srcY, cropW, cropH, re, im, windowType = "hann") {
   const N = FFT_N;
   const { data, width } = image;
   re.fill(0);
@@ -575,18 +583,13 @@ function fftTile(image, srcX, srcY, cropW, cropH, re, im) {
   }
   const meanLuma = sampleCount ? lumaSum / sampleCount : 128;
 
-  const wxTable = new Float32Array(cropW);
-  if (cropW < 3) wxTable.fill(1);
-  else {
-    const fx = (2 * Math.PI) / (cropW - 1);
-    for (let x = 0; x < cropW; x++) wxTable[x] = 0.5 * (1 - Math.cos(fx * x));
-  }
+  const wxTable = fftWindowWeights(cropW, windowType);
+  const wyTable = fftWindowWeights(cropH, windowType);
   const halfN = FFT_HALF;
-  const fy = cropH < 3 ? 0 : (2 * Math.PI) / (cropH - 1);
   let y = 0;
   for (; y + 1 < cropH; y += 2) {
-    const wy0 = cropH < 3 ? 1 : 0.5 * (1 - Math.cos(fy * y));
-    const wy1 = cropH < 3 ? 1 : 0.5 * (1 - Math.cos(fy * (y + 1)));
+    const wy0 = wyTable[y];
+    const wy1 = wyTable[y + 1];
     const rowOff0 = ((srcY + y) * width + srcX) * 4;
     const rowOff1 = ((srcY + y + 1) * width + srcX) * 4;
     const r0 = y * N;
@@ -618,7 +621,7 @@ function fftTile(image, srcX, srcY, cropW, cropH, re, im) {
     }
   }
   if (y < cropH) {
-    const wy = cropH < 3 ? 1 : 0.5 * (1 - Math.cos(fy * y));
+    const wy = wyTable[y];
     const rowOff = ((srcY + y) * width + srcX) * 4;
     const r0 = y * N;
     for (let x = 0; x < cropW; x++) {
@@ -770,7 +773,7 @@ async function renderLocalSpectra(samples, columns, cropW, cropH) {
   };
 }
 
-async function generate2DFftSpectrum(image, includeViews = false) {
+async function generate2DFftSpectrum(image, includeViews = false, windowType = "hann") {
   const N = FFT_N;
   const halfN = FFT_HALF;
   const { width, height } = image;
@@ -789,7 +792,7 @@ async function generate2DFftSpectrum(image, includeViews = false) {
     for (let col = 0; col < columns; col++) {
       const x = Math.min(col * N, width - cropW);
       const y = Math.min(row * N, height - cropH);
-      fftTile(image, x, y, cropW, cropH, re, im);
+      fftTile(image, x, y, cropW, cropH, re, im, windowType);
       for (let i = 0; i < power.length; i++) power[i] += re[i] ** 2 + im[i] ** 2;
       if (includeViews && sampleRows.has(row) && sampleColumns.has(col)) {
         samples.push({ x, y, power: sampleLocalPower(re, im) });
@@ -834,6 +837,7 @@ async function generate2DFftSpectrum(image, includeViews = false) {
   }
 
   let peakCount = 0, peakExcess = 0;
+  const peaks = [];
   for (let y = halfN; y + 1 < N; y++) {
     const row = y * N;
     const xStart = y === halfN ? halfN + 1 : 1;
@@ -845,7 +849,9 @@ async function generate2DFftSpectrum(image, includeViews = false) {
       if (magnitude > shiftedMag[position - 1] && magnitude > shiftedMag[position + 1] &&
           magnitude > shiftedMag[position - N] && magnitude > shiftedMag[position + N]) {
         peakCount++;
-        peakExcess = Math.max(peakExcess, magnitude - radialMean[r]);
+        const excess = magnitude - radialMean[r];
+        peakExcess = Math.max(peakExcess, excess);
+        if (includeViews) peaks.push({ x, y, excess });
       }
     }
   }
@@ -882,6 +888,7 @@ async function generate2DFftSpectrum(image, includeViews = false) {
     blob: await outCanvas.convertToBlob({ type: "image/png" }),
     metrics: {
       fft_size: `${N}×${N}`,
+      window: windowType,
       sample_width: cropW,
       sample_height: cropH,
       tiles_analyzed: tiles,
@@ -891,6 +898,13 @@ async function generate2DFftSpectrum(image, includeViews = false) {
     }
   };
   if (includeViews) {
+    peaks.sort((a, b) => b.excess - a.excess);
+    result.metrics.peaks = peaks.slice(0, 32).map(({ x, y, excess }) => {
+      const stride = N / LOCAL_SPECTRUM_SIZE;
+      const index = Math.floor(y / stride) * LOCAL_SPECTRUM_SIZE + Math.floor(x / stride);
+      const strongest = samples.reduce((best, sample) => sample.power[index] > best.power[index] ? sample : best);
+      return { x, y, excess, tile: [strongest.x, strongest.y] };
+    });
     const profiles = frequencyPowerProfiles(power, tiles);
     const [radial, directional, local] = await Promise.all([
       renderPowerProfile(profiles.radial, {
@@ -908,6 +922,56 @@ async function generate2DFftSpectrum(image, includeViews = false) {
     result.views = { radial, directional, local };
   }
   return result;
+}
+
+async function compareRegionSpectra(image, options) {
+  const regions = options.points.map(point => regionBounds(image.width, image.height, point, Math.min(FFT_N, options.size)));
+  const re = new Float32Array(FFT_N * FFT_N), im = new Float32Array(re.length);
+  const samples = [], profiles = [];
+  for (const region of regions) {
+    fftTile(image, region.x, region.y, region.width, region.height, re, im);
+    samples.push({ x: region.x, y: region.y, power: sampleLocalPower(re, im) });
+    profiles.push(frequencyPowerProfiles(Float64Array.from(re, (value, i) => value ** 2 + im[i] ** 2), 1));
+  }
+  const makeChart = (key, xLabel, xValue) => {
+    const maximum = Math.max(...profiles.flatMap(profile => Array.from(profile[key])));
+    return {
+      x: Array.from(profiles[0][key], (_, i) => xValue(i)),
+      xLabel, yLabel: "Relative power (dB)", min: POWER_FLOOR_DB,
+      series: profiles.map((profile, i) => ({
+        label: `Region ${i ? "B" : "A"}`,
+        values: Array.from(profile[key], value =>
+          maximum > 0 ? Math.max(POWER_FLOOR_DB, 10 * Math.log10(value / maximum)) : POWER_FLOOR_DB),
+      })),
+    };
+  };
+  const spectra = await renderLocalSpectra(samples, 2, regions[0].width, regions[0].height);
+  return {
+    title: "Region spectrum comparison",
+    summary: `Left: Region A. Right: Region B. Both ${regions[0].width} × ${regions[0].height} source-pixel selections use equal window sizes and a shared power scale for each view.`,
+    images: [{ label: "Region A and B spectra", blob: spectra.blob }],
+    charts: [
+      makeChart("radial", "Spatial frequency (cycles/pixel)", i => (i + 1) / FFT_N),
+      makeChart("directional", "Direction of intensity change (degrees)", i => 5 * (i + 0.5)),
+    ],
+  };
+}
+
+async function advancedAnalysis(file, options) {
+  const { tool, points, size } = options;
+  if (tool === "coefficient-histogram") {
+    return coefficientHistogram(new Uint8Array(await file.arrayBuffer()), options.band, points[0], size);
+  }
+  if (tool === "detail-map") return detailMap(await loadPixels(file, false, 1280));
+  if (tool === "region-spectra") return compareRegionSpectra(await loadPixels(file), options);
+  if (tool === "resampling-map") return periodicityMap(await loadPixels(file), false);
+  const original = await loadPixels(new Blob([
+    jpegWithoutExif(new Uint8Array(await file.arrayBuffer())),
+  ], { type: "image/jpeg" }), true);
+  if (tool === "shifted-jpeg") return periodicityMap(original, true);
+  if (tool !== "regional-ghost") throw new Error("Unknown advanced analysis.");
+  const offset = options.offset.map((value, i) => Math.min(value, (i ? original.height : original.width) - 1));
+  return regionalGhostCurves(original, points, size, offset, options.levels);
 }
 
 // ---------------------------------------------------------------------------
@@ -1208,17 +1272,32 @@ async function generateBlockArtifactGrid(image) {
 // 4. JPEG Ghost Sweep & Discrepancy Detection
 // ---------------------------------------------------------------------------
 
-async function generateJpegGhost(image, sourceQuality, onProgress = () => {}) {
+async function generateJpegGhost(image, sourceQuality, onProgress = () => {}, range = {}) {
   const { canvas, width, height, data } = image;
   const size = 16;
   if (width < size || height < size) return unavailable("JPEG quality sweeps require a complete 16 × 16 block.");
   const estimatedQuality = Number.isFinite(sourceQuality) ? sourceQuality : null;
-  const levels = Array.from({ length: 19 }, (_, i) => 10 + i * 5)
-    .filter(quality => estimatedQuality === null || quality < estimatedQuality);
-  if (estimatedQuality !== null) {
-    if (levels.length < 2) levels.unshift(...[1, 5].filter(quality => quality < estimatedQuality));
-    levels.push(estimatedQuality);
-    if (levels.length < 3) levels.push(...[5, 10, 15].filter(quality => quality > estimatedQuality).slice(0, 3 - levels.length));
+  const custom = [range.min, range.max, range.step].some(Number.isFinite);
+  const levels = [];
+  if (custom) {
+    const min = Number.isFinite(range.min) ? range.min : 10;
+    const max = Number.isFinite(range.max) ? range.max : estimatedQuality ?? 100;
+    const step = Number.isFinite(range.step) ? range.step : 5;
+    if (![min, max, step].every(Number.isInteger) || min < 1 || max > 100 || step < 1 || step > 25 || max - min < 2 * step) {
+      return unavailable("Choose a JPEG Ghost range from Q1 to Q100 with at least three sampled qualities.");
+    }
+    for (let quality = min; quality <= max; quality += step) levels.push(quality);
+    if (estimatedQuality !== null && levels[1] >= estimatedQuality) {
+      return unavailable("The JPEG Ghost range needs an interior sample below the source quality estimate.");
+    }
+  } else {
+    levels.push(...Array.from({ length: 19 }, (_, i) => 10 + i * 5)
+      .filter(quality => estimatedQuality === null || quality < estimatedQuality));
+    if (estimatedQuality !== null) {
+      if (levels.length < 2) levels.unshift(...[1, 5].filter(quality => quality < estimatedQuality));
+      levels.push(estimatedQuality);
+      if (levels.length < 3) levels.push(...[5, 10, 15].filter(quality => quality > estimatedQuality).slice(0, 3 - levels.length));
+    }
   }
   const testedOffsets = Array.from({ length: 64 }, (_, i) => [i % 8, Math.floor(i / 8)])
     .filter(([x, y]) => width - x >= size && height - y >= size);
@@ -1231,10 +1310,18 @@ async function generateJpegGhost(image, sourceQuality, onProgress = () => {}) {
   const output = new OffscreenCanvas(width, height);
   const ctx = output.getContext("2d");
   ctx.drawImage(canvas, 0, 0);
+  let candidateCenter = null;
   if (largest) {
     ctx.fillStyle = "rgba(250, 155, 44, 0.6)";
     const { x, y, columns, region } = largest;
-    for (const index of region) ctx.fillRect(x + (index % columns) * size, y + Math.floor(index / columns) * size, size, size);
+    let centerX = 0, centerY = 0;
+    for (const index of region) {
+      const left = x + (index % columns) * size, top = y + Math.floor(index / columns) * size;
+      ctx.fillRect(left, top, size, size);
+      centerX += left + size / 2;
+      centerY += top + size / 2;
+    }
+    candidateCenter = [centerX / (region.length * width), centerY / (region.length * height)];
   }
   return {
     blob: await output.convertToBlob({ type: "image/png" }),
@@ -1244,6 +1331,7 @@ async function generateJpegGhost(image, sourceQuality, onProgress = () => {}) {
       browser_quality_levels: levels,
       tested_grid_offsets: testedOffsets,
       candidate_grid_offset: largest ? [largest.x, largest.y] : null,
+      candidate_center: candidateCenter,
       measured_blocks: measuredBlocks,
       foreign_quality: largest?.quality ?? null,
       largest_cluster: largest?.region.length ?? 0,
@@ -1952,6 +2040,11 @@ let pcaPreviewCache = null;
 self.addEventListener("message", async (event) => {
   const { id, key, file, imageId, thumbnailBlob, references, metadata = {}, options } = event.data || {};
   try {
+    if (key === "advanced-analysis") {
+      const result = await advancedAnalysis(file, options);
+      self.postMessage({ id, type: "result", result });
+      return;
+    }
     if (key === "portable-previews") {
       const previews = await portablePreviews(file, metadata, options);
       self.postMessage({ id, type: "result", previews });
@@ -2020,7 +2113,8 @@ self.addEventListener("message", async (event) => {
         const image = await loadPixels(file);
         Object.assign(metrics, statistics(image), { resampled: false });
         startOutput("fft");
-        const spectrum = await generate2DFftSpectrum(image, true).catch(unavailableFromError);
+        const windowType = ["hamming", "none"].includes(options?.fftWindow) ? options.fftWindow : "hann";
+        const spectrum = await generate2DFftSpectrum(image, true, windowType).catch(unavailableFromError);
         finishOutput("fft", spectrum);
         for (const stage of ["radial", "directional", "local"]) {
           startOutput(stage);
@@ -2059,7 +2153,7 @@ self.addEventListener("message", async (event) => {
             lastUpdate = now;
             self.postMessage({ id, type: "progress", sweep: { done, total } });
           };
-          const ghost = native ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, reportSweep).catch(unavailableFromError)
+          const ghost = native ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, reportSweep, options?.ghostRange).catch(unavailableFromError)
             : decodeFailure ?? unavailable("JPEG ghost analysis requires a JPEG source.");
           finishOutput("ghost", ghost, sample);
         } else {
