@@ -214,10 +214,23 @@
               </svg>
             </span>
             <span class="nav-tab-text">
-              <span class="nav-tab-label">Frequency &amp; JPEG analysis</span>
-              <span class="nav-tab-sub">FFT, block grid, DCT &amp; ghost sweep</span>
+              <span class="nav-tab-label">Frequency analysis</span>
+              <span class="nav-tab-sub">FFT, power &amp; local spectra</span>
             </span>
             <span id="badge-nav-statistical" class="nav-tab-badge hidden"></span>
+          </button>
+
+          <button class="nav-tab" data-target="tab-jpeg-compression">
+            <span class="nav-tab-icon">
+              <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M16 8v8m-4-5v5m-4-2v2m-2 4h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+              </svg>
+            </span>
+            <span class="nav-tab-text">
+              <span class="nav-tab-label">JPEG compression analysis</span>
+              <span class="nav-tab-sub">Block grid, DCT &amp; ghost sweep</span>
+            </span>
+            <span id="badge-nav-jpeg-compression" class="nav-tab-badge hidden"></span>
           </button>
 
           <button class="nav-tab" data-target="tab-pca">
@@ -1170,14 +1183,50 @@
       <section id="tab-statistical" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
-            <h2 class="workspace-heading">Frequency &amp; JPEG analysis</h2>
+            <h2 class="workspace-heading">Frequency analysis</h2>
             <button type="button" class="view-btn" data-run-module="statistical">
-              Run full frequency and JPEG checks
+              Run frequency analysis
             </button>
           </div>
           <div class="inspection-actions">
             <div class="inspection-slot"></div>
-            <button class="btn-toggle-compare" data-tool="statistical" type="button" aria-pressed="false" disabled>
+          </div>
+        </div>
+
+        <div class="studio-body">
+          <div class="studio-stage-scrollable space-y-4">
+            <div id="statistical-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Frequency analysis tools"></div>
+
+            <div id="tool-content-statistical" class="w-full">
+              <div id="statistical-evidence-gallery" class="evidence-groups">
+                <div class="evidence-empty">Frequency results appear after image load.</div>
+              </div>
+
+            </div>
+          </div>
+
+          <aside class="studio-dock" aria-label="Frequency controls, description, and outputs">
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p id="statistical-description" class="dock-description-text">Inspect spatial frequencies.</p>
+            </div>
+
+            <div id="outputs-statistical" class="dock-outputs-mount"></div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="tab-jpeg-compression" class="tab-content hidden studio-view">
+        <div class="studio-header">
+          <div class="studio-title-group">
+            <h2 class="workspace-heading">JPEG compression analysis</h2>
+            <button type="button" class="view-btn" data-run-module="jpeg-compression">
+              Run full JPEG checks
+            </button>
+          </div>
+          <div class="inspection-actions">
+            <div class="inspection-slot"></div>
+            <button class="btn-toggle-compare" data-tool="jpeg-compression" type="button" aria-pressed="false" disabled>
               <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
               </svg>
@@ -1188,23 +1237,23 @@
 
         <div class="studio-body">
           <div class="studio-stage-scrollable space-y-4">
-            <div id="statistical-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Frequency &amp; JPEG analysis tools"></div>
+            <div id="jpeg-compression-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="JPEG compression analysis tools"></div>
 
-            <div id="tool-content-statistical" class="w-full">
-              <div id="statistical-evidence-gallery" class="evidence-groups">
-                <div class="evidence-empty">Frequency and JPEG results appear after image load. Run full frequency and JPEG checks to include the JPEG ghost sweep.</div>
+            <div id="tool-content-jpeg-compression" class="w-full">
+              <div id="jpeg-compression-evidence-gallery" class="evidence-groups">
+                <div class="evidence-empty">JPEG results appear after image load. Run full JPEG checks to include the JPEG ghost sweep.</div>
               </div>
 
             </div>
           </div>
 
-          <aside class="studio-dock" aria-label="Statistical controls, description, and outputs">
+          <aside class="studio-dock" aria-label="JPEG controls, description, and outputs">
             <div class="dock-card dock-description-card">
               <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="statistical-description" class="dock-description-text">Inspect frequency patterns and JPEG compression.</p>
+              <p id="jpeg-compression-description" class="dock-description-text">Inspect JPEG compression artifacts.</p>
             </div>
 
-            <div id="outputs-statistical" class="dock-outputs-mount"></div>
+            <div id="outputs-jpeg-compression" class="dock-outputs-mount"></div>
           </aside>
         </div>
       </section>

@@ -8,13 +8,13 @@ import { ForensicCanvasEngine, blendPixels, jpegRecompressionFrame } from "../sr
 import { findApproximateClonePairs, paintQuantizedCloneBlock } from "../src/static/js/spatial-clone-features.js";
 import { cloneSettings } from "../src/static/js/clone-settings.js";
 import { jpegWithoutExif, readHiddenPng } from "../src/static/js/hidden-pixels.js";
-import { statisticalOutputs } from "../src/static/js/statistical-outputs.js";
+import { jpegOutputs, statisticalOutputs } from "../src/static/js/statistical-outputs.js";
 
 class TestCanvas {
   getContext() {
     return {
       createImageData: (width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }),
-      drawImage() {}, fillRect() {}, putImageData(image) { TestCanvas.lastPixels = image.data; }, beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, stroke() {},
+      drawImage() {}, fillRect() {}, putImageData(image) { TestCanvas.lastPixels = image.data; }, fillText() {}, beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, stroke() {},
     };
   }
 
@@ -79,7 +79,7 @@ function analysisWorkerMessages(globals) {
   };
 }
 
-function runStatistics(file, format, { failFft = false, failNative = false } = {}) {
+function runStatistics(file, format, { key = "statistical", failFft = false, failNative = false } = {}) {
   const { data } = image(32, 32, () => 100);
   class DecodeCanvas extends TestCanvas {
     constructor(width, height) {
@@ -99,9 +99,9 @@ function runStatistics(file, format, { failFft = false, failNative = false } = {
       if (failNative && options) throw new Error("Native JPEG decode unavailable");
       return { width: 32, height: 32, close() {} };
     },
-    jpegWithoutExif, readHiddenPng, statisticalOutputs,
+    jpegWithoutExif, readHiddenPng, jpegOutputs, statisticalOutputs,
   });
-  return send({ key: "statistical", file, metadata: { format } });
+  return send({ key, file, metadata: { format } });
 }
 
 test("statistics keeps FFT evidence when the stored PNG parser fails", async () => {
@@ -115,14 +115,27 @@ test("statistics keeps FFT evidence when the stored PNG parser fails", async () 
   assert.deepEqual(result.metrics.lsb, { available: false, reason: "Invalid PNG header." });
 });
 
-test("statistics can read JPEG coefficients after FFT and native pixel decoding fail", async () => {
+test("JPEG compression checks read coefficients even when frequency analysis and native JPEG decoding fail", async () => {
   const jpeg = new Blob([readFileSync(new URL("./fixtures/forensic-target.jpg", import.meta.url))]);
-  const result = await runStatistics(jpeg, "JPEG", { failFft: true, failNative: true });
+  const frequency = await runStatistics(jpeg, "JPEG", { failFft: true });
+  assert.equal(frequency.metrics.fft.reason, "FFT canvas unavailable");
+  assert.equal(frequency.metrics.dct, undefined);
+  const result = await runStatistics(jpeg, "JPEG", { key: "jpeg-compression", failNative: true });
   assert.equal(result.type, "result");
   assert.equal(result.metrics.dct.blocks_analyzed, 150 * 113);
-  assert.equal(result.metrics.fft.reason, "FFT canvas unavailable");
+  assert.equal(result.metrics.fft, undefined);
   assert.equal(result.metrics.bag.reason, "Native JPEG decode unavailable");
   assert.equal(result.metrics.ghost.reason, result.metrics.bag.reason);
+});
+
+test("frequency views locate the scale and direction of a known grating", async () => {
+  const grating = image(1024, 512, x => 128 + 90 * Math.cos(2 * Math.PI * x / 8));
+  const { views } = await generate2DFftSpectrum(grating, true);
+  assert.equal(views.radial.metrics.peak_frequency_cycles_per_pixel, 0.125);
+  assert.ok(views.directional.metrics.peak_direction_degrees < 5 ||
+    views.directional.metrics.peak_direction_degrees > 175);
+  assert.equal(views.local.metrics.tiles_shown, 2);
+  assert.ok(Object.values(views).every(view => view.blob.type === "image/png"));
 });
 
 test("PCA explains common grayscale variation in the first color component", async () => {

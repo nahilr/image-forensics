@@ -1,5 +1,5 @@
 import { AnalysisQueue, analysisSlots } from "./analysis-queue.js";
-import { statisticalOutputs } from "./statistical-outputs.js";
+import { jpegOutputs, statisticalOutputs } from "./statistical-outputs.js";
 import { setToolBusy, syncTabBusy } from "./tool-activity.js";
 import {initSteg, selectStegTarget} from "./steg-view.js";
 import { cloneSettings } from "./clone-settings.js";
@@ -142,7 +142,8 @@ function initOutputInfo() {
     '#keypoint-main-title': 'Scans for cloned regions via exact 8×8 rolling hashes, 4×4 block signatures, displacement vector lines, and ORB affine RANSAC matching. Colored regions and lines highlight repeated patches, though windows, bricks, tiles, foliage, water ripples, and fences legitimately repeat.',
     '#tab-prnu .workspace-heading': 'Compares high-pass residuals against selected reference images. Colored tiles show correlation, not a verified camera fingerprint or proof of manipulation.',
     '#tab-shadow .workspace-heading': 'Estimates sun position from recorded coordinates and time and proposes image-space shadow vectors. Camera direction and scene geometry are unknown.',
-    '#tab-statistical .workspace-heading': 'Inspect periodic patterns with 2D FFT and JPEG compression with the block grid, DCT energy, and ghost sweep.',
+    '#tab-statistical .workspace-heading': 'Inspect periodic patterns and their scale, direction, and location.',
+    '#tab-jpeg-compression .workspace-heading': 'Inspect JPEG block alignment, coefficient energy, and recompression minima.',
     '#tab-export .workspace-heading': 'Packages the selected case findings, limitations and available evidence. A report records measurements; it does not establish authenticity.',
   };
   for (const [selector, explanation] of Object.entries(explanations)) {
@@ -473,6 +474,7 @@ const MODULE_TAB_MAP = {
   metadata: "tab-metadata",
   ela: "tab-ela",
   statistical: "tab-statistical",
+  "jpeg-compression": "tab-jpeg-compression",
   keypoint: "tab-keypoint",
   shadow: "tab-shadow",
 };
@@ -2192,7 +2194,7 @@ function queueAnalysis(job, keys) {
   // Show queued tabs even when memory limits delay the start of their worker.
   for (const key of job.pending) {
     if (job.drafts.has(key) || !plannedOutputs(key).length) continue;
-    job.drafts.set(key, { key, evidence_files: [], skipGhost: key === "statistical" && job.skipGhost });
+    job.drafts.set(key, { key, evidence_files: [], skipGhost: key === "jpeg-compression" && job.skipGhost });
     renderDeepDiveModules(state.analysisResults?.analyses, key);
   }
 }
@@ -2216,7 +2218,7 @@ function executeAnalysis(keys, { skipGhost = false } = {}) {
   const job = new AnalysisQueue(slots, run, settle);
   // Only tool views consume drafts. Reports and triage use settled results.
   const drafts = job.drafts = new Map();
-  job.skipGhost = skipGhost && keys.includes("statistical");
+  job.skipGhost = skipGhost && keys.includes("jpeg-compression");
   let sweep = null;
   state.analysisJob = job;
   queueAnalysis(job, keys);
@@ -2234,8 +2236,8 @@ function executeAnalysis(keys, { skipGhost = false } = {}) {
 
   async function run(key, signal) {
     const outputs = plannedOutputs(key);
-    const skipGhostForRun = key === "statistical" && job.skipGhost;
-    if (key === "statistical") job.skipGhost = false;
+    const skipGhostForRun = key === "jpeg-compression" && job.skipGhost;
+    if (key === "jpeg-compression") job.skipGhost = false;
     if (outputs.length) drafts.set(key, { key, evidence_files: [], skipGhost: skipGhostForRun });
     const sections = key === "metadata" && outputs.length
       ? ["meta-tab-structure", ...outputs.map(file => `output-metadata-${file.name}`)] : [];
@@ -2247,7 +2249,7 @@ function executeAnalysis(keys, { skipGhost = false } = {}) {
       : key === "keypoint-pairwise" ? state.sessionImages.filter(item => item.id === state.keypointReferenceId)
       : [];
     const settings = key === "keypoint" ? readSpatialOptions()
-      : key === "statistical" ? { skipGhost: skipGhostForRun } : undefined;
+      : key === "jpeg-compression" ? { skipGhost: skipGhostForRun } : undefined;
     const result = await analyzeModule(key, image, references, signal, settings, (name, partial) => {
       if (signal.aborted || state.analysisJob !== job) return;
       if (partial) drafts.set(key, { ...partial, skipGhost: skipGhostForRun });
@@ -2272,7 +2274,7 @@ function executeAnalysis(keys, { skipGhost = false } = {}) {
     if (state.analysisJob !== job) return;
     setToolBusy(key, false);
     drafts.delete(key);
-    if (key === "statistical") sweep = null;
+    if (key === "jpeg-compression") sweep = null;
     if (restarting) return;
     if (error) {
       releaseEvidence(results[key]);
@@ -2310,9 +2312,9 @@ const reviewFlagSubtabs = new Map([
   ["trailing_data", "meta-tab-summary"],
   ["metadata_provenance", "meta-tab-tags"],
   ["thumbnail_difference", "meta-tab-structure"],
-  ["grid_variation", `output-statistical-${statisticalOutputs.bag.name}`],
-  ["double_jpeg_periodicity", `output-statistical-${statisticalOutputs.dct.name}`],
-  ["recompression_cluster", `output-statistical-${statisticalOutputs.ghost.name}`],
+  ["grid_variation", `output-jpeg-compression-${jpegOutputs.bag.name}`],
+  ["double_jpeg_periodicity", `output-jpeg-compression-${jpegOutputs.dct.name}`],
+  ["recompression_cluster", `output-jpeg-compression-${jpegOutputs.ghost.name}`],
   ["repeated_regions", "output-keypoint-spatial_copy_move_candidates.png"],
   ["repeated_features", "output-keypoint-repeated_region_feature_matches.png"],
 ]);
@@ -2364,6 +2366,7 @@ const evidenceDisplays = {
   prnu: { id: "prnu-evidence-gallery", tool: "prnu", outputMount: "outputs-prnu", switcherId: "prnu-output-switcher" },
   shadow: { id: "shadow-evidence-gallery", tool: "shadow", outputMount: "outputs-shadow", switcherId: "shadow-output-switcher" },
   statistical: { id: "statistical-evidence-gallery", tool: "statistical", outputMount: "outputs-statistical", switcherId: "statistical-output-switcher" },
+  "jpeg-compression": { id: "jpeg-compression-evidence-gallery", tool: "jpeg-compression", outputMount: "outputs-jpeg-compression", switcherId: "jpeg-compression-output-switcher" },
 };
 
 function outputItemKey(file) {
@@ -2372,6 +2375,7 @@ function outputItemKey(file) {
 
 function plannedOutputs(key) {
   if (key === "statistical") return Object.values(statisticalOutputs);
+  if (key === "jpeg-compression") return Object.values(jpegOutputs);
   if (key === "metadata" && state.currentImage?.inspection?.thumbnailBlob) return [
     { name: "thumbnail_vs_primary.png", category: "Metadata comparison" },
   ];
@@ -2399,10 +2403,10 @@ function buildOutputTabs(groups, tool = "") {
   const flatFiles = groups.flatMap(({ category, files }) => files.map((file) => ({ category, file })));
   const draft = state.analysisJob?.drafts.get(tool);
   const planned = plannedOutputs(tool);
-  if (planned.length && (draft || flatFiles.length || tool === "statistical" && state.currentImage)) {
+  if (planned.length && (draft || flatFiles.length || ["statistical", "jpeg-compression"].includes(tool) && state.currentImage)) {
     const tabs = planned.map(spec => {
       const file = flatFiles.find(item => item.file.name === spec.name)?.file;
-      const onDemand = spec === statisticalOutputs.ghost && !file
+      const onDemand = spec === jpegOutputs.ghost && !file
         && (!draft || draft.skipGhost) && state.currentImage?.inspection?.metadata?.format === "JPEG";
       return {
         id: tool === "keypoint" ? spec.category : spec.name,
@@ -2496,13 +2500,18 @@ const metricIgnoreKeys = new Set([
 ]);
 
 const statisticalDockConfigs = {
-  [statisticalOutputs.bag.name]: {
+  ...Object.fromEntries(["radial", "directional", "local"].map(stage => [
+    statisticalOutputs[stage].name,
+    { description: statisticalOutputs[stage].description, metrics: (m) => ({ [stage]: m[stage] }),
+      findMatch: /^Analyzed/, obsIds: new Set() },
+  ])),
+  [jpegOutputs.bag.name]: {
     description: "Measures how consistently JPEG block boundaries align to the same 8×8 grid.",
     metrics: (m) => ({ bag: m.bag }),
     findMatch: /block grid|grid phase|dominant 8×8 phase/i,
     obsIds: new Set(["grid_variation"]),
   },
-  [statisticalOutputs.dct.name]: {
+  [jpegOutputs.dct.name]: {
     description: "Maps DCT coefficient energy and checks stored AC coefficients for periodicity.",
     metrics: (m) => ({
       dct: m.dct ? {
@@ -2521,7 +2530,7 @@ const statisticalDockConfigs = {
     findMatch: /JPEG ghost sweep|recompression sweep|recompression minimum|quantization tables estimate/i,
     obsIds: new Set(["recompression_cluster"]),
   },
-  "Frequency Analysis": {
+  [statisticalOutputs.fft.name]: {
     description: "Computes a centered 512×512 2D Fourier magnitude spectrum to inspect periodic patterns or resampling peaks.",
     metrics: (m) => ({
       analyzed_width: m.analyzed_width,
@@ -2541,7 +2550,7 @@ function scopeToolEntryForTab(tool, key, entry, activeTab) {
     ? (entry.evidence_files || []).filter((file) => outputItemKey(file) === activeTab.fileName)
     : (entry.evidence_files || []);
 
-  if (tool === "statistical") {
+  if (tool === "statistical" || tool === "jpeg-compression") {
     const scopeKey = activeTab?.category;
     const config = statisticalDockConfigs[activeTab?.fileName] ?? statisticalDockConfigs[scopeKey];
     if (!config) return entry;
@@ -2573,13 +2582,13 @@ function scopeToolEntryForTab(tool, key, entry, activeTab) {
 }
 
 function syncToolDockContext(tool, key, activeTab) {
-  if (tool === "statistical") {
+  if (tool === "statistical" || tool === "jpeg-compression") {
     const scopeKey = activeTab?.category;
-    const statAbout = document.getElementById("statistical-description");
+    const statAbout = document.getElementById(`${tool}-description`);
     if (statAbout) {
       statAbout.textContent = statisticalDockConfigs[activeTab?.fileName]?.description
         ?? statisticalDockConfigs[scopeKey]?.description
-        ?? "Inspect frequency patterns and JPEG compression.";
+        ?? (tool === "statistical" ? "Inspect spatial frequencies." : "Inspect JPEG compression artifacts.");
     }
   } else if (tool === "keypoint" && key === "keypoint") {
     const isRegions = activeTab?.id === "Feature matching";
@@ -2658,9 +2667,9 @@ function renderDeepDiveModules(analyses, onlyTool) {
       const busy = document.getElementById(`output-${key}-${activeTab.fileName}`)?.ariaBusy === "true";
       message.textContent = activeTab.pending
         ? (busy ? `Processing ${activeTab.label}…` : `Waiting to process ${activeTab.label}…`)
-        : activeTab.onDemand ? "Select Run full frequency and JPEG checks to start the JPEG ghost sweep."
+        : activeTab.onDemand ? "Select Run full JPEG checks to start the JPEG ghost sweep."
         : entry?.status === "error" ? entry.findings[0]
-        : !entry && key === "statistical" ? "Waiting for statistical checks."
+        : !entry && (key === "statistical" || key === "jpeg-compression") ? "Waiting for analysis."
         : key === "keypoint" && activeTab.category === "Feature matching"
           ? entry?.findings?.find(text => /No candidate region|ORB region check/.test(text)) || "No feature match image was produced."
           : "No output was produced for this image.";
@@ -3665,6 +3674,7 @@ function renderExecutiveTriage(triage) {
     [moduleLabels.metadata]: { tab: "tab-metadata" },
     [moduleLabels.ela]: { tab: "tab-ela" },
     [moduleLabels.statistical]: { tab: "tab-statistical" },
+    [moduleLabels["jpeg-compression"]]: { tab: "tab-jpeg-compression" },
     [moduleLabels.keypoint]: { tab: "tab-keypoint", mode: "copy-move" },
     [moduleLabels["keypoint-pairwise"]]: { tab: "tab-keypoint", mode: "pairwise" },
     [moduleLabels.prnu]: { tab: "tab-prnu" },

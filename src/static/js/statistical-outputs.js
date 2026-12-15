@@ -5,6 +5,24 @@ export const statisticalOutputs = {
     category: "Frequency Analysis", kind: "spectrum", comparable: false,
     description: "Combined frequency spectrum from source-resolution tiles. Periodic peaks mark structure in the scene and are not by themselves evidence of manipulation.",
   },
+  radial: {
+    name: "browser_radial_power.png", label: "Radial power",
+    category: "Frequency Analysis", kind: "spectrum", comparable: false,
+    description: "Mean power by distance from zero frequency, up to 0.5 cycles/pixel. DC is excluded. Higher frequencies represent finer detail. Power is relative to the strongest bin.",
+  },
+  directional: {
+    name: "browser_directional_power.png", label: "Directional power",
+    category: "Frequency Analysis", kind: "spectrum", comparable: false,
+    description: "Mean power in 5° bins within the same frequency disk. Angles describe the direction of intensity change clockwise from horizontal, perpendicular to visible stripes. Power is relative to the strongest bin.",
+  },
+  local: {
+    name: "browser_local_spectra.png", label: "Local spectra",
+    category: "Frequency Analysis", kind: "spectrum", comparable: false,
+    description: "Spectra for up to 16 tiles sampled across the source image. Each panel labels its top-left pixel and uses the same power scale.",
+  },
+};
+
+export const jpegOutputs = {
   bag: {
     name: "browser_block_grid_map.png", label: "JPEG 8×8 Block Grid",
     category: "Compression Grid", kind: "map",

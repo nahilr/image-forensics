@@ -1,10 +1,11 @@
-export const automaticKeys = ["metadata", "ela", "statistical", "keypoint", "shadow"];
-export const suiteKeys = ["metadata", "ela", "statistical", "keypoint", "shadow"];
+export const automaticKeys = ["metadata", "ela", "statistical", "jpeg-compression", "keypoint", "shadow"];
+export const suiteKeys = ["metadata", "ela", "statistical", "jpeg-compression", "keypoint", "shadow"];
 
 export const moduleLabels = {
   metadata: "Exif & metadata",
   ela: "Error level analysis",
-  statistical: "Frequency & JPEG analysis",
+  statistical: "Frequency analysis",
+  "jpeg-compression": "JPEG compression analysis",
   keypoint: "Spatial copy-move",
   "keypoint-pairwise": "Pairwise ORB matching",
   prnu: "Reference residuals",
@@ -355,7 +356,7 @@ async function inspectMetadata(result, image, signal) {
 
 function describeStatistics(result, output) {
   const m = output.metrics;
-  result.findings.push(
+  if (m.entropy_bits) result.findings.push(
     `Analyzed ${m.analyzed_width} × ${m.analyzed_height} pixels.`,
     `Luminance entropy: ${m.entropy_bits.luminance.toFixed(3)} bits. Mean neighbor difference: ${m.mean_neighbor_difference.toFixed(3)}.`
   );
@@ -434,7 +435,7 @@ function describeWorkerResult(result, output) {
       m.resampled ? `Recompression used a downscaled ${m.analyzed_width} × ${m.analyzed_height} px image.` : "Recompression used the decoded image dimensions."
     );
     result.limitations.push("The browser encoder and image detail affect pixel differences. A non-JPEG source is measured after conversion to JPEG.");
-  } else if (result.key === "statistical") {
+  } else if (["statistical", "jpeg-compression"].includes(result.key)) {
     describeStatistics(result, output);
   } else if (result.key === "keypoint") {
     if (m.quantized_preview) {

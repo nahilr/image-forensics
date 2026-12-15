@@ -41,9 +41,9 @@ test("held statistics cannot block later checks or manual reruns", async () => {
 test("one-slot scheduling completes the other checks before the expensive sweep", async () => {
   const seen = [];
   const queue = new AnalysisQueue(1, async key => seen.push(key), () => {});
-  queue.enqueue(["statistical", "keypoint", "shadow"]);
+  queue.enqueue(["jpeg-compression", "statistical", "keypoint", "shadow"]);
   await turn();
-  assert.deepEqual(seen, ["keypoint", "shadow", "statistical"]);
+  assert.deepEqual(seen, ["statistical", "keypoint", "shadow", "jpeg-compression"]);
 });
 
 test("restarting copy-move leaves other workers alive and target changes abort the queue", async () => {

@@ -134,6 +134,9 @@ The engine uses the full decoded dimensions. For JPEG and 8-bit truecolour PNG i
 - Magnitude is `log1p(hypot(re, im))`, shifted so the centre is zero frequency. Display range maps the 1st–99.9th percentile to 0–255 with a blue→green→white ramp and adds centre lines and radii.
 - **Local peaks:** counts maxima on one half-plane, excluding zero frequency. Reports the strongest peak’s excess over the mean at its radius.
 
+- Radial power averages non-DC squared FFT magnitudes by radius up to 0.5 cycles/pixel. Directional power averages the same samples in 5° bins. Directions indicate intensity change, perpendicular to stripe orientation. Both plots use decibels relative to their strongest bin.
+- Local spectra show up to 4 × 4 source-resolution tiles sampled across the image, with labeled tile origins and a common decibel scale. Each displayed spectrum cell retains the strongest bin it covers.
+
 ### 4.3 PCA color decomposition
 
 - Builds the 3×3 RGB covariance matrix from mean-centred channels.
@@ -226,10 +229,13 @@ Portable HTML additionally renders report-only PC3, baseline ELA, thumbnail RGB 
 | File | Tool | Content |
 | --- | --- | --- |
 | `thumbnail_vs_primary.png` | Metadata | Embedded thumbnail beside the decoded primary image. |
-| `browser_2d_fft_spectrum.png` | Frequency & JPEG analysis | Shifted log-magnitude spectrum. |
-| `browser_block_grid_map.png` | Frequency & JPEG analysis | Per-tile phase agreement overlay. |
-| `browser_dct_energy_map.png` | Frequency & JPEG analysis | 8×8 DCT AC coefficient energy heatmap. |
-| `browser_jpeg_ghost_map.png` | Frequency & JPEG analysis | Largest lower-quality ghost cluster. |
+| `browser_2d_fft_spectrum.png` | Frequency analysis | Shifted log-magnitude spectrum. |
+| `browser_radial_power.png` | Frequency analysis | Mean power by spatial frequency. |
+| `browser_directional_power.png` | Frequency analysis | Mean power by orientation of intensity change. |
+| `browser_local_spectra.png` | Frequency analysis | Sampled tile spectra with labeled origins and a shared scale. |
+| `browser_block_grid_map.png` | JPEG compression analysis | Per-tile phase agreement overlay. |
+| `browser_dct_energy_map.png` | JPEG compression analysis | 8×8 DCT AC coefficient energy heatmap. |
+| `browser_jpeg_ghost_map.png` | JPEG compression analysis | Largest lower-quality ghost cluster. |
 | `spatial_copy_move_candidates.png` | Copy-move | Cluster overlay. |
 | `repeated_region_feature_matches.png` | Copy-move ORB | ORB affine inliers. |
 | `pairwise_orb_matches.png` | Pairwise | Side-by-side correspondences. |

@@ -18,17 +18,17 @@ try {
       await page.addInitScript(() => {
         Object.defineProperty(navigator, "hardwareConcurrency", { value: 4 });
         Object.defineProperty(navigator, "deviceMemory", { value: 8 });
-        // Observe basic statistics and hold only the request that includes the sweep.
+        // Observe the initial JPEG checks and hold only the request that includes the sweep.
         window.requestedChecks = [];
-        window.basicStatisticsRequests = 0;
+        window.basicJpegRequests = 0;
         const send = Worker.prototype.postMessage;
         Worker.prototype.postMessage = function (message, ...rest) {
-          if (message.key === "statistical" && message.options?.skipGhost) {
-            window.basicStatisticsRequests++;
+          if (message.key === "jpeg-compression" && message.options?.skipGhost) {
+            window.basicJpegRequests++;
           } else if (message.key) {
             window.requestedChecks.push(message.key);
           }
-          if (message.key === "statistical" && !message.options?.skipGhost && !window.resumeSweep) {
+          if (message.key === "jpeg-compression" && !message.options?.skipGhost && !window.resumeSweep) {
             window.resumeSweep = () => send.call(this, message, ...rest);
             return;
           }
@@ -70,10 +70,10 @@ try {
       assert.equal(await sources.getByRole("region", { name: "EXIF GPS tags", exact: true }).count(), 0);
       await search.fill("");
       const heavyChecks = () => page.evaluate(() => window.requestedChecks.filter(
-        key => ["statistical", "keypoint", "keypoint-regions"].includes(key),
+        key => ["jpeg-compression", "keypoint", "keypoint-regions"].includes(key),
       ));
       assert.deepEqual(await heavyChecks(), ["keypoint", "keypoint-regions"]);
-      assert.equal(await page.evaluate(() => window.basicStatisticsRequests), 1);
+      assert.equal(await page.evaluate(() => window.basicJpegRequests), 1);
       await page.locator('[data-target="tab-export"]').click();
       const downloadReady = page.waitForEvent("download");
       await page.locator("#btn-download-portable").click();
@@ -116,24 +116,30 @@ try {
       assert.equal(await page.getByRole("tab", { name: "Interactive PCA", exact: true }).count(), 0);
       await page.getByRole("tab", { name: "Frequency (2D FFT)", exact: true }).click();
       await page.locator("#statistical-evidence-gallery img").first().waitFor();
+      for (const name of ["Radial power", "Directional power", "Local spectra"]) {
+        await page.getByRole("tab", { name, exact: true }).click();
+        await wait(() => document.querySelector("#statistical-evidence-gallery img")?.naturalWidth > 0);
+      }
+      assert.equal(await page.getByRole("tab", { name: "JPEG ghost sweep", exact: true }).count(), 0);
+      await page.locator("#nav-tab-jpeg-compression").click();
       await page.getByRole("tab", { name: "JPEG ghost sweep", exact: true }).click();
-      assert.match(await page.locator("#statistical-evidence-gallery").textContent(), /Run full frequency and JPEG checks/);
-      assert.ok(!(await heavyChecks()).includes("statistical"));
-      await page.locator('[data-run-module="statistical"]').click();
+      assert.match(await page.locator("#jpeg-compression-evidence-gallery").textContent(), /Run full JPEG checks/);
+      assert.ok(!(await heavyChecks()).includes("jpeg-compression"));
+      await page.locator('[data-run-module="jpeg-compression"]').click();
       await wait(() => Boolean(window.resumeSweep));
       await page.locator("#nav-tab-case").click();
-      const statisticsLabel = await page.locator("#nav-tab-statistical .nav-tab-label").textContent();
-      const statisticsRow = page.locator("#case-module-matrix .module-matrix-row").filter({ hasText: statisticsLabel });
-      await statisticsRow.focus();
+      const jpegLabel = await page.locator("#nav-tab-jpeg-compression .nav-tab-label").textContent();
+      const jpegRow = page.locator("#case-module-matrix .module-matrix-row").filter({ hasText: jpegLabel });
+      await jpegRow.focus();
       assert.equal(await page.locator('[data-run-module="shadow"]').isEnabled(), true);
       await page.locator('[data-run-module="shadow"]').evaluate(button => button.click());
       await wait(() => !document.querySelector('[data-run-module="shadow"]').disabled);
       await page.evaluate(() => window.resumeSweep());
       await wait(() => document.querySelector("#ribbon-progress-container").title.startsWith("JPEG sweep"));
       await wait(() => !document.querySelector("#btn-run-all").disabled);
-      assert.equal(await statisticsRow.evaluate(row => document.activeElement === row), true);
-      await statisticsRow.press("Enter");
-      assert.equal(await page.locator("#tab-statistical").isVisible(), true);
+      assert.equal(await jpegRow.evaluate(row => document.activeElement === row), true);
+      await jpegRow.press("Enter");
+      assert.equal(await page.locator("#tab-jpeg-compression").isVisible(), true);
       assert.equal(await page.locator("#center-stage").evaluate(stage => document.activeElement === stage), true);
       await page.locator("#nav-tab-pca").click();
       await wait(() => document.querySelector("#pca-preview-image").complete
@@ -167,7 +173,7 @@ try {
       assert.deepEqual(errors, []);
       const finalRows = await page.locator("#case-module-matrix .module-matrix-row").allTextContents();
       assert.ok(!finalRows.some(row => row.includes("Failed")), finalRows.map(row => row.trim()).join("\n"));
-      console.log(engine, "automatic copy-move and PCA, manual JPEG sweep, and independent completion passed");
+      console.log(engine, "frequency views, separate JPEG sweep, automatic copy-move and PCA passed");
     } finally {
       await browser.close();
     }

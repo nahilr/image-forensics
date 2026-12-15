@@ -9,7 +9,8 @@ A privacy-first, browser-only workspace for inspecting images and recording what
 | Case workspace | Add a target, comparison images, and noise references; keep the case in IndexedDB; collect review flags; export Markdown, JSON, or a portable HTML report with the original image and available evidence. |
 | File inspection | Signature-based format detection, JPEG/PNG/WebP structure parsing, JPEG stream parameters & service heuristics, EXIF/XMP/IPTC metadata, embedded thumbnail comparison (blend, split wipe, 6× diff), progressive JPEG & WebP hidden-pixel inspection, ICC profile header & LittleCMS comparison, searchable printable strings, MD5/SHA-1/SHA-256 digests, and local C2PA claim reading. |
 | Pixel tools | Forensic magnifier with pixel readout, level sweep, luminance gradient, multi-mode noise residual (median, Laplacian, local variance, Y/Cb/Cr/R/G/B isolation), error level analysis with JPEG Ghost heatmap & Q15–100 quality curve. |
-| Frequency & JPEG analysis | 2D FFT spectrum, JPEG 8×8 block-artifact grid, 8×8 DCT AC energy and double-JPEG periodicity scan, and JPEG ghost sweep. |
+| Frequency analysis | 2D FFT spectrum, radial and directional power, and local tile spectra. |
+| JPEG compression analysis | JPEG 8×8 block-artifact grid, 8×8 DCT AC energy and double-JPEG periodicity scan, and JPEG ghost sweep. |
 | Interactive PCA | Color decomposition with adjustable components, enhancement, and comparison. |
 | [Steganography](docs/steganography.md) | Original-byte inspection, entropy, signatures, PNG and BMP bit planes, RS and sample pair estimates, JPEG AC distributions, supplied-passphrase Steghide extraction and hashed downloads. |
 | Matching | Spatial copy-move candidates with sensitivity presets & displacement vectors, ORB feature matching and affine checks, pairwise ORB matching with RANSAC homography. |

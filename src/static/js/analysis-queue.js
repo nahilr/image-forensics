@@ -56,7 +56,7 @@ export class AnalysisQueue {
       // On memory-constrained devices, do the long sweep last. With spare
       // capacity start it early and let other slots drain the remaining work.
       const key = this.limit === 1
-        ? [...this.pending].find(k => k !== "statistical") ?? "statistical"
+        ? [...this.pending].find(k => k !== "jpeg-compression") ?? "jpeg-compression"
         : this.pending.values().next().value;
       this.pending.delete(key);
       const controller = new AbortController();

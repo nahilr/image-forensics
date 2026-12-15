@@ -31,9 +31,9 @@ function startAnalysis(t) {
 
 test("statistics exposes completed evidence before the next stage and retains its URL", async t => {
   const { updates, done, send, file, metrics } = startAnalysis(t);
-  send({ type: "progress", output: statisticalOutputs.bag.name });
+  send({ type: "progress", output: statisticalOutputs.radial.name });
   assert.equal(updates[0].name, file.name);
-  assert.equal(updates[2].name, statisticalOutputs.bag.name);
+  assert.equal(updates[2].name, statisticalOutputs.radial.name);
   const partial = updates[1].partial;
   assert.equal(partial.metrics.fft.spike_count, 2);
   const url = partial.evidence_files[0].url;
