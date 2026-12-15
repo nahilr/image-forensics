@@ -773,7 +773,7 @@ async function renderLocalSpectra(samples, columns, cropW, cropH) {
   };
 }
 
-async function generate2DFftSpectrum(image, includeViews = false, windowType = "hann") {
+async function generate2DFftSpectrum(image, includeViews = false, windowType = "hann", selectedStage) {
   const N = FFT_N;
   const halfN = FFT_HALF;
   const { width, height } = image;
@@ -794,11 +794,35 @@ async function generate2DFftSpectrum(image, includeViews = false, windowType = "
       const y = Math.min(row * N, height - cropH);
       fftTile(image, x, y, cropW, cropH, re, im, windowType);
       for (let i = 0; i < power.length; i++) power[i] += re[i] ** 2 + im[i] ** 2;
-      if (includeViews && sampleRows.has(row) && sampleColumns.has(col)) {
+      if (includeViews && (!selectedStage || selectedStage === "fft" || selectedStage === "local") &&
+          sampleRows.has(row) && sampleColumns.has(col)) {
         samples.push({ x, y, power: sampleLocalPower(re, im) });
       }
     }
   }
+  async function renderViews(stage) {
+    const profiles = stage === "local" ? null : frequencyPowerProfiles(power, tiles);
+    const renderers = {
+      radial: () => renderPowerProfile(profiles.radial, {
+        title: "Radial power", axis: "Spatial frequency (cycles/pixel)",
+        ticks: [0, 0.125, 0.25, 0.375, 0.5], unit: "",
+        position: i => (i + 1) / FFT_HALF, peakMetric: "peak_frequency_cycles_per_pixel", axisMaximum: 0.5,
+      }),
+      directional: () => renderPowerProfile(profiles.directional, {
+        title: "Directional power", axis: "Direction of intensity change",
+        ticks: [0, 45, 90, 135, 180], unit: "°",
+        position: i => (i + 0.5) / profiles.directional.length, peakMetric: "peak_direction_degrees", axisMaximum: 180,
+      }),
+      local: () => renderLocalSpectra(samples, sampleColumns.size, cropW, cropH),
+    };
+    if (stage) return renderers[stage]();
+    const entries = await Promise.all(Object.entries(renderers).map(async ([name, render]) =>
+      [name, await render().catch(unavailableFromError)]));
+    return Object.fromEntries(entries);
+  }
+
+  if (selectedStage && selectedStage !== "fft") return renderViews(selectedStage);
+
   const total = N * N;
   const shiftedMag = new Float32Array(total);
   const magList = new Float32Array(total);
@@ -905,21 +929,7 @@ async function generate2DFftSpectrum(image, includeViews = false, windowType = "
       const strongest = samples.reduce((best, sample) => sample.power[index] > best.power[index] ? sample : best);
       return { x, y, excess, tile: [strongest.x, strongest.y] };
     });
-    const profiles = frequencyPowerProfiles(power, tiles);
-    const [radial, directional, local] = await Promise.all([
-      renderPowerProfile(profiles.radial, {
-        title: "Radial power", axis: "Spatial frequency (cycles/pixel)",
-        ticks: [0, 0.125, 0.25, 0.375, 0.5], unit: "",
-        position: i => (i + 1) / FFT_HALF, peakMetric: "peak_frequency_cycles_per_pixel", axisMaximum: 0.5,
-      }).catch(unavailableFromError),
-      renderPowerProfile(profiles.directional, {
-        title: "Directional power", axis: "Direction of intensity change",
-        ticks: [0, 45, 90, 135, 180], unit: "°",
-        position: i => (i + 0.5) / profiles.directional.length, peakMetric: "peak_direction_degrees", axisMaximum: 180,
-      }).catch(unavailableFromError),
-      renderLocalSpectra(samples, sampleColumns.size, cropW, cropH).catch(unavailableFromError),
-    ]);
-    result.views = { radial, directional, local };
+    if (!selectedStage) result.views = await renderViews();
   }
   return result;
 }
@@ -2109,42 +2119,49 @@ self.addEventListener("message", async (event) => {
         self.postMessage({ id, type: "progress", file, metrics });
       };
 
+      const selectedStage = Object.keys(specs).find(stage => specs[stage].name === options?.outputName);
+      const runs = stage => !selectedStage || selectedStage === stage;
+
       if (key === "statistical") {
         const image = await loadPixels(file);
-        Object.assign(metrics, statistics(image), { resampled: false });
-        startOutput("fft");
+        if (!selectedStage) Object.assign(metrics, statistics(image), { resampled: false });
+        startOutput(selectedStage ?? "fft");
         const windowType = ["hamming", "none"].includes(options?.fftWindow) ? options.fftWindow : "hann";
-        const spectrum = await generate2DFftSpectrum(image, true, windowType).catch(unavailableFromError);
-        finishOutput("fft", spectrum);
-        for (const stage of ["radial", "directional", "local"]) {
-          startOutput(stage);
-          finishOutput(stage, spectrum.views?.[stage] ?? unavailable("The Fourier transform is unavailable."));
-        }
-        metrics.pca = pcaMetrics(solvePcaStats(image.data, image.width * image.height));
+        const spectrum = await generate2DFftSpectrum(image, true, windowType, selectedStage).catch(unavailableFromError);
+        finishOutput(selectedStage ?? "fft", spectrum);
+        if (!selectedStage) {
+          for (const stage of ["radial", "directional", "local"]) {
+            startOutput(stage);
+            finishOutput(stage, spectrum.views?.[stage] ?? unavailable("The Fourier transform is unavailable."));
+          }
+          metrics.pca = pcaMetrics(solvePcaStats(image.data, image.width * image.height));
 
-        try {
-          const truecolorPng = metadata.format === "PNG" && await pngHasSupportedBitDepth(file);
-          const storedPng = truecolorPng ? await readHiddenPng(file, { storedSamples: true }) : null;
-          const lsbSample = storedPng ? nativeSampleMetrics({ ...storedPng, sourceWidth: storedPng.width, sourceHeight: storedPng.height }, metadata) : {};
-          const lsb = storedPng ? generateLsbStego(storedPng) : unavailable("LSB statistics require an 8-bit truecolor PNG.");
-          metrics.lsb = { ...lsbSample, ...lsb.metrics };
-        } catch (error) {
-          metrics.lsb = unavailableFromError(error).metrics;
+          try {
+            const truecolorPng = metadata.format === "PNG" && await pngHasSupportedBitDepth(file);
+            const storedPng = truecolorPng ? await readHiddenPng(file, { storedSamples: true }) : null;
+            const lsbSample = storedPng ? nativeSampleMetrics({ ...storedPng, sourceWidth: storedPng.width, sourceHeight: storedPng.height }, metadata) : {};
+            const lsb = storedPng ? generateLsbStego(storedPng) : unavailable("LSB statistics require an 8-bit truecolor PNG.");
+            metrics.lsb = { ...lsbSample, ...lsb.metrics };
+          } catch (error) {
+            metrics.lsb = unavailableFromError(error).metrics;
+          }
         }
       } else {
         const jpeg = metadata.format === "JPEG";
-        if (jpeg) startOutput("bag");
+        if (jpeg) startOutput(selectedStage ?? "bag");
         const jpegBytes = jpeg ? file.arrayBuffer().then(buffer => new Uint8Array(buffer)) : null;
         const { native, decodeFailure } = jpeg ? await jpegBytes
           .then(async bytes => ({ native: await loadPixels(jpegWithoutExif(bytes), true) }))
           .catch(error => ({ decodeFailure: unavailableFromError(error) })) : {};
         const sample = native ? nativeSampleMetrics(native, metadata) : {};
-        finishOutput("bag", native ? await generateBlockArtifactGrid(native).catch(unavailableFromError)
+        if (runs("bag")) finishOutput("bag", native ? await generateBlockArtifactGrid(native).catch(unavailableFromError)
           : decodeFailure ?? unavailable("JPEG block grid analysis requires a JPEG source."), sample);
-        if (jpeg) startOutput("dct");
-        finishOutput("dct", jpeg ? await jpegBytes.then(generateDctAnalysis).catch(unavailableFromError)
-          : unavailable("8×8 DCT periodicity analysis requires a JPEG source."), sample);
-        if (!options?.skipGhost || !jpeg) {
+        if (runs("dct")) {
+          if (jpeg) startOutput("dct");
+          finishOutput("dct", jpeg ? await jpegBytes.then(generateDctAnalysis).catch(unavailableFromError)
+            : unavailable("8×8 DCT periodicity analysis requires a JPEG source."), sample);
+        }
+        if (runs("ghost") && (!options?.skipGhost || !jpeg)) {
           if (jpeg) startOutput("ghost");
           let lastUpdate = 0;
           const reportSweep = (done, total) => {
@@ -2156,8 +2173,8 @@ self.addEventListener("message", async (event) => {
           const ghost = native ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, reportSweep, options?.ghostRange).catch(unavailableFromError)
             : decodeFailure ?? unavailable("JPEG ghost analysis requires a JPEG source.");
           finishOutput("ghost", ghost, sample);
-        } else {
-          metrics.ghost = { status: "not_run", reason: "Run full JPEG checks to include the JPEG ghost sweep." };
+        } else if (!selectedStage) {
+          metrics.ghost = { status: "not_run", reason: "The sweep starts when its subtab opens." };
         }
       }
       self.postMessage({ id, type: "result", metrics, evidence_files: files });

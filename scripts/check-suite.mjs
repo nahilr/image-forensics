@@ -21,8 +21,10 @@ try {
         // Observe the initial JPEG checks and hold only the request that includes the sweep.
         window.requestedChecks = [];
         window.basicJpegRequests = 0;
+        window.scopedOutputs = [];
         const send = Worker.prototype.postMessage;
         Worker.prototype.postMessage = function (message, ...rest) {
+          if (message.options?.outputName) window.scopedOutputs.push(message.options.outputName);
           if (message.key === "jpeg-compression" && message.options?.skipGhost) {
             window.basicJpegRequests++;
           } else if (message.key) {
@@ -84,28 +86,31 @@ try {
         assert.ok(exported.includes(`alt="${label}"`), `${label} must be embedded`);
       }
       await page.locator("#nav-tab-case").click();
-      const rows = await page.locator("#case-module-matrix .nav-tab-badge").allTextContents();
-      assert.equal(rows.filter(text => text === "On demand").length, 0);
-      assert.ok(!rows.some(text => ["Failed", "Pending"].includes(text)), rows.join(", "));
+      assert.equal(await page.locator("#case-module-matrix").count(), 0);
+      assert.equal(await page.locator(".target-hero-card #case-inventory-count").textContent(), "1 file in session");
       await page.locator('[data-target="tab-keypoint"][data-analysis-mode="pairwise"]').click();
       await page.setInputFiles("#compare-file-input", reference);
       const pairwise = page.locator('[data-run-module="keypoint-pairwise"]');
       await wait(() => !document.querySelector('[data-run-module="keypoint-pairwise"]').disabled);
-      assert.deepEqual(await heavyChecks(), ["keypoint", "keypoint-regions"]);
+      assert.deepEqual(await heavyChecks(), ["keypoint", "keypoint-regions", "keypoint"]);
       await pairwise.click();
       await wait(() => !document.querySelector('[data-run-module="keypoint-pairwise"]').disabled);
-      assert.deepEqual(await heavyChecks(), ["keypoint", "keypoint-regions", "keypoint"]);
+      assert.deepEqual(await heavyChecks(), ["keypoint", "keypoint-regions", "keypoint", "keypoint"]);
 
       await page.locator('[data-target="tab-keypoint"][data-analysis-mode="copy-move"]').click();
       await page.locator('#clone-settings [name="showMore"]').check();
-      assert.deepEqual(await heavyChecks(), ["keypoint", "keypoint-regions", "keypoint"]);
+      assert.deepEqual(await heavyChecks(), ["keypoint", "keypoint-regions", "keypoint", "keypoint"]);
       await page.locator('[data-run-module="keypoint"]').click();
       await wait(() => !document.querySelector('[data-run-module="keypoint"]').disabled);
-      assert.equal((await heavyChecks()).filter(key => key === "keypoint-regions").length, 2);
+      assert.equal((await heavyChecks()).filter(key => key === "keypoint-regions").length, 1);
+      assert.equal(await page.evaluate(() => window.scopedOutputs.at(-1)), "spatial_copy_move_candidates.png");
       await page.locator('[id="output-keypoint-repeated_region_feature_matches.png"]').click();
       const featureReport = await page.locator("#outputs-keypoint").innerText();
       assert.match(featureReport, /Overlapping pairs/);
       assert.match(featureReport, /Separate neighborhoods/i);
+      await page.locator('[data-run-module="keypoint"]').click();
+      await wait(() => !document.querySelector('[data-run-module="keypoint"]').disabled);
+      assert.equal((await heavyChecks()).filter(key => key === "keypoint-regions").length, 2);
 
       await wait(() => document.querySelector("#pca-preview-image").naturalWidth > 0);
       assert.equal(await page.evaluate(() => window.requestedChecks.filter(key => key === "pca-preview").length), 1);
@@ -122,30 +127,36 @@ try {
         await wait(() => document.querySelector("#statistical-evidence-gallery img")?.naturalWidth > 0);
         assert.equal(await page.locator("#fft-window-controls").isVisible(), false);
       }
+      await page.locator('[data-run-module="statistical"]').click();
+      await wait(() => !document.querySelector('[data-run-module="statistical"]').disabled);
+      assert.equal(await page.evaluate(() => window.scopedOutputs.at(-1)), "browser_local_spectra.png");
       assert.equal(await page.getByRole("tab", { name: "JPEG ghost sweep", exact: true }).count(), 0);
       await page.locator("#nav-tab-jpeg-compression").click();
       await page.getByRole("tab", { name: "DCT coefficient energy", exact: true }).click();
       assert.equal(await page.locator("#ghost-range-controls").isVisible(), false);
+      const dctPreview = await page.locator("#jpeg-compression-evidence-gallery img").getAttribute("src");
+      await page.evaluate(() => {
+        document.getElementById("ghost-quality-min").value = "15";
+        document.getElementById("ghost-quality-max").value = "30";
+      });
       await page.getByRole("tab", { name: "JPEG ghost sweep", exact: true }).click();
       assert.ok(await page.locator("#ghost-range-controls").isVisible());
-      assert.match(await page.locator("#jpeg-compression-evidence-gallery").textContent(), /Run full JPEG checks/);
-      assert.ok(!(await heavyChecks()).includes("jpeg-compression"));
-      await page.locator('[data-run-module="jpeg-compression"]').click();
+      const runJpeg = page.locator('[data-run-module="jpeg-compression"]');
       await wait(() => Boolean(window.resumeSweep));
+      assert.equal((await runJpeg.textContent()).trim(), "Running…");
+      assert.ok(await runJpeg.isDisabled());
+      assert.equal(await page.evaluate(() => window.scopedOutputs.at(-1)), "browser_jpeg_ghost_map.png");
       await page.locator("#nav-tab-case").click();
-      const jpegLabel = await page.locator("#nav-tab-jpeg-compression .nav-tab-label").textContent();
-      const jpegRow = page.locator("#case-module-matrix .module-matrix-row").filter({ hasText: jpegLabel });
-      await jpegRow.focus();
       assert.equal(await page.locator('[data-run-module="shadow"]').isEnabled(), true);
       await page.locator('[data-run-module="shadow"]').evaluate(button => button.click());
       await wait(() => !document.querySelector('[data-run-module="shadow"]').disabled);
       await page.evaluate(() => window.resumeSweep());
       await wait(() => document.querySelector("#ribbon-progress-container").title.startsWith("JPEG sweep"));
       await wait(() => !document.querySelector("#btn-run-all").disabled);
-      assert.equal(await jpegRow.evaluate(row => document.activeElement === row), true);
-      await jpegRow.press("Enter");
-      assert.equal(await page.locator("#tab-jpeg-compression").isVisible(), true);
-      assert.equal(await page.locator("#center-stage").evaluate(stage => document.activeElement === stage), true);
+      await page.locator("#nav-tab-jpeg-compression").click();
+      assert.equal((await runJpeg.textContent()).trim(), "Run analysis");
+      await page.getByRole("tab", { name: "DCT coefficient energy", exact: true }).click();
+      assert.equal(await page.locator("#jpeg-compression-evidence-gallery img").getAttribute("src"), dctPreview);
       const advancedCount = () => page.evaluate(() => window.requestedChecks.filter(key => key === "advanced-analysis").length);
       const runAdvanced = async (label, expected) => {
         const tab = page.getByRole("tab", { name: label, exact: true });
@@ -153,9 +164,6 @@ try {
         const before = await advancedCount();
         await tab.click();
         const pane = page.locator(".tab-content:visible .advanced-analysis-view");
-        assert.match(await pane.textContent(), /Select Run analysis to start/);
-        assert.equal(await advancedCount(), before);
-        await page.locator(".tab-content:visible .studio-header").getByRole("button", { name: "Run analysis", exact: true }).click();
         await pane.getByText(expected).first().waitFor();
         assert.equal(await advancedCount(), before + 1);
         assert.doesNotMatch(await tab.getAttribute("class"), /is-on-demand/);
@@ -218,9 +226,7 @@ try {
       const pngExport = await readFile(await (await pngDownloadReady).path(), "utf8");
       assert.ok(pngExport.includes('alt="RGB bit 0"'), "The PNG bit-plane preview must be embedded");
       assert.deepEqual(errors, []);
-      const finalRows = await page.locator("#case-module-matrix .module-matrix-row").allTextContents();
-      assert.ok(!finalRows.some(row => row.includes("Failed")), finalRows.map(row => row.trim()).join("\n"));
-      console.log(engine, "advanced views, on-demand gating, and automatic analysis passed");
+      console.log(engine, "automatic tab analysis, scoped reruns, and advanced views passed");
     } finally {
       await browser.close();
     }

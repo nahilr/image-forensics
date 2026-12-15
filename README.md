@@ -19,7 +19,7 @@ A privacy-first, browser-only workspace for inspecting images and recording what
 
 Every result is descriptive. The application reports measurements and candidate regions for manual review; it does not assign an authenticity score or verdict.
 
-Frequency analysis also includes a peak inspector and multiscale detail map. Open a dimmed subtab and select **Run analysis** to compare region spectra or scan for resampling periodicity. JPEG compression analysis includes quantization table comparison and three on-demand views for stored coefficient histograms, regional Ghost curves, and shifted-grid periodicity.
+Frequency analysis also includes a peak inspector and multiscale detail map. Region spectrum comparison and resampling periodicity start when their subtabs open. JPEG compression analysis includes quantization table comparison, stored coefficient histograms, regional Ghost curves, and shifted-grid periodicity. JPEG scans start when their subtabs open.
 
 ## Inspecting images
 

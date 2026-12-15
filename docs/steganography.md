@@ -1,6 +1,6 @@
 # Steganography inspection
 
-Open **File & structure → Steganography → Inspect original**. The scan is intentionally on demand. It runs on the target file in a separate, cancellable worker, independent of the statistical module's blue-channel pairs-of-values test. Changing targets cancels the worker and releases download URLs. Processing requires no remote service.
+Open **File & structure → Steganography**. The scan starts automatically. It runs on the target file in a separate, cancellable worker, independent of the statistical module's blue-channel pairs-of-values test. Changing targets cancels the worker and releases download URLs. Processing requires no remote service.
 
 ```mermaid
 flowchart TD

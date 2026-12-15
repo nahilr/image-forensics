@@ -27,3 +27,13 @@ export function setToolBusy(key, busy, source = "analysis", sections = []) {
     syncTabBusy(document.getElementById(target));
   }
 }
+
+
+export function setRunButtonBusy(button, busy) {
+  if (!button) return;
+  const label = button.querySelector("span") ?? button;
+  const text = busy ? "Running…" : "Run analysis";
+  if (label.textContent.trim() !== text) label.textContent = text;
+  if (busy) button.setAttribute("aria-busy", "true");
+  else button.removeAttribute("aria-busy");
+}

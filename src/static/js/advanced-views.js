@@ -1,4 +1,5 @@
 import { runAdvancedAnalysis } from "./local-mode.js";
+import { setRunButtonBusy } from "./tool-activity.js";
 
 const views = {
   statistical: [
@@ -384,11 +385,12 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) 
     if (!entry.runButton) return;
     if (entry.useCandidate) entry.useCandidate.disabled = !jpeg?.metrics?.ghost?.candidate_center;
     entry.runButton.disabled = Boolean(running) || !canRun;
+    setRunButtonBusy(entry.runButton, entry.running);
     entry.cancelButton.hidden = !entry.running;
     entry.status.textContent = entry.running ? "Processing…" : entry.error ?? (entry.result ? "Analysis complete."
-      : view.demand ? "Select Run analysis to start." : "Waiting to process.");
-    if (view.id === "detail-map" && active && canRun && !entry.result && !entry.error && !running) {
-      void runView(view, entry, { tool: view.id });
+      : "Waiting to process.");
+    if (active && canRun && !entry.result && !entry.error && !running) {
+      entry.runButton.click();
     }
   }
 
@@ -410,7 +412,7 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) 
       entry.options = options;
       showResult(entry.output, result);
     } catch (error) {
-      if (running === job) entry.error = controller.signal.aborted ? "Analysis cancelled. Select Run analysis to retry." : error.message;
+      if (running === job) entry.error = controller.signal.aborted ? "Analysis cancelled." : error.message;
     } finally {
       if (running === job) {
         entry.running = false;

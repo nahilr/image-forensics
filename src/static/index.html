@@ -55,7 +55,7 @@
       </button>
 
       <div class="ribbon-run-group">
-        <button id="btn-run-all" class="btn-ribbon-run" type="button" title="Run the full single-image analysis suite, including JPEG ghost and copy-move" aria-label="Run analysis" disabled>
+        <button id="btn-run-all" class="btn-ribbon-run" type="button" title="Run the full single-image analysis suite, including JPEG ghost and copy-move" disabled>
           <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/>
             <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
@@ -399,9 +399,10 @@
               <div class="target-hero-info">
                 <div class="target-hero-header">
                   <div class="min-w-0">
-                    <div class="flex items-center gap-2 mb-1">
+                    <div class="flex flex-wrap items-center gap-2 mb-1">
                       <span class="status-pill-live">Active target</span>
                       <span id="case-target-format-badge" class="format-badge"></span>
+                      <span id="case-inventory-count" class="count-pill">0 files in session</span>
                     </div>
                     <h3 id="case-target-filename" class="target-filename"></h3>
                     <p id="case-target-dimensions-size" class="target-submeta"></p>
@@ -423,24 +424,11 @@
                 </dl>
 
                 <div id="case-triage-summary-banner" class="triage-banner flex flex-wrap items-center justify-between gap-2">
-                  <span id="case-triage-summary-text">Run local analysis to inspect metadata, compression, frequency, and spatial artifacts.</span>
+                  <span id="case-triage-summary-text">Analysis results appear here when available.</span>
                   <button id="btn-banner-open-triage" type="button" class="inline-copy-btn hidden">Open triage flags</button>
                 </div>
               </div>
             </div>
-
-            <!-- DIAGNOSTIC MODULE MATRIX (Live Status & Flags, No Duplicate Menus) -->
-            <section class="case-panel" aria-labelledby="case-suite-heading">
-              <div class="case-panel-heading">
-                <div>
-                  <h3 id="case-suite-heading" class="panel-heading">Diagnostic status</h3>
-                  <p class="panel-subtext">Status and review flags for the single-image analysis suite. Select a row to open its tool.</p>
-                </div>
-                <span id="case-inventory-count" class="count-pill">0 images</span>
-              </div>
-
-              <div id="case-module-matrix" class="module-matrix"></div>
-            </section>
 
             <!-- COMPACT SECONDARY INTAKE + REFERENCE INVENTORY -->
             <div class="case-secondary-grid">
@@ -474,7 +462,7 @@
             <h2 class="workspace-heading">Metadata</h2>
             <button type="button" class="view-btn" data-run-module="metadata">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>
-              Re-run
+              <span>Run analysis</span>
             </button>
           </div>
           <div class="inspection-actions">
@@ -624,8 +612,8 @@
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 class="workspace-heading">Steganography</h2>
-            <button id="steg-scan" class="case-action-btn primary">Inspect original</button>
-            <button id="steg-cancel" class="case-action-btn" disabled>Cancel</button>
+            <button id="steg-scan" type="button" class="view-btn" disabled>Run analysis</button>
+            <button id="steg-cancel" type="button" class="view-btn" disabled>Cancel</button>
             <span id="steg-status" role="status" class="text-xs"></span>
           </div>
           <div class="inspection-actions">
@@ -643,7 +631,7 @@
               <button type="button" class="subtab-btn" id="steg-tab-carrier" aria-selected="false" aria-controls="steg-panel-carrier">Steghide extraction</button>
               <button type="button" class="subtab-btn" id="steg-tab-hex" aria-selected="false" aria-controls="steg-panel-hex">Hex viewer</button>
             </div>
-            <p id="steg-prompt" class="panel-card">Choose <strong>Inspect original</strong> to scan this file locally. Hidden pixels and printable strings are available independently.</p>
+            <p id="steg-prompt" class="panel-card">Scan results appear here when available.</p>
             <p id="steg-warnings" role="status" class="text-amber-400 empty:hidden"></p>
             <div role="tabpanel" class="space-y-4" id="steg-panel-overview" aria-labelledby="steg-tab-overview" tabindex="0">
               <section class="panel-card space-y-3">
@@ -1098,6 +1086,7 @@
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 class="workspace-heading">Error level analysis</h2>
+            <button id="btn-scan-ghost-curve" type="button" class="view-btn" title="Scan JPEG quality curve (Q15–100)" disabled>Run analysis</button>
           </div>
           <div class="inspection-actions">
             <div class="inspection-slot"></div>
@@ -1164,7 +1153,6 @@
               </div>
 
               <div class="pt-1 border-t border-white/10 space-y-2">
-                <button id="btn-scan-ghost-curve" type="button" class="case-action-btn w-full justify-center">Scan quality curve (Q15–100)</button>
                 <canvas id="ela-curve-canvas" width="256" height="68" class="histogram-preview-canvas w-full hidden cursor-pointer" role="img" aria-label="Recompression error vs JPEG quality curve"></canvas>
                 <p id="ela-curve-status" class="text-[11px] font-mono text-zinc-400 hidden"></p>
               </div>
@@ -1185,7 +1173,7 @@
           <div class="studio-title-group">
             <h2 class="workspace-heading">Frequency analysis</h2>
             <button type="button" class="view-btn" data-run-module="statistical">
-              Run frequency analysis
+              <span>Run analysis</span>
             </button>
             <div id="statistical-advanced-actions" class="flex items-center gap-2"></div>
           </div>
@@ -1232,7 +1220,7 @@
           <div class="studio-title-group">
             <h2 class="workspace-heading">JPEG compression analysis</h2>
             <button type="button" class="view-btn" data-run-module="jpeg-compression">
-              Run full JPEG checks
+              <span>Run analysis</span>
             </button>
             <div id="jpeg-compression-advanced-actions" class="flex items-center gap-2"></div>
           </div>
@@ -1253,7 +1241,7 @@
 
             <div id="tool-content-jpeg-compression" class="w-full">
               <div id="jpeg-compression-evidence-gallery" class="evidence-groups">
-                <div class="evidence-empty">JPEG results appear after image load. Run full JPEG checks to include the JPEG ghost sweep.</div>
+                <div class="evidence-empty">JPEG results appear after image load. The ghost sweep starts when its tab opens.</div>
               </div>
 
             </div>
@@ -1376,8 +1364,8 @@
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 id="keypoint-main-title" class="workspace-heading">Copy-move search</h2>
-            <button type="button" class="view-btn" data-run-module="keypoint">Run copy-move</button>
-            <button type="button" class="view-btn hidden" data-run-module="keypoint-pairwise">Run comparison</button>
+            <button type="button" class="view-btn" data-run-module="keypoint">Run analysis</button>
+            <button type="button" class="view-btn hidden" data-run-module="keypoint-pairwise">Run analysis</button>
           </div>
           <div class="inspection-actions">
             <div class="inspection-slot"></div>
@@ -1399,7 +1387,7 @@
                 <img id="clone-quantized-image" class="max-w-full" alt="Quantized luminance blocks">
               </div>
               <div id="keypoint-evidence-gallery" class="evidence-groups">
-                <div class="evidence-empty">Select Run copy-move to search for repeated regions.</div>
+                <div class="evidence-empty">Waiting for repeated-region results.</div>
               </div>
             </div>
           </div>
@@ -1407,7 +1395,7 @@
           <aside class="studio-dock" aria-label="Keypoint controls, description, and outputs">
             <div id="keypoint-input-panel" class="dock-card space-y-3 hidden" role="group" aria-labelledby="keypoint-input-title">
               <div class="dock-card-header"><span id="keypoint-input-title">Comparison image</span></div>
-              <p id="keypoint-input-description" class="text-xs text-zinc-400">Choose a reference image, then select Run comparison.</p>
+              <p id="keypoint-input-description" class="text-xs text-zinc-400">Choose a reference image to compare it with the target.</p>
               <button id="btn-upload-compare" type="button" class="case-action-btn w-full justify-center">Add comparison image</button>
               <div id="keypoint-reference-controls" class="hidden space-y-3">
                 <div>
@@ -1452,7 +1440,7 @@
 
             <div class="dock-card dock-description-card">
               <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="keypoint-main-description" class="dock-description-text">Find repeated texture at consistent displacements. Change the settings and run copy-move again to update the overlay.</p>
+              <p id="keypoint-main-description" class="dock-description-text">Find repeated texture at consistent displacements. Search settings control which block matches appear in the overlay.</p>
             </div>
 
             <div id="outputs-keypoint" class="dock-outputs-mount"></div>
@@ -1467,7 +1455,7 @@
             <h2 class="workspace-heading">Shadow & solar geometry</h2>
             <button type="button" class="view-btn" data-run-module="shadow">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>
-              Re-run
+              <span>Run analysis</span>
             </button>
           </div>
           <div class="inspection-actions">
@@ -1486,7 +1474,7 @@
             <div id="shadow-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Shadow media filters"></div>
             <div id="tool-content-shadow" class="w-full">
               <div id="shadow-evidence-gallery" class="evidence-groups">
-                <div class="evidence-empty">Run analysis to estimate solar position and inspect candidate shadow vectors.</div>
+                <div class="evidence-empty">Waiting for solar position and shadow results.</div>
               </div>
             </div>
           </div>
@@ -1583,7 +1571,7 @@
                 <h3 class="panel-heading">Report preview</h3>
                 <button id="btn-copy-md-report" type="button" class="case-tool-btn" disabled>Copy Markdown</button>
               </div>
-              <pre id="markdown-report-view" tabindex="0" role="region" aria-label="Markdown report" class="report-preview-pre">Open an image and run local analysis to create a report.</pre>
+              <pre id="markdown-report-view" tabindex="0" role="region" aria-label="Markdown report" class="report-preview-pre">The report appears after an image is opened and analysis results are available.</pre>
             </div>
           </div>
         </div>

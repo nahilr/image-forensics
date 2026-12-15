@@ -1145,47 +1145,6 @@ body.no-target #workspace-empty-state:not(.hidden) { display: flex; }
   color: var(--status-warning-text);
 }
 
-.module-matrix {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
-  gap: 10px;
-}
-
-.module-matrix-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease;
-}
-.module-matrix-row:hover {
-  background: var(--bg-surface-elevated);
-  border-color: var(--border-default);
-}
-
-.module-matrix-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.module-matrix-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.module-matrix-meta {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  line-height: 1.4;
-}
-
 .case-secondary-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));

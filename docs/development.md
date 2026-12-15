@@ -80,7 +80,7 @@ The check uses a disposable profile per engine, the small JPEG fixture, desktop 
 
 ### Suite scheduling regression
 
-Run `node scripts/check-suite.mjs /tmp/image-forensics-browser/node_modules/playwright/index.mjs chromium firefox` after building. The check verifies automatic basic statistics, click-to-run matching and JPEG ghost, independent shadow reruns, PCA preset restoration, and portable evidence.
+Run `node scripts/check-suite.mjs /tmp/image-forensics-browser/node_modules/playwright/index.mjs chromium firefox` after building. The check verifies automatic basic statistics and first-open analyses, including matching and JPEG ghost, independent shadow reruns, PCA preset restoration, and portable evidence.
 
 ## Extending the analysis engine
 

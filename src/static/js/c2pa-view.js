@@ -44,6 +44,7 @@ async function runCredentialRead(force = false) {
   const requestId = ++activeRequest;
   state.pending = true;
   setToolBusy("metadata", true, "c2pa", ["meta-tab-c2pa"]);
+  state.onActivity?.();
   const output = section.querySelector('pre');
   output.textContent = 'Reading embedded credentials…';
   try {
@@ -74,15 +75,16 @@ async function runCredentialRead(force = false) {
     if (requestId === activeRequest) {
       state.pending = false;
       setToolBusy("metadata", false, "c2pa");
+      state.onActivity?.();
     }
   }
 }
 
-export function ensureContentCredentials() {
-  void runCredentialRead(false);
+export function ensureContentCredentials(force = false) {
+  return runCredentialRead(force);
 }
 
-export function showContentCredentials(item) {
+export function showContentCredentials(item, onActivity) {
   const container = document.getElementById('meta-panel-c2pa-mount') || document.getElementById('metadata-content-container');
   if (!container) return;
   let section = document.getElementById('content-credentials');
@@ -97,7 +99,7 @@ export function showContentCredentials(item) {
   const output = section.querySelector('pre');
   output.textContent = '';
   section.querySelector('#c2pa-anchors').onchange = () => { void runCredentialRead(true); };
-  currentState = { item, loaded: false, pending: false };
+  currentState = { item, loaded: false, pending: false, onActivity };
   if (item?.inspection?.metadata?.c2pa_present || isC2paPanelVisible()) {
     void runCredentialRead(true);
   }

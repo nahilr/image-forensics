@@ -1,4 +1,4 @@
-import { setToolBusy } from "./tool-activity.js";
+import { setRunButtonBusy, setToolBusy } from "./tool-activity.js";
 import {hexDump} from "./steg-planes.js";
 
 const el = id => document.getElementById("steg-" + id);
@@ -28,6 +28,7 @@ function stop(message) {
   worker = null;
   setToolBusy("steg", false);
   el("cancel").disabled = true;
+  setRunButtonBusy(el("scan"), false);
   for (const action of actions) el(action).disabled = false;
   el("status").textContent = message;
   el("pass").value = "";
@@ -169,10 +170,19 @@ function renderExtraction({record,preview,blob,hex}) {
   el("output").scrollIntoView({block:"nearest"});
 }
 
+const automaticScans = new WeakSet();
+
+export function ensureStegScan() {
+  if (!item || item.stego || worker || automaticScans.has(item)) return;
+  automaticScans.add(item);
+  el("scan").click();
+}
+
 export function selectStegTarget(target) {
   stop("");
   clearOutput();
   item = target;
+  el("scan").disabled = !item;
   showScan(false);
   el("name").textContent = item?.filename ?? "";
   el("range-list").replaceChildren();
@@ -198,6 +208,7 @@ export function initSteg(refresh) {
     el("status").textContent = "Inspecting…";
     for (const key of actions) el(key).disabled = true;
     el("cancel").disabled = false;
+    setRunButtonBusy(el("scan"), action === "scan");
     setToolBusy("steg", true, "analysis", sections[action].map(name => "steg-tab-" + name));
     try {
       const current = worker = new Worker(new URL("./steg.worker.js",import.meta.url), {type:"module"});

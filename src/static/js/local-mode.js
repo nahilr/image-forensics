@@ -541,7 +541,7 @@ async function addRegionFeatureCheck(result, image, signal) {
         },
       ));
     }
-    result.limitations.push("The matched features indicate corresponding image locations. They do not identify which, if either, region was edited.");
+    result.limitations.push(regionFeatureLimitation);
   } catch (error) {
     signal.throwIfAborted();
     result.metrics.regions = { available: false, reason: error.message };
@@ -552,6 +552,39 @@ async function addRegionFeatureCheck(result, image, signal) {
 export async function runAdvancedAnalysis(image, signal, options) {
   const output = await runWorker("advanced-analysis", image, [], signal, options);
   return output.result;
+}
+
+const regionFeatureLimitation = "The matched features indicate corresponding image locations. They do not identify which, if either, region was edited.";
+
+export function isRegionFeatureFinding(text) {
+  return /ORB examined|affine transform|ORB region check/i.test(text);
+}
+
+export function mergeAnalysisOutput(previous, result, outputName) {
+  if (!previous || previous.status === "error") return result;
+  const evidenceFiles = previous.evidence_files.filter(file => file.name !== outputName);
+  const evidence_files = [...evidenceFiles, ...result.evidence_files];
+  const metrics = { ...previous.metrics, ...result.metrics };
+  if (result.key !== "keypoint") {
+    const combined = { ...result, metrics, evidence_files, findings: [], limitations: [], observations: [] };
+    describeStatistics(combined, { metrics });
+    return combined;
+  }
+  const regions = outputName === "repeated_region_feature_matches.png";
+  if (!regions && previous.metrics?.regions) metrics.regions = previous.metrics.regions;
+  const observationId = regions ? "repeated_features" : "repeated_regions";
+  return {
+    ...result, metrics, evidence_files,
+    findings: [
+      ...previous.findings.filter(text => isRegionFeatureFinding(text) !== regions),
+      ...result.findings,
+    ],
+    observations: [...previous.observations.filter(item => item.id !== observationId), ...result.observations],
+    limitations: [...new Set([
+      ...previous.limitations.filter(text => (text === regionFeatureLimitation) !== regions),
+      ...result.limitations,
+    ])],
+  };
 }
 
 export async function analyzeModule(key, image, references, signal, options, onOutput, onSweep) {
@@ -576,19 +609,23 @@ export async function analyzeModule(key, image, references, signal, options, onO
     } else if (["prnu", "keypoint-pairwise"].includes(key) && !references.length) {
       result.status = "unavailable";
       result.findings.push("Select an eligible reference image to run this tool.");
+    } else if (key === "keypoint" && options?.outputName === "repeated_region_feature_matches.png") {
+      result.metrics = {};
+      await addRegionFeatureCheck(result, image, signal);
     } else {
       if (key === "keypoint") onOutput?.("spatial_copy_move_candidates.png");
       const output = await runWorker(key, image, references, signal, options, {}, (progress) => {
         if (progress.sweep) return onSweep?.(progress.sweep);
         if (!onOutput) return;
         if (progress.output) return onOutput(progress.output);
+        if (options?.outputName) return;
         const partial = { ...result, metrics: progress.metrics, findings: [], limitations: [], observations: [] };
         describeStatistics(partial, { metrics: progress.metrics, evidence_files: [progress.file] });
         onOutput(null, partial);
       });
       signal.throwIfAborted();
       describeWorkerResult(result, output);
-      if (key === "keypoint" && result.status === "complete" && !result.metrics?.quantized_preview) {
+      if (key === "keypoint" && result.status === "complete" && !result.metrics?.quantized_preview && !options?.outputName) {
         onOutput?.("repeated_region_feature_matches.png", result);
         await addRegionFeatureCheck(result, image, signal);
       }
