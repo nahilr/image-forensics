@@ -4,7 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import cvModule from "@techstark/opencv-js";
 import { readBaselineCoefficients } from "../src/static/js/jpeg-coefficients.js";
-import { ForensicCanvasEngine, blendPixels, compareThumbnailLuminance, jpegRecompressionFrame } from "../src/static/js/forensic_canvas.js";
+import { ForensicCanvasEngine, alignThumbnailProof, blendPixels, compareThumbnailLuminance, jpegRecompressionFrame } from "../src/static/js/forensic_canvas.js";
 import { findApproximateClonePairs, paintQuantizedCloneBlock } from "../src/static/js/spatial-clone-features.js";
 import { cloneSettings } from "../src/static/js/clone-settings.js";
 import { jpegWithoutExif, readHiddenPng } from "../src/static/js/hidden-pixels.js";
@@ -27,7 +27,7 @@ function loadWorker(name, helpers, globals = {}) {
   const url = new URL(`../src/static/js/${name}.worker.js`, import.meta.url);
   const source = readFileSync(url, "utf8").replace(/^import .*\n/gm, "");
   return runInNewContext(`${source}\n({ ${helpers.join(", ")} })`, {
-    self: { addEventListener() {} }, OffscreenCanvas: TestCanvas, cloneSettings, findApproximateClonePairs, paintQuantizedCloneBlock, readBaselineCoefficients, Uint8Array, ForensicCanvasEngine, blendPixels, jpegRecompressionFrame, heatmapColors, ghostLaneCount, strongestGhost, scanGhostLane: globals.scanGhostLane ?? (() => Promise.resolve(null)),
+    self: { addEventListener() {} }, OffscreenCanvas: TestCanvas, cloneSettings, findApproximateClonePairs, paintQuantizedCloneBlock, readBaselineCoefficients, Uint8Array, ForensicCanvasEngine, alignThumbnailProof, blendPixels, jpegRecompressionFrame, heatmapColors, ghostLaneCount, strongestGhost, scanGhostLane: globals.scanGhostLane ?? (() => Promise.resolve(null)),
     ...globals,
   }, { filename: url.pathname });
 }

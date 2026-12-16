@@ -1,11 +1,11 @@
-import { compareThumbnailLuminance } from "./forensic_canvas.js";
+import { alignThumbnailProof } from "./forensic_canvas.js";
 import { displayImageBytes } from "./local-inspector.js";
 
 export const automaticKeys = ["metadata", "ela", "statistical", "jpeg-compression", "keypoint", "shadow"];
 export const suiteKeys = ["metadata", "ela", "statistical", "jpeg-compression", "keypoint", "shadow"];
 
 export const moduleLabels = {
-  metadata: "Exif & metadata",
+  metadata: "Metadata",
   ela: "Error level analysis",
   statistical: "Frequency analysis",
   "jpeg-compression": "JPEG compression analysis",
@@ -179,25 +179,6 @@ function observation(result, id, label, description) {
   result.observations.push({ id, label, description });
 }
 
-function thumbnailCanvas(source, angle, mirror, w, h, cover = false) {
-  const canvas = new OffscreenCanvas(w, h);
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  ctx.translate(w / 2, h / 2);
-  ctx.scale(mirror ? -1 : 1, 1);
-  ctx.rotate(angle * Math.PI / 180);
-  const swap = angle % 180 !== 0;
-  const width = swap ? h : w;
-  const height = swap ? w : h;
-  if (cover) {
-    const scale = Math.max(width / source.width, height / source.height);
-    const sw = source.width * scale, sh = source.height * scale;
-    ctx.drawImage(source, -sw / 2, -sh / 2, sw, sh);
-  } else {
-    ctx.drawImage(source, -width / 2, -height / 2, width, height);
-  }
-  return canvas;
-}
-
 async function compareThumbnail(image, signal) {
   if (typeof Worker !== "undefined") {
     const output = await runWorker("compare-thumbnail", image, [], signal, undefined, {
@@ -210,47 +191,7 @@ async function compareThumbnail(image, signal) {
     createImageBitmap(displayImageBytes(image)),
   ]);
   try {
-    signal.throwIfAborted();
-    const aspect = primary.width / primary.height;
-    const primaryCache = new Map();
-    let best;
-    for (const angle of [0, 90, 180, 270]) {
-      const swap = angle % 180 !== 0;
-      const width = swap ? thumbnail.height : thumbnail.width;
-      const height = swap ? thumbnail.width : thumbnail.height;
-      const aspectDistance = Math.abs(Math.log((width / height) / aspect));
-      const scale = Math.min(1, 256 / Math.max(width, height));
-      const w = Math.max(1, Math.round(width * scale));
-      const h = Math.max(1, Math.round(height * scale));
-      const dimKey = `${w}x${h}`;
-      let mainEntry = primaryCache.get(dimKey);
-      if (!mainEntry) {
-        const main = thumbnailCanvas(primary, 0, false, w, h, true);
-        const pixels = main.getContext("2d").getImageData(0, 0, w, h).data;
-        mainEntry = { main, pixels };
-        primaryCache.set(dimKey, mainEntry);
-      }
-      for (const mirrored of [false, true]) {
-        const thumb = thumbnailCanvas(thumbnail, angle, mirrored, w, h);
-        const thumbImg = thumb.getContext("2d").getImageData(0, 0, w, h);
-        const metrics = compareThumbnailLuminance(thumbImg.data, mainEntry.pixels);
-        if (!best || aspectDistance < best.aspectDistance ||
-            (aspectDistance === best.aspectDistance && (metrics.correlation ?? -2) > (best.metrics.correlation ?? -2))) {
-          best = {
-            aspectDistance,
-            thumbnail: thumb,
-            primary: mainEntry.main,
-            metrics: { ...metrics, rotation_degrees: angle, mirrored, thumbnail_aspect_ratio: width / height, primary_aspect_ratio: aspect },
-          };
-        }
-      }
-    }
-    const { width, height } = best.thumbnail;
-    const proof = new OffscreenCanvas(width * 2 + 8, height);
-    const ctx = proof.getContext("2d");
-    ctx.drawImage(best.thumbnail, 0, 0);
-    ctx.drawImage(best.primary, width + 8, 0);
-    return { metrics: best.metrics, blob: await proof.convertToBlob({ type: "image/png" }) };
+    return await alignThumbnailProof(thumbnail, primary, () => signal.throwIfAborted());
   } finally {
     thumbnail.close();
     primary?.close();

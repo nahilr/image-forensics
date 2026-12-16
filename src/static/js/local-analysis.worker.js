@@ -5,7 +5,7 @@ import GhostWorker from "./jpeg-ghost.worker.js?worker";
 import { ghostLaneCount, scanGhostLane, strongestGhost } from "./jpeg-ghost.js";
 import { readBaselineCoefficients } from "./jpeg-coefficients.js";
 import { jpegWithoutExif, readHiddenPng } from "./hidden-pixels.js";
-import { ForensicCanvasEngine, blendPixels, compareThumbnailLuminance, jpegRecompressionFrame, renderThumbnailProofOverlay } from "./forensic_canvas.js";
+import { ForensicCanvasEngine, alignThumbnailProof, blendPixels, compareThumbnailLuminance, jpegRecompressionFrame, renderThumbnailProofOverlay } from "./forensic_canvas.js";
 import { extractPlane } from "./steg-planes.js";
 import { cloneSettings } from "./clone-settings.js";
 import { findApproximateClonePairs, paintQuantizedCloneBlock } from "./spatial-clone-features.js";
@@ -2068,71 +2068,13 @@ function nativeSampleMetrics(image, metadata) {
   };
 }
 
-function thumbnailCanvas(source, angle, mirror, w, h, cover = false) {
-  const canvas = new OffscreenCanvas(w, h);
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  ctx.translate(w / 2, h / 2);
-  ctx.scale(mirror ? -1 : 1, 1);
-  ctx.rotate(angle * Math.PI / 180);
-  const swap = angle % 180 !== 0;
-  const width = swap ? h : w;
-  const height = swap ? w : h;
-  if (cover) {
-    const scale = Math.max(width / source.width, height / source.height);
-    const sw = source.width * scale, sh = source.height * scale;
-    ctx.drawImage(source, -sw / 2, -sh / 2, sw, sh);
-  } else {
-    ctx.drawImage(source, -width / 2, -height / 2, width, height);
-  }
-  return canvas;
-}
-
 async function compareThumbnailWorker(file, thumbnailBlob) {
   const [thumbnail, primary] = await Promise.all([
     createImageBitmap(thumbnailBlob),
     createImageBitmap(file),
   ]);
   try {
-    const aspect = primary.width / primary.height;
-    const primaryCache = new Map();
-    let best;
-    for (const angle of [0, 90, 180, 270]) {
-      const swap = angle % 180 !== 0;
-      const width = swap ? thumbnail.height : thumbnail.width;
-      const height = swap ? thumbnail.width : thumbnail.height;
-      const aspectDistance = Math.abs(Math.log((width / height) / aspect));
-      const scale = Math.min(1, 256 / Math.max(width, height));
-      const w = Math.max(1, Math.round(width * scale));
-      const h = Math.max(1, Math.round(height * scale));
-      const dimKey = `${w}x${h}`;
-      let mainEntry = primaryCache.get(dimKey);
-      if (!mainEntry) {
-        const main = thumbnailCanvas(primary, 0, false, w, h, true);
-        const pixels = main.getContext("2d").getImageData(0, 0, w, h).data;
-        mainEntry = { main, pixels };
-        primaryCache.set(dimKey, mainEntry);
-      }
-      for (const mirrored of [false, true]) {
-        const thumb = thumbnailCanvas(thumbnail, angle, mirrored, w, h);
-        const thumbImg = thumb.getContext("2d").getImageData(0, 0, w, h);
-        const metrics = compareThumbnailLuminance(thumbImg.data, mainEntry.pixels);
-        if (!best || aspectDistance < best.aspectDistance ||
-            (aspectDistance === best.aspectDistance && (metrics.correlation ?? -2) > (best.metrics.correlation ?? -2))) {
-          best = {
-            aspectDistance,
-            thumbnail: thumb,
-            primary: mainEntry.main,
-            metrics: { ...metrics, rotation_degrees: angle, mirrored, thumbnail_aspect_ratio: width / height, primary_aspect_ratio: aspect },
-          };
-        }
-      }
-    }
-    const { width, height } = best.thumbnail;
-    const proof = new OffscreenCanvas(width * 2 + 8, height);
-    const ctx = proof.getContext("2d");
-    ctx.drawImage(best.thumbnail, 0, 0);
-    ctx.drawImage(best.primary, width + 8, 0);
-    return { metrics: best.metrics, blob: await proof.convertToBlob({ type: "image/png" }) };
+    return await alignThumbnailProof(thumbnail, primary);
   } finally {
     thumbnail.close();
     primary.close();
@@ -2314,6 +2256,7 @@ self.addEventListener("message", async (event) => {
         }
         if (!selectedStage && options?.skipGhost && jpeg) {
           metrics.ghost = { status: "not_run", reason: "The sweep starts when its subtab opens." };
+          metrics.ghostQuality = { status: "not_run", reason: "The quality map starts when its subtab opens." };
         }
       }
       self.postMessage({ id, type: "result", metrics, evidence_files: files });

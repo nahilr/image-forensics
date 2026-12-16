@@ -717,6 +717,70 @@ export function compareThumbnailLuminance(a, b) {
     difference_threshold: threshold, above_threshold_pct: aboveThreshold * inv * 100 };
 }
 
+function drawThumbnailFrame(source, angle, mirror, width, height, cover = false) {
+  const canvas = new OffscreenCanvas(width, height);
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.translate(width / 2, height / 2);
+  ctx.scale(mirror ? -1 : 1, 1);
+  ctx.rotate(angle * Math.PI / 180);
+  const swap = angle % 180 !== 0;
+  const targetWidth = swap ? height : width;
+  const targetHeight = swap ? width : height;
+  if (cover) {
+    const scale = Math.max(targetWidth / source.width, targetHeight / source.height);
+    const scaledWidth = source.width * scale;
+    const scaledHeight = source.height * scale;
+    ctx.drawImage(source, -scaledWidth / 2, -scaledHeight / 2, scaledWidth, scaledHeight);
+  } else {
+    ctx.drawImage(source, -targetWidth / 2, -targetHeight / 2, targetWidth, targetHeight);
+  }
+  return canvas;
+}
+
+export async function alignThumbnailProof(thumbnail, primary, beforeOrientation = () => {}) {
+  const aspect = primary.width / primary.height;
+  const primaryCache = new Map();
+  let best;
+  for (const angle of [0, 90, 180, 270]) {
+    beforeOrientation();
+    const swap = angle % 180 !== 0;
+    const width = swap ? thumbnail.height : thumbnail.width;
+    const height = swap ? thumbnail.width : thumbnail.height;
+    const aspectDistance = Math.abs(Math.log((width / height) / aspect));
+    const scale = Math.min(1, 256 / Math.max(width, height));
+    const w = Math.max(1, Math.round(width * scale));
+    const h = Math.max(1, Math.round(height * scale));
+    const dimKey = `${w}x${h}`;
+    let mainEntry = primaryCache.get(dimKey);
+    if (!mainEntry) {
+      const main = drawThumbnailFrame(primary, 0, false, w, h, true);
+      const pixels = main.getContext("2d").getImageData(0, 0, w, h).data;
+      mainEntry = { main, pixels };
+      primaryCache.set(dimKey, mainEntry);
+    }
+    for (const mirrored of [false, true]) {
+      const thumb = drawThumbnailFrame(thumbnail, angle, mirrored, w, h);
+      const thumbImg = thumb.getContext("2d").getImageData(0, 0, w, h);
+      const metrics = compareThumbnailLuminance(thumbImg.data, mainEntry.pixels);
+      if (!best || aspectDistance < best.aspectDistance ||
+          (aspectDistance === best.aspectDistance && (metrics.correlation ?? -2) > (best.metrics.correlation ?? -2))) {
+        best = {
+          aspectDistance,
+          thumbnail: thumb,
+          primary: mainEntry.main,
+          metrics: { ...metrics, rotation_degrees: angle, mirrored, thumbnail_aspect_ratio: width / height, primary_aspect_ratio: aspect },
+        };
+      }
+    }
+  }
+  const { width, height } = best.thumbnail;
+  const proof = new OffscreenCanvas(width * 2 + 8, height);
+  const ctx = proof.getContext("2d");
+  ctx.drawImage(best.thumbnail, 0, 0);
+  ctx.drawImage(best.primary, width + 8, 0);
+  return { metrics: best.metrics, blob: await proof.convertToBlob({ type: "image/png" }) };
+}
+
 export function renderThumbnailProofOverlay(canvas, image, opacityPct = 50, mode = "blend") {
   if (!canvas || !image || image.complete === false) return false;
   const srcWidth = image.naturalWidth || image.width || 0;
