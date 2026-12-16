@@ -116,14 +116,14 @@ flowchart LR
   VITE --> DIST["dist/"]
   DIST --> SW["write-service-worker.mjs<br/>content hash revision"]
   SW --> DIST
-  DIST --> WR["wrangler deploy<br/>assets.directory = ./dist"]
+  DIST --> WR["cf deploy ./dist"]
   WR --> CF["Cloudflare edge"]
 ```
 
 - `vite.config.js` uses `src/static` as the root, `./` as the base, `dist/` as output, no inlined assets, and no legacy transforms.
 - `scripts/write-service-worker.mjs` walks `dist/`, hashes every URL and file, and writes `sw.js`. The cache name changes whenever any deployed file changes; old caches are deleted on activation.
 - The service worker serves navigations from the cached `index.html`, and only serves other requests from the cache when the URL is part of the build. Unlisted requests are left to the network.
-- `wrangler.jsonc` serves `./dist` with `not_found_handling: "single-page-application"`. No Worker script, binding, secret, or storage product is required.
+- `cloudflare.config.ts` serves `./dist` via `cf deploy ./dist` with `assets.notFoundHandling: "single-page-application"`. No Worker script, binding, secret, or storage product is required.
 
 ## Runtime limits and failure handling
 

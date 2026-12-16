@@ -54,11 +54,11 @@ npm run preview    # serve the production build locally
 Deploy to Cloudflare Workers Static Assets:
 
 ```sh
-npx wrangler login
-npm run deploy     # runs the build, then wrangler deploy
+npx cf auth login
+npm run deploy     # runs the build, then cf deploy ./dist
 ```
 
-Configuration lives in [`wrangler.jsonc`](wrangler.jsonc); the deploy publishes `dist/` with single-page-application fallback.
+Configuration lives in [`cloudflare.config.ts`](cloudflare.config.ts); the deploy publishes `dist/` with single-page-application fallback.
 
 ## Privacy model
 
@@ -67,7 +67,7 @@ Configuration lives in [`wrangler.jsonc`](wrangler.jsonc); the deploy publishes 
 - Optional URL import contacts the image host directly; the host must permit cross-origin access. When embedded GPS coordinates are present, the metadata view renders an OpenStreetMap preview (`openstreetmap.org`) and an external map link.
 - C2PA reading disables remote manifest and certificate-status fetching. Optional local PEM trust anchors enable signer trust checks against the investigator's chosen policy.
 - Portable HTML reports include the original image (including metadata), available derived evidence images and report. Unavailable outputs are labeled. Anyone with a copy can read or alter it; large images produce large reports.
-- There are no analytics, accounts, or cookies. The app has no backend; when requested, the browser fetches a URL image from its host and can open OpenStreetMap for GPS coordinates.
+- There are no accounts or cookies, and the app has no backend. Hosted builds include cookie-free Cloudflare Web Analytics (`static.cloudflareinsights.com`) for aggregate pageview and Web Vitals metrics; when requested, the browser fetches a URL image from its host and can open OpenStreetMap for GPS coordinates.
 
 ## Bounded processing
 

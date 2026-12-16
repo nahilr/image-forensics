@@ -5,7 +5,7 @@
 - Node.js `^20.19.0` or `>=22.12.0` (required by Vite 8).
 - npm 10 or newer.
 - A modern browser with module workers, `OffscreenCanvas`, `createImageBitmap`, `IndexedDB`, `WebAssembly`, and service-worker support for manual testing.
-- Wrangler authentication only when deploying.
+- Cloudflare CLI (`cf`) authentication only when deploying.
 
 ## Commands
 
@@ -16,8 +16,8 @@
 | `npm test` | `node --test tests/*.test.js`. |
 | `npm run build` | Vite production build, then generates `dist/sw.js`. |
 | `npm run preview` | Serves the production build locally. |
-| `npm run deploy` | Builds and runs `wrangler deploy`. |
-| `npx wrangler deploy --dry-run` | Validates the Wrangler configuration without publishing. |
+| `npm run deploy` | Builds and runs `cf deploy ./dist`. |
+| `npx cf deploy ./dist --dry-run` | Validates the Cloudflare static-assets deploy without publishing. |
 
 ## Repository layout
 
@@ -26,10 +26,8 @@
 ├── README.md                  Product overview and quick start
 ├── docs/                      This documentation set
 ├── package.json               Scripts and dependencies
-├── vite.config.js             Static build configuration
-├── wrangler.jsonc             Cloudflare static-assets configuration
-├── postcss.config.js          Tailwind/PostCSS pipeline
-├── tailwind.config.js
+├── vite.config.js             Static build and Tailwind v4 configuration
+├── cloudflare.config.ts       Cloudflare static-assets configuration
 ├── scripts/
 │   └── write-service-worker.mjs   Post-build offline cache generator
 ├── src/
@@ -127,11 +125,11 @@ If you add a build artifact, no change is needed; it is picked up automatically.
 npm ci
 npm test
 npm run build
-npx wrangler deploy --dry-run
+npx cf deploy ./dist --dry-run
 npm run deploy
 ```
 
-`wrangler.jsonc` points at `./dist` with SPA fallback. There is no Worker script, binding, secret, or database to provision. After deploy, verify:
+`cloudflare.config.ts` sets the Worker name (`image-forensics-studio`), compatibility date, and `assets.notFoundHandling: "single-page-application"`, and `cf deploy ./dist` publishes `./dist` with no Worker script, binding, secret, or database to provision. After deploy, verify:
 
 - First load works and the service worker installs.
 - Reload while offline still opens the app.
@@ -148,7 +146,7 @@ npm run deploy
 | `Close other tabs running this app` | IndexedDB upgrade blocked | Close older tabs and reload. |
 | OpenCV tool fails | WebAssembly or worker failure | Reload; check the console for worker errors; confirm the browser allows WASM. |
 | Stale UI after deploy | Old service worker cache | Reload; the new worker activates and removes old caches. |
-| `wrangler` authentication error | Not logged in | `npx wrangler login`. |
+| `cf` authentication error | Not logged in | `npx cf auth login`. |
 
 ## Release checklist
 
@@ -157,4 +155,4 @@ npm run deploy
 - [ ] No credentials, `.env`, local sample folders, or agent artefacts staged.
 - [ ] `docs/` reflects any changed thresholds or tools.
 - [ ] Licence chosen and referenced from `README.md`.
-- [ ] `npx wrangler deploy --dry-run` succeeds.
+- [ ] `npx cf deploy ./dist --dry-run` succeeds.

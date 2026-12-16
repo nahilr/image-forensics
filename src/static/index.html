@@ -1880,7 +1880,7 @@
           <section class="app-info-section">
             <h2>About this app</h2>
             <p>
-              Browser-only workspace for inspecting image structure, metadata, pixel residuals, JPEG compression, frequency spectra, steganography indicators, and region matching. No upload endpoint, server processing, account, analytics, or cookies.
+              Browser-only workspace for inspecting image structure, metadata, pixel residuals, JPEG compression, frequency spectra, steganography indicators, and region matching. No image upload endpoint, server processing, account, or cookies; cookie-free Cloudflare Web Analytics collects aggregate pageview and performance metrics.
             </p>
             <ul class="app-info-list">
               <li><strong>Local &amp; private:</strong> Files and results stay in memory and IndexedDB until you clear the case. URL import fetches directly from the host; GPS maps use OpenStreetMap; C2PA disables remote fetches and OCSP.</li>
@@ -1957,7 +1957,7 @@
   </dialog>
 
   <!-- GLOBAL LOADING OVERLAY -->
-  <div id="global-loading-overlay" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-[100] flex items-center justify-center hidden">
+  <div id="global-loading-overlay" class="fixed inset-0 bg-black/80 backdrop-blur-xs z-[100] flex items-center justify-center hidden">
     <div class="p-6 rounded-xl bg-[#18181b] border border-white/10 shadow-2xl flex flex-col items-center gap-3 max-w-sm text-center">
       <div class="w-8 h-8 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
       <p id="loading-message" class="text-sm font-medium text-zinc-200">Processing image...</p>
@@ -1965,5 +1965,8 @@
   </div>
 
   <script type="module" src="./js/app.js"></script>
+  <!-- Cloudflare Web Analytics -->
+  <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "1f85221c56f34e23a2c8c698dca265d9"}'></script>
+  <!-- End Cloudflare Web Analytics -->
 </body>
 </html>
