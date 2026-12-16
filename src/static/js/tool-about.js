@@ -34,8 +34,9 @@ export const toolAboutEntries = {
     scope: "Embedded thumbnail",
     summary: "Compares the embedded IFD1 EXIF thumbnail against the decoded primary image by evaluating 0°/90°/180°/270° rotations and horizontal mirroring, then center-cropping the primary image to match the thumbnail's aspect ratio.",
     howToRead: [
-      "Switch between Blend overlay, Split wipe, and RGB difference (raw or ×6) to inspect framing, added/removed subjects, and tonal shifts.",
-      "Check the aligned luminance difference and correlation metrics reported in the status bar above.",
+      "Choose Decoded image (center-cropped aligned primary) or Original image (full uploaded image) with the Reference selector.",
+      "Switch between Compare (RGB difference ×6, raw difference, Split wipe, or Blend overlay), Side-by-side, Embedded thumbnail, and Primary image views.",
+      "Review luminance correlation, mean/max pixel differences, rotation, mirroring, and threshold percentages in the metrics summary below the preview.",
     ],
     limits: [
       "Low correlation or visual differences commonly arise from ordinary cropping, camera preview pipelines, or edited metadata rather than localized tampering.",

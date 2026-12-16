@@ -162,6 +162,37 @@ test("renderThumbnailProofOverlay handles blend, split, diff, and incomplete ima
   assert.equal(savedAlpha, 20);
   assert.equal(renderThumbnailProofOverlay(canvas, proofImg, 100, "diff"), true);
   assert.equal(savedAlpha, 120);
+
+  calls.length = 0;
+  assert.equal(renderThumbnailProofOverlay(canvas, proofImg, 100, "side-by-side"), true);
+  assert.equal(canvas.width, 208);
+  assert.equal(canvas.height, 50);
+  assert.deepEqual(calls.find((c) => c[0] === "draw"), ["draw", 1, proofImg, 0, 0, 208, 50]);
+
+  const origImg = { complete: true, naturalWidth: 400, naturalHeight: 100 };
+  calls.length = 0;
+  assert.equal(renderThumbnailProofOverlay(canvas, proofImg, 0, "primary", origImg), true);
+  assert.equal(canvas.width, 400);
+  assert.equal(canvas.height, 100);
+  assert.deepEqual(calls.find((c) => c[0] === "draw"), ["draw", 1, origImg, 0, 0, 400, 100, 0, 0, 400, 100]);
+
+  calls.length = 0;
+  assert.equal(renderThumbnailProofOverlay(canvas, proofImg, 100, "side-by-side", origImg), true);
+  assert.equal(canvas.width, 308);
+  assert.equal(canvas.height, 50);
+  assert.deepEqual(calls.filter((c) => c[0] === "draw"), [
+    ["draw", 1, proofImg, 0, 0, 100, 50, 0, 0, 100, 50],
+    ["draw", 1, origImg, 0, 0, 400, 100, 108, 0, 200, 50],
+  ]);
+
+  calls.length = 0;
+  assert.equal(renderThumbnailProofOverlay(canvas, proofImg, 40, "blend", origImg), true);
+  assert.equal(canvas.width, 100);
+  assert.equal(canvas.height, 50);
+  assert.deepEqual(calls.filter((c) => c[0] === "draw"), [
+    ["draw", 1, origImg, 0, 0, 400, 100, 0, 12.5, 100, 25],
+    ["draw", 0.4, proofImg, 0, 0, 100, 50, 0, 0, 100, 50],
+  ]);
 });
 
 test("autoToneLevels and adjustTones stretch dim ranges and preserve transparency", () => {

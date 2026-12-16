@@ -1177,7 +1177,26 @@ export async function alignThumbnailProof(thumbnail, primary, beforeOrientation 
   return { metrics: best.metrics, blob: await proof.convertToBlob({ type: "image/png" }) };
 }
 
-export function renderThumbnailProofOverlay(canvas, image, opacityPct = 50, mode = "blend") {
+function drawThumbnailReference(ctx, image, width, height, referenceImage) {
+  if (!referenceImage) {
+    ctx.drawImage(image, width + 8, 0, width, height, 0, 0, width, height);
+    return;
+  }
+  const refWidth = referenceImage.naturalWidth || referenceImage.width || 0;
+  const refHeight = referenceImage.naturalHeight || referenceImage.height || 0;
+  if (refWidth <= 0 || refHeight <= 0) {
+    ctx.drawImage(image, width + 8, 0, width, height, 0, 0, width, height);
+    return;
+  }
+  const scale = Math.min(width / refWidth, height / refHeight);
+  const drawWidth = refWidth * scale;
+  const drawHeight = refHeight * scale;
+  const dx = (width - drawWidth) / 2;
+  const dy = (height - drawHeight) / 2;
+  ctx.drawImage(referenceImage, 0, 0, refWidth, refHeight, dx, dy, drawWidth, drawHeight);
+}
+
+export function renderThumbnailProofOverlay(canvas, image, opacityPct = 50, mode = "blend", referenceImage = null) {
   if (!canvas || !image || image.complete === false) return false;
   const srcWidth = image.naturalWidth || image.width || 0;
   const srcHeight = image.naturalHeight || image.height || 0;
@@ -1185,21 +1204,66 @@ export function renderThumbnailProofOverlay(canvas, image, opacityPct = 50, mode
   const height = srcHeight;
   if (width <= 0 || height <= 0) return false;
 
+  const pct = Number.isFinite(Number(opacityPct)) ? Number(opacityPct) : 50;
+  const alpha = Math.max(0, Math.min(1, pct / 100));
+  const refWidth = referenceImage ? (referenceImage.naturalWidth || referenceImage.width || 0) : 0;
+  const refHeight = referenceImage ? (referenceImage.naturalHeight || referenceImage.height || 0) : 0;
+  const hasRef = refWidth > 0 && refHeight > 0;
+
+  if (mode === "side-by-side") {
+    const rightWidth = hasRef ? Math.max(1, Math.round(height * (refWidth / refHeight))) : width;
+    const totalWidth = hasRef ? width + 8 + rightWidth : srcWidth;
+    if (canvas.width !== totalWidth) canvas.width = totalWidth;
+    if (canvas.height !== height) canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return false;
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.clearRect(0, 0, totalWidth, height);
+    if (hasRef) {
+      ctx.drawImage(image, 0, 0, width, height, 0, 0, width, height);
+      ctx.drawImage(referenceImage, 0, 0, refWidth, refHeight, width + 8, 0, rightWidth, height);
+    } else {
+      ctx.drawImage(image, 0, 0, srcWidth, height);
+    }
+    return true;
+  }
+
+  if (mode === "primary") {
+    const targetWidth = hasRef ? refWidth : width;
+    const targetHeight = hasRef ? refHeight : height;
+    if (canvas.width !== targetWidth) canvas.width = targetWidth;
+    if (canvas.height !== targetHeight) canvas.height = targetHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return false;
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.clearRect(0, 0, targetWidth, targetHeight);
+    if (hasRef) {
+      ctx.drawImage(referenceImage, 0, 0, refWidth, refHeight, 0, 0, refWidth, refHeight);
+    } else {
+      ctx.drawImage(image, width + 8, 0, width, height, 0, 0, width, height);
+    }
+    return true;
+  }
+
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
 
   const ctx = canvas.getContext("2d");
   if (!ctx) return false;
 
-  const pct = Number.isFinite(Number(opacityPct)) ? Number(opacityPct) : 50;
-  const alpha = Math.max(0, Math.min(1, pct / 100));
-
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = "source-over";
   ctx.clearRect(0, 0, width, height);
 
+  if (mode === "thumbnail") {
+    ctx.drawImage(image, 0, 0, width, height, 0, 0, width, height);
+    return true;
+  }
+
   if (mode === "split") {
-    ctx.drawImage(image, width + 8, 0, width, height, 0, 0, width, height);
+    drawThumbnailReference(ctx, image, width, height, hasRef ? referenceImage : null);
     const splitX = Math.round(width * alpha);
     if (splitX > 0) {
       ctx.save();
@@ -1222,7 +1286,7 @@ export function renderThumbnailProofOverlay(canvas, image, opacityPct = 50, mode
 
   if ((mode === "diff" || mode === "diff-raw") && typeof ctx.getImageData === "function") {
     const gain = mode === "diff" ? 6 : 1;
-    ctx.drawImage(image, width + 8, 0, width, height, 0, 0, width, height);
+    drawThumbnailReference(ctx, image, width, height, hasRef ? referenceImage : null);
     const primaryData = ctx.getImageData(0, 0, width, height);
     ctx.clearRect(0, 0, width, height);
     ctx.drawImage(image, 0, 0, width, height, 0, 0, width, height);
@@ -1243,7 +1307,7 @@ export function renderThumbnailProofOverlay(canvas, image, opacityPct = 50, mode
     return true;
   }
 
-  ctx.drawImage(image, width + 8, 0, width, height, 0, 0, width, height);
+  drawThumbnailReference(ctx, image, width, height, hasRef ? referenceImage : null);
   if (alpha > 0) {
     ctx.globalAlpha = alpha;
     ctx.drawImage(image, 0, 0, width, height, 0, 0, width, height);

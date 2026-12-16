@@ -36,7 +36,7 @@ const state = {
   canvasComparisonTools: new Set(),
   // Canvas tool parameters
   magnifierZoom: 4,
-  magnifierEnhancement: "histeq",
+  magnifierEnhancement: "none",
   magnifierLocked: false,
   magnifierLockPos: null,
   levelSweepPos: 0.5,
@@ -125,7 +125,10 @@ function createToastContainer() {
 document.addEventListener("DOMContentLoaded", async () => {
   initAboutPanels();
   initTabs();
-  initSubtabs("metadata", updateCaseControls);
+  initSubtabs("metadata", () => {
+    updateCaseControls();
+    syncThumbnailOverlayControls();
+  });
   initSubtabs("steg", syncStegSubtab);
   initSteg(renderAnalysisViews);
   initHomeNavigation();
@@ -137,6 +140,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
   initCompareButtons();
   initClientToolControls();
+  initCanvasDownloadButtons();
   initSearchFilters();
   initLightbox();
   initAppInfoDialog();
@@ -897,6 +901,9 @@ function clearQuantizedPreview() {
   if (quantizedResult) releaseEvidence(quantizedResult);
   quantizedResult = null;
   document.getElementById("clone-quantized-image").removeAttribute("src");
+  const dl = document.getElementById("clone-quantized-download");
+  dl?.removeAttribute("href");
+  dl?.classList.add("hidden");
   document.getElementById("clone-quantized-preview").hidden = true;
 }
 
@@ -918,7 +925,14 @@ async function renderQuantizedPreview() {
     quantizedResult = result;
     status.textContent = result.findings[0] ?? "";
     const url = result.evidence_files[0]?.url;
-    if (url) document.getElementById("clone-quantized-image").src = url;
+    if (url) {
+      document.getElementById("clone-quantized-image").src = url;
+      const dl = document.getElementById("clone-quantized-download");
+      if (dl) {
+        dl.href = url;
+        dl.classList.remove("hidden");
+      }
+    }
   } catch (error) {
     if (!request.signal.aborted) status.textContent = error.message;
   }
@@ -1279,7 +1293,7 @@ function syncPcaCardUi(imageId) {
     badge.textContent = "Complete";
     const titleMeta = document.createElement("span");
     titleMeta.className = "result-summary-meta";
-    titleMeta.textContent = cached.statusText || "Principal component metrics";
+    titleMeta.textContent = "Component variance & covariance";
     head.append(badge, titleMeta);
     metrics.append(head);
 
@@ -1635,12 +1649,13 @@ function resetPixelInspections() {
   for (const mode of ["hidden","color"]) {
     pixelInspectionGeneration[mode]++;
     setToolBusy(mode === "hidden" ? "steg" : "metadata", false, mode);
-    const {status,canvas,frame} = inspectionControls(mode);
+    const {status,canvas,frame,download} = inspectionControls(mode);
     status.textContent = mode === "hidden" ? "Inspect transparent RGB values or padding outside the visible JPEG frame."
       : "Compare embedded profile conversion with unconverted RGB.";
     canvas.hidden = true;
     canvas.width = canvas.height = 0;
     frame.classList.add("hidden");
+    download?.classList.add("hidden");
   }
 }
 
@@ -1656,7 +1671,12 @@ function ensureIccInspection() {
 function inspectionControls(mode) {
   const prefix = mode === "hidden" ? "pixel-inspection-" : "icc-inspection-";
   const control = suffix => document.getElementById(prefix + suffix);
-  return {status:control("status"), canvas:control("canvas"), frame:control("frame")};
+  return {
+    status: control("status"),
+    canvas: control("canvas"),
+    frame: control("frame"),
+    download: document.getElementById(mode === "hidden" ? "pixel-inspection-download" : "icc-download"),
+  };
 }
 
 // Run on demand so full-resolution PNG decoding does not block ordinary inspection.
@@ -1667,10 +1687,11 @@ async function inspectPixelDetails(mode) {
   const tool = mode === "hidden" ? "steg" : "metadata";
   setToolBusy(tool, true, mode, [mode === "hidden" ? "steg-tab-hidden" : "meta-tab-pixels"]);
   const isCurrent = () => state.currentImage === item && generation === pixelInspectionGeneration[mode];
-  const {status,canvas,frame} = inspectionControls(mode);
+  const {status,canvas,frame,download} = inspectionControls(mode);
   status.textContent = mode === "color" ? "Reading embedded ICC profile and comparing colors…" : "Inspecting image…";
   canvas.hidden = true;
   frame?.classList.add("hidden");
+  download?.classList.add("hidden");
   try {
     if (mode === "hidden") {
       const result = await new Promise((resolve, reject) => {
@@ -1720,6 +1741,7 @@ async function inspectPixelDetails(mode) {
     }
     canvas.hidden = false;
     frame?.classList.remove("hidden");
+    download?.classList.remove("hidden");
   } catch (error) {
     if (isCurrent()) status.textContent = error.message || "Pixel inspection failed.";
   } finally {
@@ -1852,14 +1874,18 @@ function setToolComparison(key, layer, mode) {
   const media = layer?.canvas || (layer?.url && [...content.querySelectorAll(".evidence-card-img")]
     .find(image => image.getAttribute("src") === layer.url));
   const overlay = mode ? mode === "overlay" : previous?.overlay;
-  if (previous && previous.view.media === media && Boolean(previous.overlay) === Boolean(overlay)) return;
+  const originalSrc = layer?.originalUrl || state.currentImage?.image_url;
+  if (previous && previous.view.media === media && Boolean(previous.overlay) === Boolean(overlay) &&
+      previous.original.getAttribute("src") === originalSrc) {
+    return;
+  }
   previous?.remove();
   delete state.activeSliders[key];
   state.comparingTools.delete(key);
   state.canvasComparisonTools.delete(key);
-  if (media && state.currentImage) {
+  if (media && originalSrc) {
     const view = inspectionView(media);
-    state.activeSliders[key] = new ComparisonSlider(view, state.currentImage.image_url, layer.label, previous?.split);
+    state.activeSliders[key] = new ComparisonSlider(view, originalSrc, layer.label, previous?.split);
     if (overlay) state.activeSliders[key].setOverlay(previous?.opacity ?? 60);
     state.comparingTools.add(key);
     if (layer.canvas) state.canvasComparisonTools.add(key);
@@ -1928,6 +1954,7 @@ function clearClientCanvasTools() {
     canvas.hidden = true;
     if (key !== "magnifier") setCanvasComparable(key, canvas, false);
   }
+  syncCanvasDownloads();
   lastNoiseRegionKey = null;
   const histogram = document.getElementById("histogram-preview-canvas");
   histogram.getContext("2d").clearRect(0, 0, histogram.width, histogram.height);
@@ -1985,6 +2012,7 @@ function setupClientCanvasTools(imageUrl) {
     const render = canvasRenderers[state.activeTab];
     if (render) void render();
     if (state.activeTab === "tab-ela") ensureElaQualityCurve();
+    if (thumbnailOverlayImage?.complete && thumbnailOverlayImage.naturalWidth > 8) drawThumbnailOverlay();
   };
   image.onerror = () => {
     if (image !== sourceImgElement) return;
@@ -2213,11 +2241,59 @@ function paintCanvasTool(tool, transform, effectKey = null) {
   context.putImageData(output, 0, 0);
   canvas.hidden = false;
   setCanvasComparable(tool, canvas, true);
+  syncCanvasDownloads(tool);
+}
+
+const canvasDownloadSpecs = [
+  { tool: "level-sweep", buttonId: "download-level-sweep", canvasId: "level-sweep-canvas",
+    suffix: () => subtabMode("sweep") === "adjust" ? "tone_adjustments.png" : "level_sweep.png" },
+  { tool: "luminance", buttonId: "download-luminance", canvasId: "luminance-canvas",
+    suffix: () => subtabMode("color") === "channels" ? `color_${document.getElementById("color-view").value}.png` : "luminance_gradient.png" },
+  { tool: "noise", buttonId: "download-noise", canvasId: "noise-canvas",
+    suffix: () => `noise_${state.noiseMode}.png` },
+  { tool: "ela", buttonId: "download-ela", canvasId: "ela-canvas",
+    suffix: () => `${state.elaDisplayMode === "ghost" ? "ela_heatmap" : "ela"}_q${state.elaQuality}.png` },
+  { tool: "icc", buttonId: "icc-download", canvasId: "icc-inspection-canvas",
+    suffix: () => "icc_color_comparison.png" },
+  { tool: "hidden", buttonId: "pixel-inspection-download", canvasId: "pixel-inspection-canvas",
+    suffix: () => "hidden_pixels.png" },
+];
+
+function syncCanvasDownloads(onlyTool) {
+  for (const spec of canvasDownloadSpecs) {
+    if (onlyTool && spec.tool !== onlyTool) continue;
+    const button = document.getElementById(spec.buttonId);
+    const canvas = document.getElementById(spec.canvasId);
+    if (button && canvas) button.classList.toggle("hidden", canvas.hidden || canvas.width <= 1);
+  }
+}
+
+function initCanvasDownloadButtons() {
+  for (const spec of canvasDownloadSpecs) {
+    const button = document.getElementById(spec.buttonId);
+    if (!button) continue;
+    button.addEventListener("click", () => {
+      const canvas = document.getElementById(spec.canvasId);
+      if (!canvas || canvas.hidden || !canvas.toBlob) return;
+      const base = (state.currentImage?.filename || "image").replace(/\.[^.]+$/, "");
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${base}_${spec.suffix()}`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }, "image/png");
+    });
+  }
 }
 
 function renderLevelSweep() {
   if (!canvasSource) return;
   const adjustMode = document.getElementById("sweep-tab-adjust").getAttribute("aria-selected") === "true";
+  const sweepTitle = document.getElementById("level-sweep-card-title");
+  if (sweepTitle) sweepTitle.textContent = adjustMode ? "Tone adjustments" : "Level sweep";
   let effectKey;
   let adjustments;
   let channels;
@@ -2261,6 +2337,11 @@ function renderLuminanceGradient() {
   const gradient = subtabMode("color") === "gradient";
   const viewSelect = document.getElementById("color-view");
   const view = viewSelect.value;
+  const lumTitle = document.getElementById("luminance-card-title");
+  if (lumTitle) {
+    const channelLabel = viewSelect.selectedOptions[0]?.textContent || view;
+    lumTitle.textContent = gradient ? "Luminance gradient" : `Color channel · ${channelLabel}`;
+  }
   document.getElementById("color-statistics").hidden = gradient || !canvasSource;
   const norm = document.getElementById("luminance-normalize").checked;
   const eq = document.getElementById("luminance-equalize").checked;
@@ -2403,6 +2484,16 @@ function strongestRegions(rows) {
 
 function renderNoiseAnalysis() {
   if (!canvasSource) return;
+  const noiseTitle = document.getElementById("noise-card-title");
+  if (noiseTitle) {
+    const names = {
+      median: "Median residual",
+      "residual-variance": "Residual variance",
+      laplacian: "High-pass (Laplacian)",
+      variance: "Local variance",
+    };
+    noiseTitle.textContent = names[state.noiseMode] || "Noise analysis";
+  }
   const kernel = Number(document.getElementById("noise-kernel").value);
   const windowSize = Number(document.getElementById("noise-window").value);
   const regionKey = `${state.currentImage?.id || ""}:${state.noiseMode}:${kernel}:${windowSize}`;
@@ -2549,6 +2640,13 @@ async function renderFastELA() {
       forensicCanvas.drawQualityCurve(document.getElementById("ela-curve-canvas"), elaGhostCurve.curve, quality);
     }
     canvas.hidden = false;
+    const elaTitle = document.getElementById("ela-card-title");
+    if (elaTitle) {
+      elaTitle.textContent = state.elaDisplayMode === "ghost"
+        ? `Intensity heatmap · Q${quality}`
+        : `Error level analysis · Q${quality}`;
+    }
+    syncCanvasDownloads("ela");
     status.textContent = [
       state.elaDisplayMode === "ghost"
         ? `Intensity heatmap at Q${quality} (palette runs from low to high error).`
@@ -3131,7 +3229,7 @@ function updateLeftSidebarAlerts(analyses = {}) {
 }
 
 const evidenceDisplays = {
-  metadata: { id: "metadata-proof-gallery", tool: "metadata", wrapper: "metadata-proof-container" },
+  metadata: { id: "metadata-proof-gallery", tool: "metadata", wrapper: "metadata-proof-container", outputMount: "outputs-metadata" },
   keypoint: { id: "keypoint-evidence-gallery", tool: "keypoint", outputMount: "outputs-keypoint", switcherId: "keypoint-output-switcher" },
   prnu: { id: "prnu-evidence-gallery", tool: "prnu", outputMount: "outputs-prnu", switcherId: "prnu-output-switcher" },
   shadow: { id: "shadow-evidence-gallery", tool: "shadow", outputMount: "outputs-shadow", switcherId: "shadow-output-switcher" },
@@ -3378,6 +3476,17 @@ function scopeToolEntryForTab(tool, key, entry, activeTab) {
     };
   }
 
+  if (tool === "metadata") {
+    const thumbnail = entry.metrics?.thumbnail;
+    return {
+      ...entry,
+      metrics: thumbnail ?? {},
+      findings: (entry.findings || []).filter((text) => /thumbnail/i.test(text)),
+      observations: (entry.observations || []).filter((obs) => /thumbnail/i.test(obs.id) || /thumbnail/i.test(obs.label)),
+      evidence_files: activeFiles,
+    };
+  }
+
   return activeFiles.length ? { ...entry, evidence_files: activeFiles } : entry;
 }
 
@@ -3452,19 +3561,16 @@ function renderDeepDiveModules(analyses, onlyTool) {
     const groups = files.length ? groupEvidenceFiles(files) : [];
     const wrapper = display.wrapper ? document.getElementById(display.wrapper) : null;
     wrapper?.classList.toggle("hidden", !files.length);
-    if (tool === "metadata") {
-      const status = document.getElementById("metadata-thumbnail-status");
-      const thumbnail = entry?.metrics?.thumbnail;
-      status.classList.toggle("hidden", files.length > 0 && thumbnail?.above_threshold_pct == null);
-      status.textContent = thumbnail?.above_threshold_pct != null
-        ? `Aligned luma difference · Mean ${thumbnail.mean_difference.toFixed(1)} · Max ${thumbnail.max_difference.toFixed(1)} · ${thumbnail.above_threshold_pct.toFixed(1)}% above ${thumbnail.difference_threshold} levels`
-        : state.currentImage?.inspection?.thumbnailBlob
-        ? entry?.findings?.find(text => /thumbnail.*(skipped|could not)/i.test(text)) ?? "Waiting for the embedded thumbnail comparison."
-        : "No embedded thumbnail was found.";
-    }
     const switcher = display.switcherId ? document.getElementById(display.switcherId) : null;
 
     const { tabs, activeTab } = findActiveOutputTab(key, groups);
+    if (tool === "metadata") {
+      const status = document.getElementById("metadata-thumbnail-status");
+      status.classList.toggle("hidden", files.length > 0 || Boolean(activeTab?.pending));
+      status.textContent = state.currentImage?.inspection?.thumbnailBlob
+        ? entry?.findings?.find(text => /thumbnail.*(skipped|could not)/i.test(text)) ?? "Waiting for the embedded thumbnail comparison."
+        : "No embedded thumbnail was found.";
+    }
     syncToolDockContext(tool, key, activeTab);
     const advancedControls = document.getElementById(`${tool}-advanced-controls`);
     const advancedActions = document.getElementById(`${tool}-advanced-actions`);
@@ -3489,8 +3595,12 @@ function renderDeepDiveModules(analyses, onlyTool) {
     if (activeTab?.pending || activeTab?.unavailable || activeTab?.onDemand) {
       state.outputFilters[key] = activeTab.id;
       wrapper?.classList.remove("hidden");
+      if (tool === "metadata") {
+        document.getElementById("thumbnail-overlay-stage")?.classList.add("hidden");
+        document.getElementById("tool-content-metadata")?.classList.remove("hidden");
+        renderThumbnailOverlay(null);
+      }
       gallery.classList.remove("hidden");
-      if (tool === "metadata") renderThumbnailOverlay(null);
       if (display.outputMount) renderToolOutputs(display.outputMount, null);
       renderOutputSwitcher(switcher, tabs, activeTab?.id, key);
       const message = galleryEmptyMessage(null, key);
@@ -3518,7 +3628,8 @@ function renderDeepDiveModules(analyses, onlyTool) {
       continue;
     }
     if (display.outputMount) {
-      const scopedEntry = entry?.status ? scopeToolEntryForTab(tool, key, entry, activeTab) : null;
+      const hasOutput = tool !== "metadata" || files.length > 0 || Boolean(entry?.metrics?.thumbnail);
+      const scopedEntry = hasOutput && entry?.status ? scopeToolEntryForTab(tool, key, entry, activeTab) : null;
       renderToolOutputs(display.outputMount, scopedEntry, {
         containerId: display.id,
         groups,
@@ -3554,7 +3665,12 @@ function renderDeepDiveModules(analyses, onlyTool) {
       advancedViews.renderPeakInspector(gallery, advancedControls, entry, inspector);
     }
     renderOutputSwitcher(switcher, tabs, activeTab?.id, key);
-    if (tool === "metadata") renderThumbnailOverlay(files.find((file) => file.name === "thumbnail_vs_primary.png")?.url);
+    if (tool === "metadata") {
+      const proofUrl = files.find((file) => file.name === "thumbnail_vs_primary.png")?.url;
+      document.getElementById("thumbnail-overlay-stage")?.classList.toggle("hidden", !proofUrl);
+      document.getElementById("tool-content-metadata")?.classList.toggle("hidden", Boolean(proofUrl));
+      renderThumbnailOverlay(proofUrl);
+    }
     if (state.comparingTools.has(tool) && !canvasComparisons[tool]) {
       setToolComparison(tool, comparisonLayer(tool));
     }
@@ -3568,39 +3684,79 @@ function renderDeepDiveModules(analyses, onlyTool) {
 }
 
 let thumbnailOverlayImage;
+
 function syncThumbnailOverlayControls() {
   const slider = document.getElementById("thumbnail-opacity");
   const modeSelect = document.getElementById("thumbnail-overlay-mode");
+  const refSelect = document.getElementById("thumbnail-reference");
   const valueEl = document.getElementById("thumbnail-opacity-value");
   const labelEl = document.getElementById("thumbnail-opacity-label");
   const view = subtabMode("thumbnail");
-  const mode = view === "thumbnail" || view === "primary" ? view : modeSelect.value;
-  const isolated = mode === "thumbnail" || mode === "primary";
+  const mode = view === "thumbnail" || view === "primary" || view === "side-by-side" ? view : modeSelect.value;
+  const reference = refSelect?.value === "original" ? "original" : "decoded";
+  const isolated = mode === "thumbnail" || mode === "primary" || mode === "side-by-side";
   const pct = isolated ? (mode === "thumbnail" ? 100 : 0) : Number(slider?.value ?? 50);
   document.getElementById("thumbnail-compare-controls").hidden = isolated;
+  const refControl = document.getElementById("thumbnail-reference-control");
+  if (refControl) refControl.hidden = mode === "thumbnail";
+  const controlsCard = document.getElementById("thumbnail-controls-card");
+  if (controlsCard) {
+    const inStructure = !document.getElementById("meta-panel-structure")?.hidden;
+    const hasProof = !document.getElementById("metadata-proof-container")?.classList.contains("hidden") && Boolean(thumbnailOverlayImage);
+    const hasVisibleControl = !refControl?.hidden || !isolated;
+    controlsCard.classList.toggle("hidden", !(inStructure && hasProof && hasVisibleControl));
+  }
+  const refLabel = reference === "original" ? "original image" : "decoded image";
+  const cardTitle = document.getElementById("thumbnail-card-title");
+  if (cardTitle) {
+    cardTitle.textContent = mode === "side-by-side" ? "Side-by-side comparison"
+      : mode === "thumbnail" ? "Aligned embedded EXIF thumbnail"
+      : mode === "primary" ? (reference === "original" ? "Original image" : "Decoded image (aligned & center-cropped)")
+      : `Embedded thumbnail vs ${refLabel}`;
+  }
   const isDifference = mode === "diff" || mode === "diff-raw";
   if (valueEl) valueEl.textContent = `${pct}%`;
   if (labelEl) labelEl.textContent = mode === "split" ? "Thumbnail split" : isDifference ? "Difference opacity" : "Thumbnail opacity";
   const hint = document.getElementById("thumbnail-overlay-hint");
-  if (hint) hint.textContent = mode === "thumbnail" ? "Aligned embedded EXIF thumbnail"
-    : mode === "primary" ? "Primary image resized and center-cropped to match the thumbnail"
+  if (hint) hint.textContent = mode === "side-by-side"
+    ? (reference === "original" ? "Left: aligned embedded EXIF thumbnail · Right: full original image" : "Left: aligned embedded EXIF thumbnail · Right: center-cropped decoded image")
+    : mode === "thumbnail" ? "Aligned embedded EXIF thumbnail"
+    : mode === "primary"
+    ? (reference === "original" ? "Full original uploaded image at its native aspect ratio" : "Decoded primary image resized and center-cropped to match the thumbnail")
+    : mode === "split" ? `0% = ${refLabel} · 100% = embedded EXIF thumbnail (drag slider to wipe)`
     : isDifference
-    ? "0% = decoded primary · 100% = RGB difference"
-    : "0% = decoded primary · 100% = embedded EXIF thumbnail";
-  return { pct, mode };
+    ? `0% = ${refLabel} · 100% = RGB difference`
+    : `0% = ${refLabel} · 100% = embedded EXIF thumbnail`;
+  return { pct, mode, reference };
 }
 
 function drawThumbnailOverlay() {
-  const { pct, mode } = syncThumbnailOverlayControls();
+  const { pct, mode, reference } = syncThumbnailOverlayControls();
   const canvas = document.getElementById("thumbnail-overlay");
-  renderThumbnailProofOverlay(canvas, thumbnailOverlayImage, pct, mode);
+  const referenceImage = reference === "original" && sourceImgElement?.complete &&
+    (sourceImgElement.naturalWidth || sourceImgElement.width) > 0
+    ? sourceImgElement
+    : null;
+  renderThumbnailProofOverlay(canvas, thumbnailOverlayImage, pct, mode, referenceImage);
 }
 
 function renderThumbnailOverlay(url) {
   syncThumbnailOverlayControls();
+  const download = document.getElementById("thumbnail-download");
+  if (download) {
+    if (url) {
+      download.href = url;
+      download.download = "thumbnail_vs_primary.png";
+      download.classList.remove("hidden");
+    } else {
+      download.removeAttribute("href");
+      download.classList.add("hidden");
+    }
+  }
   if (!url) {
     lastThumbnailOverlayUrl = null;
     thumbnailOverlayImage = null;
+    syncThumbnailOverlayControls();
     const canvas = document.getElementById("thumbnail-overlay");
     canvas?.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
     return;
@@ -3621,6 +3777,7 @@ function renderThumbnailOverlay(url) {
 document.getElementById("thumbnail-opacity")?.addEventListener("input", drawThumbnailOverlay);
 document.getElementById("thumbnail-opacity")?.addEventListener("change", drawThumbnailOverlay);
 document.getElementById("thumbnail-overlay-mode")?.addEventListener("change", drawThumbnailOverlay);
+document.getElementById("thumbnail-reference")?.addEventListener("change", drawThumbnailOverlay);
 
 function renderOutputSwitcher(mount, tabs, activeId, filterKey) {
   if (!mount) return;

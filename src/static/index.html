@@ -3,9 +3,27 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Image Forensics Studio</title>
+  <title>Image Forensics Studio | Free ELA, EXIF &amp; Clone Detection Tools</title>
+  <meta name="description" content="Inspect photo metadata, check for cloned regions and explore JPEG error level analysis in your browser. Local images stay on your device.">
+  <link rel="canonical" href="https://imageforensics.nahil.xyz/">
+  <meta property="og:url" content="https://imageforensics.nahil.xyz/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Image Forensics Studio | Free ELA, EXIF &amp; Clone Detection Tools">
+  <meta property="og:description" content="Inspect photo metadata, check for cloned regions and explore JPEG error level analysis in your browser. Local images stay on your device.">
+  <meta property="og:site_name" content="Image Forensics Studio">
   <meta name="theme-color" content="#09090b">
-  <meta name="description" content="Inspect images locally in your browser. Selected image files are not uploaded.">
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "Image Forensics Studio",
+      "url": "https://imageforensics.nahil.xyz/",
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "Any",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "featureList": ["EXIF metadata inspection", "JPEG error level analysis", "Copy-move detection", "Steganography analysis"]
+    }
+  </script>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/app-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./css/tailwind.input.css">
@@ -396,6 +414,12 @@
                 <button id="remote-image-submit" type="submit" class="case-action-btn w-full justify-center">Fetch image</button>
               </form>
             </section>
+            <nav aria-label="Image forensics guides" class="col-span-full flex flex-wrap justify-center gap-x-5 gap-y-2 text-sm text-zinc-300">
+              <span>Local files stay on your device. Learn about</span>
+              <a class="underline underline-offset-4 hover:text-white" href="/error-level-analysis/">Error level analysis</a>
+<a class="underline underline-offset-4 hover:text-white" href="/exif-metadata/">EXIF metadata</a>
+<a class="underline underline-offset-4 hover:text-white" href="/copy-move-detection/">Copy-move detection</a>
+            </nav>
           </div>
 
           <!-- ACTIVE TARGET WORKBENCH (shown when target is loaded) -->
@@ -552,40 +576,32 @@
             <div role="tabpanel" id="meta-panel-structure" aria-labelledby="meta-tab-structure" hidden="until-found">
               <div class="space-y-4">
                 <p id="metadata-thumbnail-status" class="panel-card" role="status"></p>
-                <div id="metadata-proof-container" class="panel-card hidden">
+                <div id="metadata-proof-container" class="space-y-4 hidden">
                   <div id="thumbnail-tablist" class="output-switcher" aria-label="Thumbnail views">
                     <button type="button" class="output-switcher-btn" id="thumbnail-view-compare" data-view-mode="compare" aria-selected="true" aria-controls="thumbnail-preview-panel">Compare</button>
+                    <button type="button" class="output-switcher-btn" id="thumbnail-view-side" data-view-mode="side-by-side" aria-selected="false" aria-controls="thumbnail-preview-panel">Side-by-side</button>
                     <button type="button" class="output-switcher-btn" id="thumbnail-view-thumbnail" data-view-mode="thumbnail" aria-selected="false" aria-controls="thumbnail-preview-panel">Embedded thumbnail</button>
-                    <button type="button" class="output-switcher-btn" id="thumbnail-view-primary" data-view-mode="primary" aria-selected="false" aria-controls="thumbnail-preview-panel">Aligned primary</button>
+                    <button type="button" class="output-switcher-btn" id="thumbnail-view-primary" data-view-mode="primary" aria-selected="false" aria-controls="thumbnail-preview-panel">Primary image</button>
                   </div>
-                  <div class="panel-toolbar mb-4">
-                    <h3 class="panel-heading">Embedded thumbnail vs decoded image</h3>
-                    <div id="thumbnail-compare-controls" class="flex flex-wrap items-center gap-3">
-                      <select id="thumbnail-overlay-mode" class="select-input" aria-label="Thumbnail comparison mode">
-                        <option value="blend" selected>Blend overlay</option>
-                        <option value="split">Split wipe</option>
-                        <option value="diff-raw">RGB difference</option>
-                        <option value="diff">RGB difference ×6</option>
-                      </select>
-                      <label class="inline-range-control">
-                        <span id="thumbnail-opacity-label">Thumbnail opacity</span>
-                        <input id="thumbnail-opacity" type="range" min="0" max="100" value="100">
-                        <span id="thumbnail-opacity-value" class="font-mono text-xs text-zinc-200 tabular-nums w-10 text-right">100%</span>
-                      </label>
-                    </div>
-                  </div>
-                  <div id="thumbnail-preview-panel" role="tabpanel" class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-                    <div class="xl:col-span-5 space-y-2">
-                      <div class="canvas-frame">
-                        <canvas id="thumbnail-overlay" class="analysis-canvas" role="img" aria-label="Embedded thumbnail blended over the decoded image"></canvas>
+                  <article class="evidence-card" id="thumbnail-preview-panel" role="tabpanel">
+                    <div class="evidence-card-body">
+                      <div class="evidence-card-main">
+                        <h3 id="thumbnail-card-title" class="evidence-card-title">Embedded thumbnail vs decoded image</h3>
                       </div>
-                      <p id="thumbnail-overlay-hint" class="text-[11px] font-mono text-zinc-400">0% = decoded primary · 100% = embedded EXIF thumbnail</p>
+                      <div class="evidence-card-actions">
+                        <a id="thumbnail-download" class="evidence-action hidden" download="thumbnail_vs_primary.png">Download</a>
+                      </div>
                     </div>
-                    <div class="xl:col-span-7" id="tool-content-metadata">
+                    <div id="thumbnail-overlay-stage" class="evidence-card-preview">
+                      <canvas id="thumbnail-overlay" class="analysis-canvas" role="img" aria-label="Embedded thumbnail comparison"></canvas>
+                    </div>
+                    <div id="tool-content-metadata" class="hidden">
                       <div id="metadata-proof-gallery" class="evidence-groups"></div>
                     </div>
-                  </div>
+                    <p id="thumbnail-overlay-hint" class="evidence-card-caption">0% = decoded image · 100% = RGB difference</p>
+                  </article>
                 </div>
+                <div id="outputs-metadata" class="outputs-mount"></div>
 
               </div>
             </div>
@@ -600,15 +616,20 @@
 
             <!-- Panel 4: ICC Profile -->
             <div role="tabpanel" id="meta-panel-pixels" aria-labelledby="meta-tab-pixels" hidden="until-found">
-              <section class="panel-card space-y-4" aria-labelledby="icc-heading">
-                <div class="panel-toolbar">
-                  <h3 id="icc-heading" class="panel-heading">ICC color comparison</h3>
+              <article class="evidence-card" aria-labelledby="icc-heading">
+                <div class="evidence-card-body">
+                  <div class="evidence-card-main">
+                    <h3 id="icc-heading" class="evidence-card-title">ICC color comparison</h3>
+                  </div>
+                  <div class="evidence-card-actions">
+                    <button id="icc-download" type="button" class="evidence-action hidden">Download</button>
+                  </div>
                 </div>
-                <p id="icc-inspection-status" class="text-xs text-zinc-300 font-mono" role="status">Compare embedded profile conversion with unconverted RGB.</p>
-                <div id="icc-inspection-frame" class="canvas-frame hidden">
+                <div id="icc-inspection-frame" class="evidence-card-preview hidden">
                   <canvas id="icc-inspection-canvas" class="analysis-canvas" role="img" aria-label="Pixel inspection result" hidden></canvas>
                 </div>
-              </section>
+                <p id="icc-inspection-status" class="evidence-card-caption" role="status">Compare embedded profile conversion with unconverted RGB.</p>
+              </article>
             </div>
 
             <!-- Panel 6: C2PA Content Credentials -->
@@ -617,7 +638,36 @@
             </div>
           </div>
 
-          <aside class="studio-dock" aria-label="Metadata description">
+          <aside class="studio-dock" aria-label="Metadata controls and description">
+            <div id="thumbnail-controls-card" class="dock-card space-y-3 hidden">
+              <div class="dock-card-header"><span>Thumbnail settings</span></div>
+              <div id="thumbnail-reference-control" class="dock-control">
+                <label for="thumbnail-reference" class="dock-label">Reference image</label>
+                <select id="thumbnail-reference" class="select-input">
+                  <option value="decoded" selected>Decoded image</option>
+                  <option value="original">Original image</option>
+                </select>
+              </div>
+              <div id="thumbnail-compare-controls" class="space-y-3">
+                <div class="dock-control">
+                  <label for="thumbnail-overlay-mode" class="dock-label">Comparison mode</label>
+                  <select id="thumbnail-overlay-mode" class="select-input">
+                    <option value="blend">Blend overlay</option>
+                    <option value="split">Split wipe</option>
+                    <option value="diff-raw">RGB difference</option>
+                    <option value="diff" selected>RGB difference ×6</option>
+                  </select>
+                </div>
+                <div class="dock-slider-row">
+                  <div class="dock-slider-head">
+                    <label for="thumbnail-opacity" class="dock-label" id="thumbnail-opacity-label">Difference opacity</label>
+                    <output id="thumbnail-opacity-value" class="dock-val" for="thumbnail-opacity">100%</output>
+                  </div>
+                  <input id="thumbnail-opacity" type="range" min="0" max="100" value="100" aria-label="Thumbnail comparison opacity">
+                </div>
+              </div>
+            </div>
+
             <div class="dock-card dock-description-card">
               <div class="dock-card-header"><span>About this tool</span><span class="dock-about-scope"></span></div>
               <div id="metadata-about-text" class="dock-about-body"></div>
@@ -678,18 +728,21 @@
               </section>
             </div>
             <div role="tabpanel" class="space-y-4" id="steg-panel-hidden" aria-labelledby="steg-tab-hidden" hidden="until-found">
-              <section class="panel-card space-y-4" aria-labelledby="hidden-pixels-heading">
-                <div class="panel-toolbar">
-                  <h3 id="hidden-pixels-heading" class="panel-heading">Hidden pixels</h3>
-                  <div class="flex flex-wrap gap-2">
-                    <button id="hidden-pixels-button" type="button" class="case-action-btn">Inspect hidden pixels</button>
+              <article class="evidence-card" aria-labelledby="hidden-pixels-heading">
+                <div class="evidence-card-body">
+                  <div class="evidence-card-main">
+                    <h3 id="hidden-pixels-heading" class="evidence-card-title">Hidden pixels</h3>
+                  </div>
+                  <div class="evidence-card-actions">
+                    <button id="hidden-pixels-button" type="button" class="evidence-action">Inspect hidden pixels</button>
+                    <button id="pixel-inspection-download" type="button" class="evidence-action hidden">Download</button>
                   </div>
                 </div>
-                <p id="pixel-inspection-status" class="text-xs text-zinc-300 font-mono" role="status">Inspect transparent RGB values or padding outside the visible JPEG frame.</p>
-                <div id="pixel-inspection-frame" class="canvas-frame hidden">
+                <div id="pixel-inspection-frame" class="evidence-card-preview hidden">
                   <canvas id="pixel-inspection-canvas" class="analysis-canvas" role="img" aria-label="Pixel inspection result" hidden></canvas>
                 </div>
-              </section>
+                <p id="pixel-inspection-status" class="evidence-card-caption" role="status">Inspect transparent RGB values or padding outside the visible JPEG frame.</p>
+              </article>
             </div>
             <div role="tabpanel" class="space-y-4" id="steg-panel-stats" aria-labelledby="steg-tab-stats" hidden="until-found">
               <section class="panel-card space-y-3" data-steg-scan hidden>
@@ -786,15 +839,23 @@
                 </div>
               </section>
             </div>
-            <div id="steg-output" class="panel-card space-y-2" hidden>
-              <h4 class="font-semibold">Latest extraction</h4>
-              <p id="steg-info" class="break-all"></p>
+            <article id="steg-output" class="evidence-card" hidden>
+              <div class="evidence-card-body">
+                <div class="evidence-card-main">
+                  <h4 class="evidence-card-title">Latest extraction</h4>
+                </div>
+                <div class="evidence-card-actions">
+                  <a id="steg-save-image" class="evidence-action" hidden>Download PNG</a>
+                  <a id="steg-save" class="evidence-action" hidden>Save bytes</a>
+                </div>
+              </div>
+              <div class="evidence-card-preview steg-image-preview">
+                <img alt="Selected bit plane at source resolution" id="steg-image" class="evidence-card-img" hidden>
+              </div>
+              <p id="steg-info" class="evidence-card-caption break-all"></p>
               <pre id="steg-preview" class="steg-code-pre"></pre>
-              <img alt="Selected bit plane at source resolution" id="steg-image" class="max-w-full" hidden>
-              <p>Treat extracted bytes as untrusted. Only the measurements and hashes enter the report.</p>
-              <a id="steg-save" class="case-action-btn">Save bytes</a>
-              <a id="steg-save-image" class="case-action-btn">Save plane PNG</a>
-            </div>
+              <p class="panel-subtext">Treat extracted bytes as untrusted. Only the measurements and hashes enter the report.</p>
+            </article>
           </div>
           <aside class="studio-dock" aria-label="Steganography description">
             <div class="dock-card dock-description-card">
@@ -863,8 +924,8 @@
               <div class="dock-control">
                 <label for="magnifier-enhancement-select" class="dock-label">Loupe filter</label>
                 <select id="magnifier-enhancement-select" class="select-input w-full">
-                  <option value="none">None (original pixels)</option>
-                  <option value="histeq" selected>Histogram equalization</option>
+                  <option value="none" selected>None (original pixels)</option>
+                  <option value="histeq">Histogram equalization</option>
                   <option value="contrast">Auto contrast</option>
                   <option value="contrast-channel">Auto contrast by channel</option>
                   <option value="edges">Laplacian edges</option>
@@ -915,11 +976,19 @@
               <button type="button" class="output-switcher-btn" id="sweep-tab-slice" aria-selected="true" aria-controls="sweep-slice-controls">Level sweep</button>
               <button type="button" class="output-switcher-btn" id="sweep-tab-adjust" aria-selected="false" aria-controls="sweep-adjust-controls">Tone adjustments</button>
             </div>
-            <div class="studio-stage">
-              <div id="tool-content-level-sweep" class="canvas-stage-inner">
+            <article class="evidence-card">
+              <div class="evidence-card-body">
+                <div class="evidence-card-main">
+                  <h3 id="level-sweep-card-title" class="evidence-card-title">Level sweep</h3>
+                </div>
+                <div class="evidence-card-actions">
+                  <button id="download-level-sweep" type="button" class="evidence-action hidden">Download</button>
+                </div>
+              </div>
+              <div id="tool-content-level-sweep" class="evidence-card-preview canvas-stage-inner">
                 <canvas id="level-sweep-canvas" class="analysis-canvas" role="img" aria-label="Tone Analysis preview"></canvas>
               </div>
-            </div>
+            </article>
 
             <section id="sweep-histogram-card" class="panel-card space-y-3">
               <div class="panel-toolbar">
@@ -995,9 +1064,9 @@
                 </label>
                 <div class="dock-slider-head">
                   <label for="opacity-level-sweep" class="dock-label">Layer opacity</label>
-                  <output id="opacity-level-sweep-val" for="opacity-level-sweep" class="dock-val">95%</output>
+                  <output id="opacity-level-sweep-val" for="opacity-level-sweep" class="dock-val">100%</output>
                 </div>
-                <input id="opacity-level-sweep" type="range" data-layer-opacity="level-sweep" min="0" max="100" value="95" aria-label="Tone Analysis layer opacity">
+                <input id="opacity-level-sweep" type="range" data-layer-opacity="level-sweep" min="0" max="100" value="100" aria-label="Tone Analysis layer opacity">
               </div>
             </div>
 
@@ -1032,16 +1101,24 @@
               <button type="button" class="output-switcher-btn" id="color-view-gradient" data-view-mode="gradient" aria-selected="true" aria-controls="color-preview-panel">Luminance gradient</button>
               <button type="button" class="output-switcher-btn" id="color-view-channels" data-view-mode="channels" aria-selected="false" aria-controls="color-preview-panel">Color channels</button>
             </div>
-            <div class="studio-stage" id="color-preview-panel" role="tabpanel">
-              <div id="tool-content-luminance" class="canvas-stage-inner">
+            <article class="evidence-card" id="color-preview-panel" role="tabpanel">
+              <div class="evidence-card-body">
+                <div class="evidence-card-main">
+                  <h3 id="luminance-card-title" class="evidence-card-title">Luminance gradient</h3>
+                </div>
+                <div class="evidence-card-actions">
+                  <button id="download-luminance" type="button" class="evidence-action hidden">Download</button>
+                </div>
+              </div>
+              <div id="tool-content-luminance" class="evidence-card-preview canvas-stage-inner">
                 <canvas id="luminance-canvas" class="analysis-canvas" role="img" aria-label="Color Analysis preview"></canvas>
               </div>
-            </div>
+            </article>
 
             <section id="color-statistics" class="panel-card space-y-3" hidden>
               <div class="panel-toolbar">
                 <h3 class="panel-heading">Channel distribution</h3>
-                <span id="color-channel-label" class="count-pill">Red</span>
+                <span id="color-channel-label" class="count-pill">Chroma blue (Cb)</span>
               </div>
               <canvas id="color-histogram" class="histogram-preview-canvas w-full" width="256" height="80" role="img" aria-label="Selected channel histogram"></canvas>
               <dl id="color-statistics-metrics" class="result-metrics"></dl>
@@ -1059,7 +1136,7 @@
                     <option value="green">Green</option>
                     <option value="blue">Blue</option>
                     <option value="luma">Luminance (Y)</option>
-                    <option value="cb">Chroma blue (Cb)</option>
+                    <option value="cb" selected>Chroma blue (Cb)</option>
                     <option value="cr">Chroma red (Cr)</option>
                   </select>
                 </div>
@@ -1101,9 +1178,9 @@
                 </label>
                 <div class="dock-slider-head">
                   <label for="opacity-luminance" class="dock-label">Layer opacity</label>
-                  <output id="opacity-luminance-val" for="opacity-luminance" class="dock-val">95%</output>
+                  <output id="opacity-luminance-val" for="opacity-luminance" class="dock-val">100%</output>
                 </div>
-                <input id="opacity-luminance" type="range" data-layer-opacity="luminance" min="0" max="100" value="95" aria-label="Luminance layer opacity">
+                <input id="opacity-luminance" type="range" data-layer-opacity="luminance" min="0" max="100" value="100" aria-label="Luminance layer opacity">
               </div>
             </div>
 
@@ -1140,11 +1217,19 @@
               <button type="button" class="output-switcher-btn" id="noise-view-laplacian" data-view-mode="laplacian" aria-selected="false" aria-controls="noise-preview-panel">High-pass (Laplacian)</button>
               <button type="button" class="output-switcher-btn" id="noise-view-variance" data-view-mode="variance" aria-selected="false" aria-controls="noise-preview-panel">Local variance</button>
             </div>
-            <div class="studio-stage" id="noise-preview-panel" role="tabpanel">
-              <div id="tool-content-noise" class="canvas-stage-inner">
+            <article class="evidence-card" id="noise-preview-panel" role="tabpanel">
+              <div class="evidence-card-body">
+                <div class="evidence-card-main">
+                  <h3 id="noise-card-title" class="evidence-card-title">Median residual</h3>
+                </div>
+                <div class="evidence-card-actions">
+                  <button id="download-noise" type="button" class="evidence-action hidden">Download</button>
+                </div>
+              </div>
+              <div id="tool-content-noise" class="evidence-card-preview canvas-stage-inner">
                 <canvas id="noise-canvas" class="analysis-canvas" role="img" aria-label="Median-filter residual preview"></canvas>
               </div>
-            </div>
+            </article>
 
             <details id="noise-regions" class="panel-card hidden" open><summary>Residual variance by region</summary><div></div></details>
           </div>
@@ -1187,9 +1272,9 @@
                 </label>
                 <div class="dock-slider-head">
                   <label for="opacity-noise" class="dock-label">Layer opacity</label>
-                  <output id="opacity-noise-val" for="opacity-noise" class="dock-val">95%</output>
+                  <output id="opacity-noise-val" for="opacity-noise" class="dock-val">100%</output>
                 </div>
-                <input id="opacity-noise" type="range" data-layer-opacity="noise" min="0" max="100" value="95" aria-label="Noise layer opacity">
+                <input id="opacity-noise" type="range" data-layer-opacity="noise" min="0" max="100" value="100" aria-label="Noise layer opacity">
               </div>
             </div>
 
@@ -1226,14 +1311,22 @@
               <button type="button" class="output-switcher-btn" id="ela-view-ghost" data-view-mode="ghost" aria-selected="false" aria-controls="ela-live-panel">Intensity heatmap</button>
             </div>
             <div id="tool-content-ela" class="w-full">
-              <div id="ela-live-panel" class="studio-stage-card" role="tabpanel">
-                <div class="canvas-stage-inner flex-col gap-3">
-                  <div class="ela-live-bar">
-                    <span id="ela-preview-status" class="text-xs text-zinc-400 font-mono" role="status" hidden></span>
+              <article id="ela-live-panel" class="evidence-card" role="tabpanel">
+                <div class="evidence-card-body">
+                  <div class="evidence-card-main">
+                    <h3 id="ela-card-title" class="evidence-card-title">Error level analysis</h3>
                   </div>
+                  <div class="evidence-card-actions">
+                    <button id="download-ela" type="button" class="evidence-action hidden">Download</button>
+                  </div>
+                </div>
+                <div class="evidence-card-preview canvas-stage-inner">
                   <canvas id="ela-canvas" class="analysis-canvas" role="img" aria-label="JPEG recompression difference preview" hidden></canvas>
                 </div>
-              </div>
+                <div class="ela-live-bar">
+                  <span id="ela-preview-status" class="evidence-card-caption" role="status" hidden></span>
+                </div>
+              </article>
             </div>
 
             <section id="ela-curve-box" class="panel-card space-y-3" hidden>
@@ -1289,9 +1382,9 @@
                 </label>
                 <div class="dock-slider-head">
                   <label for="opacity-ela" class="dock-label">Layer opacity</label>
-                  <output id="opacity-ela-val" for="opacity-ela" class="dock-val">95%</output>
+                  <output id="opacity-ela-val" for="opacity-ela" class="dock-val">100%</output>
                 </div>
-                <input id="opacity-ela" type="range" data-layer-opacity="ela" min="0" max="100" value="95" aria-label="ELA layer opacity">
+                <input id="opacity-ela" type="range" data-layer-opacity="ela" min="0" max="100" value="100" aria-label="ELA layer opacity">
               </div>
             </div>
 
@@ -1494,7 +1587,7 @@
             <article id="pca-preview-card" class="evidence-card" role="tabpanel">
               <div class="evidence-card-body">
                 <div class="evidence-card-main">
-                  <span id="pca-preview-status" role="status" class="text-xs font-mono text-zinc-400"></span>
+                  <span id="pca-preview-status" role="status" class="evidence-card-title"></span>
                 </div>
                 <div class="evidence-card-actions">
                   <a id="pca-preview-download" class="evidence-action hidden" download="pca_preview.png">Download</a>
@@ -1599,9 +1692,19 @@
           <div class="studio-stage-scrollable space-y-4">
             <div id="keypoint-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Copy-move views"></div>
             <div id="tool-content-keypoint" class="w-full">
-              <div id="clone-quantized-preview" class="panel-card space-y-3" hidden>
-                <p id="clone-quantized-status" role="status"></p>
-                <img id="clone-quantized-image" class="max-w-full" alt="Quantized luminance blocks">
+              <div id="clone-quantized-preview" class="evidence-card" hidden>
+                <div class="evidence-card-body">
+                  <div class="evidence-card-main">
+                    <h3 class="evidence-card-title">Quantized luminance blocks</h3>
+                  </div>
+                  <div class="evidence-card-actions">
+                    <a id="clone-quantized-download" class="evidence-action hidden" download="quantized_blocks.png">Download</a>
+                  </div>
+                </div>
+                <div class="evidence-card-preview">
+                  <img id="clone-quantized-image" class="evidence-card-img" alt="Quantized luminance blocks">
+                </div>
+                <p id="clone-quantized-status" class="evidence-card-caption" role="status"></p>
               </div>
               <div id="keypoint-evidence-gallery" class="evidence-groups">
                 <div class="evidence-empty">Waiting for repeated-region results.</div>

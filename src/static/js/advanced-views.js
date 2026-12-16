@@ -206,15 +206,19 @@ function renderPeaks(host, controls, frequency, showLocalSpectra, frame, item, p
   const marker = element("span", "advanced-region-marker fft-peak-marker", "+");
   marker.setAttribute("aria-hidden", "true");
   frame.append(marker);
-  const original = element("figure", "space-y-2");
-  const preview = element("div", "advanced-image-picker peak-source-preview");
-  const img = element("img", "");
+  const original = element("article", "evidence-card");
+  const tileHead = element("div", "evidence-card-body");
+  const tileMain = element("div", "evidence-card-main");
+  tileMain.append(element("h4", "evidence-card-title", "Strongest sampled tile"));
+  tileHead.append(tileMain);
+  const preview = element("div", "evidence-card-preview peak-source-preview");
+  const img = element("img", "evidence-card-img");
   img.alt = "Original image with the strongest sampled tile highlighted";
   img.src = item.image_url;
   const tile = element("span", "peak-source-tile");
   tile.setAttribute("aria-hidden", "true");
   preview.append(img, tile);
-  original.append(element("figcaption", "text-sm", "Strongest sampled tile"), preview);
+  original.append(tileHead, preview);
   const positionTile = ([x, y]) => {
     if (!img.naturalWidth || !img.naturalHeight) return;
     tile.style.left = `${100 * x / img.naturalWidth}%`;
@@ -243,7 +247,7 @@ function renderPeaks(host, controls, frequency, showLocalSpectra, frame, item, p
   local.type = "button";
   local.onclick = showLocalSpectra;
   controls.append(labelField("Measured peak", select), local);
-  host.append(readout, original);
+  host.append(original, readout);
 }
 
 function renderQuantization(host, controls, target, references) {
@@ -402,7 +406,7 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) 
         entry.cancelButton = cancel;
         entry.output = output;
         settings.append(form);
-        panel.append(status, output);
+        panel.append(output, status);
         form.onsubmit = event => {
           event.preventDefault();
           if (!form.reportValidity()) return;
@@ -430,6 +434,7 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) 
     entry.runButton.disabled = Boolean(running) || !canRun;
     setRunButtonBusy(entry.runButton, entry.running);
     entry.cancelButton.hidden = !entry.running;
+    entry.status.hidden = Boolean(!entry.running && !entry.error && entry.result);
     entry.status.textContent = entry.running ? "Processing…" : entry.error ?? (entry.result ? "Analysis complete."
       : "Waiting to process.");
     if (active && canRun && !entry.result && !entry.error && !running) {
