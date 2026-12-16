@@ -610,8 +610,8 @@
 
           <aside class="studio-dock" aria-label="Metadata description">
             <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="metadata-about-text" class="dock-description-text">Shows file format, timestamps, camera/software declarations, structural warnings, and an interactive OpenStreetMap location preview when GPS tags exist.</p>
+              <div class="dock-card-header"><span>About this tool</span><span class="dock-about-scope"></span></div>
+              <div id="metadata-about-text" class="dock-about-body"></div>
             </div>
           </aside>
         </div>
@@ -789,8 +789,8 @@
           </div>
           <aside class="studio-dock" aria-label="Steganography description">
             <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="steg-about-text" class="dock-description-text"></p>
+              <div class="dock-card-header"><span>About this tool</span><span class="dock-about-scope"></span></div>
+              <div id="steg-about-text" class="dock-about-body"></div>
             </div>
           </aside>
         </div>
@@ -808,20 +808,38 @@
         </div>
 
         <div class="studio-body">
-          <div class="studio-stage">
-            <div id="tool-content-magnifier" class="magnifier-workspace">
-              <div class="canvas-wrapper">
-                <canvas id="magnifier-canvas" class="canvas-element" tabindex="0" hidden aria-label="Image pixel inspection" aria-describedby="magnifier-help"></canvas>
-                <div id="magnifier-lens" class="magnifier-lens" aria-hidden="true">
-                  <canvas id="lens-canvas"></canvas>
-                  <div class="magnifier-crosshair"></div>
+          <div class="studio-stage-scrollable space-y-4">
+            <div class="studio-stage">
+              <div id="tool-content-magnifier" class="magnifier-workspace">
+                <div class="canvas-wrapper">
+                  <canvas id="magnifier-canvas" class="canvas-element" tabindex="0" hidden aria-label="Image pixel inspection" aria-describedby="magnifier-help"></canvas>
+                  <div id="magnifier-lens" class="magnifier-lens" aria-hidden="true">
+                    <canvas id="lens-canvas"></canvas>
+                    <div class="magnifier-crosshair"></div>
+                  </div>
                 </div>
+                <span id="magnifier-announcement" class="sr-only" role="status"></span>
               </div>
-              <span id="magnifier-announcement" class="sr-only" role="status"></span>
             </div>
+
+            <section id="magnifier-hud" class="result-summary hidden" aria-label="Pixel readout">
+              <div class="result-summary-head justify-between">
+                <div class="flex items-center gap-2.5">
+                  <span id="hud-color-swatch" class="hud-swatch"></span>
+                  <span id="hud-hex" class="hud-hex">#000000</span>
+                  <span id="hud-zoom-tag" class="count-pill">4×</span>
+                </div>
+                <span class="result-summary-meta">Pixel readout</span>
+              </div>
+              <dl class="result-metrics">
+                <div class="result-metric"><dt class="result-metric-label">Position</dt><dd id="hud-coords" class="result-metric-value">X: -, Y: -</dd></div>
+                <div class="result-metric"><dt class="result-metric-label">Channels</dt><dd id="hud-rgb" class="result-metric-value">RGB: -, -, -</dd></div>
+                <div class="result-metric"><dt class="result-metric-label">Luminance</dt><dd id="hud-luma" class="result-metric-value">Luma: —</dd></div>
+              </dl>
+            </section>
           </div>
 
-          <aside class="studio-dock" aria-label="Magnifier controls and telemetry">
+          <aside class="studio-dock" aria-label="Magnifier controls and description">
             <div class="dock-card space-y-4">
               <div class="dock-control">
                 <span class="dock-label">Magnification</span>
@@ -858,24 +876,8 @@
             </div>
 
             <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="magnifier-help" class="dock-description-text">Enlarges source pixels with optional contrast or edge filters to inspect seams, resampling, and compression blocks. Point or tap to inspect; arrow keys step 1 px (Shift for 10 px).</p>
-            </div>
-
-            <div id="magnifier-hud" class="dock-card hidden">
-              <div class="dock-card-header">
-                <span>Pixel readout</span>
-                <span id="hud-zoom-tag" class="count-pill">4×</span>
-              </div>
-              <div class="hud-color-row">
-                <span id="hud-color-swatch" class="hud-swatch"></span>
-                <span id="hud-hex" class="hud-hex">#000000</span>
-              </div>
-              <dl class="hud-metrics">
-                <div><dt>Position</dt><dd id="hud-coords">X: -, Y: -</dd></div>
-                <div><dt>Channels</dt><dd id="hud-rgb">RGB: -, -, -</dd></div>
-                <div><dt>Luminance</dt><dd id="hud-luma">Luma: —</dd></div>
-              </dl>
+              <div class="dock-card-header"><span>About this tool</span><span class="dock-about-scope"></span></div>
+              <div id="magnifier-help" class="dock-about-body"></div>
             </div>
           </aside>
         </div>
@@ -909,6 +911,14 @@
                 <canvas id="level-sweep-canvas" class="analysis-canvas" role="img" aria-label="Tone Analysis preview"></canvas>
               </div>
             </div>
+
+            <section id="sweep-histogram-card" class="panel-card space-y-3">
+              <div class="panel-toolbar">
+                <h3 class="panel-heading">Luma histogram &amp; active sweep interval</h3>
+                <span id="sweep-range-summary" class="text-xs font-mono text-zinc-400"></span>
+              </div>
+              <canvas id="histogram-preview-canvas" width="512" height="88" class="histogram-preview-canvas w-full" role="img" aria-label="Luma histogram and active sweep interval"></canvas>
+            </section>
           </div>
 
           <aside class="studio-dock" aria-label="Tone Analysis controls and description">
@@ -983,15 +993,8 @@
             </div>
 
             <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="sweep-about-text" class="dock-description-text">Stretch a narrow tonal slice to inspect faint transitions. Hold Shift and scroll over the image to sweep.</p>
-            </div>
-
-            <div class="dock-card">
-              <div class="dock-card-header">
-                <span>Luma histogram</span>
-              </div>
-              <canvas id="histogram-preview-canvas" width="256" height="56" class="histogram-preview-canvas w-full" role="img" aria-label="Luma histogram and active sweep interval"></canvas>
+              <div class="dock-card-header"><span>About this tool</span><span class="dock-about-scope"></span></div>
+              <div id="sweep-about-text" class="dock-about-body"></div>
             </div>
           </aside>
         </div>
@@ -1025,6 +1028,16 @@
                 <canvas id="luminance-canvas" class="analysis-canvas" role="img" aria-label="Color Analysis preview"></canvas>
               </div>
             </div>
+
+            <section id="color-statistics" class="panel-card space-y-3" hidden>
+              <div class="panel-toolbar">
+                <h3 class="panel-heading">Channel distribution</h3>
+                <span id="color-channel-label" class="count-pill">Red</span>
+              </div>
+              <canvas id="color-histogram" class="histogram-preview-canvas w-full" width="256" height="80" role="img" aria-label="Selected channel histogram"></canvas>
+              <dl id="color-statistics-metrics" class="result-metrics"></dl>
+              <p id="color-statistics-text" class="sr-only"></p>
+            </section>
           </div>
 
           <aside class="studio-dock" aria-label="Color Analysis controls and description">
@@ -1040,10 +1053,6 @@
                     <option value="cb">Chroma blue (Cb)</option>
                     <option value="cr">Chroma red (Cr)</option>
                   </select>
-                </div>
-                <div id="color-statistics" hidden>
-                  <canvas id="color-histogram" class="histogram-preview-canvas w-full" width="256" height="56" role="img" aria-label="Selected channel histogram"></canvas>
-                  <p id="color-statistics-text" class="dock-description-text"></p>
                 </div>
               </div>
               <div id="color-gradient-controls" class="space-y-4">
@@ -1090,8 +1099,8 @@
             </div>
 
             <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p class="dock-description-text">Inspect individual color channels or map the direction and magnitude of local brightness changes with the luminance gradient.</p>
+              <div class="dock-card-header"><span>About this tool</span><span class="dock-about-scope"></span></div>
+              <div id="color-about-text" class="dock-about-body"></div>
             </div>
           </aside>
         </div>
@@ -1127,6 +1136,8 @@
                 <canvas id="noise-canvas" class="analysis-canvas" role="img" aria-label="Median-filter residual preview"></canvas>
               </div>
             </div>
+
+            <details id="noise-regions" class="panel-card hidden" open><summary>Residual variance by region</summary><div></div></details>
           </div>
 
           <aside class="studio-dock" aria-label="Noise residual controls and description">
@@ -1174,10 +1185,9 @@
             </div>
 
             <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p class="dock-description-text">Inspect residual texture and noise. The residual variance map shows the standard deviation of median-filter residuals in each window. Edges and compression can also raise the measurement.</p>
+              <div class="dock-card-header"><span>About this tool</span><span class="dock-about-scope"></span></div>
+              <div id="noise-about-text" class="dock-about-body"></div>
             </div>
-            <details id="noise-regions" class="dock-card hidden"><summary>Residual variance by region</summary><div></div></details>
           </aside>
         </div>
       </section>
@@ -1215,12 +1225,21 @@
                   <canvas id="ela-canvas" class="analysis-canvas" role="img" aria-label="JPEG recompression difference preview" hidden></canvas>
                 </div>
               </div>
-
             </div>
 
+            <section id="ela-curve-box" class="panel-card space-y-3" hidden>
+              <div class="panel-toolbar">
+                <h3 class="panel-heading">Recompression error vs JPEG quality</h3>
+                <span id="ela-curve-status" class="text-xs font-mono text-zinc-400 hidden" role="status"></span>
+              </div>
+              <canvas id="ela-curve-canvas" width="512" height="96" class="histogram-preview-canvas w-full hidden cursor-pointer" role="img" aria-label="Recompression error vs JPEG quality curve"></canvas>
+            </section>
+
+            <div id="outputs-ela" class="outputs-mount"></div>
+            <details id="ela-regions" class="panel-card hidden" open><summary>Error level by region</summary><div></div></details>
           </div>
 
-          <aside class="studio-dock" aria-label="ELA controls, description, and outputs">
+          <aside class="studio-dock" aria-label="ELA controls and description">
             <div id="ela-live-controls" class="dock-card space-y-4">
               <div id="ghost-palette-control" class="dock-control" hidden>
                 <label for="ghost-palette" class="dock-label">Heatmap palette</label>
@@ -1265,20 +1284,12 @@
                 </div>
                 <input id="opacity-ela" type="range" data-layer-opacity="ela" min="0" max="100" value="95" aria-label="ELA layer opacity">
               </div>
-
-              <div id="ela-curve-box" class="dock-separator space-y-2" hidden>
-                <canvas id="ela-curve-canvas" width="256" height="68" class="histogram-preview-canvas w-full hidden cursor-pointer" role="img" aria-label="Recompression error vs JPEG quality curve"></canvas>
-                <p id="ela-curve-status" class="text-[11px] font-mono text-zinc-400 hidden"></p>
-              </div>
             </div>
 
             <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="ela-about-text" class="dock-description-text">Shows pixel differences after JPEG recompression at a chosen quality. Bright areas are more affected at that setting, though texture, high-contrast edges, and prior saves also influence intensity.</p>
+              <div class="dock-card-header"><span>About this tool</span><span class="dock-about-scope"></span></div>
+              <div id="ela-about-text" class="dock-about-body"></div>
             </div>
-
-            <div id="outputs-ela" class="dock-outputs-mount"></div>
-            <details id="ela-regions" class="dock-card hidden"><summary>Error level by region</summary><div></div></details>
           </aside>
         </div>
       </section>
@@ -1305,16 +1316,12 @@
               <div id="statistical-evidence-gallery" class="evidence-groups">
                 <div class="evidence-empty">Frequency results appear after image load.</div>
               </div>
-
             </div>
+
+            <div id="outputs-statistical" class="outputs-mount"></div>
           </div>
 
-          <aside class="studio-dock" aria-label="Frequency controls, description, and outputs">
-            <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="statistical-description" class="dock-description-text">Inspect spatial frequencies.</p>
-            </div>
-
+          <aside class="studio-dock" aria-label="Frequency controls and description">
             <div id="fft-window-controls" class="dock-card space-y-3 hidden">
               <div class="dock-card-header"><span>Frequency settings</span></div>
               <div class="dock-control">
@@ -1339,7 +1346,10 @@
               <button type="button" class="case-action-btn w-full justify-center" data-apply-module="statistical">Apply &amp; rerun</button>
             </div>
             <div id="statistical-advanced-controls" class="empty:hidden"></div>
-            <div id="outputs-statistical" class="dock-outputs-mount"></div>
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span><span class="dock-about-scope"></span></div>
+              <div id="statistical-description" class="dock-about-body"></div>
+            </div>
           </aside>
         </div>
       </section>
@@ -1372,16 +1382,12 @@
               <div id="jpeg-compression-evidence-gallery" class="evidence-groups">
                 <div class="evidence-empty">JPEG results appear after image load. The ghost sweep starts when its tab opens.</div>
               </div>
-
             </div>
+
+            <div id="outputs-jpeg-compression" class="outputs-mount"></div>
           </div>
 
-          <aside class="studio-dock" aria-label="JPEG controls, description, and outputs">
-            <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="jpeg-compression-description" class="dock-description-text">Inspect JPEG compression artifacts.</p>
-            </div>
-
+          <aside class="studio-dock" aria-label="JPEG controls and description">
             <details id="jpeg-grid-controls" class="dock-card space-y-3 hidden" open>
               <summary>Block grid settings</summary>
               <p class="dock-description-text">The local phase map uses red for horizontal phase and green for vertical phase.</p>
@@ -1446,7 +1452,10 @@
               <button type="button" class="case-action-btn w-full justify-center" data-apply-module="jpeg-compression">Apply &amp; rerun</button>
             </div>
             <div id="jpeg-compression-advanced-controls" class="empty:hidden"></div>
-            <div id="outputs-jpeg-compression" class="dock-outputs-mount"></div>
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span><span class="dock-about-scope"></span></div>
+              <div id="jpeg-compression-description" class="dock-about-body"></div>
+            </div>
           </aside>
         </div>
       </section>
@@ -1486,9 +1495,10 @@
                 <img id="pca-preview-image" alt="" class="evidence-card-img">
               </div>
             </article>
+            <section id="pca-metrics" class="result-summary hidden" aria-live="polite"></section>
           </div>
 
-          <aside class="studio-dock" aria-label="PCA controls">
+          <aside class="studio-dock" aria-label="PCA controls and description">
             <div id="pca-controls-card" class="dock-card space-y-3">
               <div class="dock-card-header"><span>PCA settings</span></div>
               <form id="pca-preview-form" class="space-y-3">
@@ -1542,7 +1552,6 @@
                     <option value="grayscale">Grayscale</option>
                   </select>
                 </div>
-                <div id="pca-metrics" class="space-y-2" aria-live="polite"></div>
                 <div class="flex flex-wrap gap-3 pt-1">
                   <label class="dock-checkbox-row"><input type="checkbox" name="linearize"><span>Linearize sRGB</span></label>
                   <label id="pca-invert-control" class="dock-checkbox-row"><input type="checkbox" name="invert"><span>Invert</span></label>
@@ -1551,8 +1560,8 @@
             </div>
 
             <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p class="dock-description-text">Separates RGB pixel variance into three orthogonal components (PC1–PC3). In Regional anomalies mode, highlights 32 × 32 blocks whose RMS projection is at least twice the image RMS.</p>
+              <div class="dock-card-header"><span>About this tool</span><span class="dock-about-scope"></span></div>
+              <div id="pca-about-text" class="dock-about-body"></div>
             </div>
           </aside>
         </div>
@@ -1589,9 +1598,11 @@
                 <div class="evidence-empty">Waiting for repeated-region results.</div>
               </div>
             </div>
+
+            <div id="outputs-keypoint" class="outputs-mount"></div>
           </div>
 
-          <aside class="studio-dock" aria-label="Keypoint controls, description, and outputs">
+          <aside class="studio-dock" aria-label="Keypoint controls and description">
             <div id="keypoint-input-panel" class="dock-card space-y-3 hidden" role="group" aria-labelledby="keypoint-input-title">
               <div class="dock-card-header"><span id="keypoint-input-title">Comparison image</span></div>
               <p id="keypoint-input-description" class="text-xs text-zinc-400">Choose a reference image to compare it with the target.</p>
@@ -1653,11 +1664,9 @@
             </form>
 
             <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p id="keypoint-main-description" class="dock-description-text">Find repeated texture at consistent displacements. Search settings control which block matches appear in the overlay.</p>
+              <div class="dock-card-header"><span>About this tool</span><span class="dock-about-scope"></span></div>
+              <div id="keypoint-main-description" class="dock-about-body"></div>
             </div>
-
-            <div id="outputs-keypoint" class="dock-outputs-mount"></div>
           </aside>
         </div>
       </section>
@@ -1691,15 +1700,15 @@
                 <div class="evidence-empty">Waiting for solar position and shadow results.</div>
               </div>
             </div>
+
+            <div id="outputs-shadow" class="outputs-mount"></div>
           </div>
 
-          <aside class="studio-dock" aria-label="Shadow description and outputs">
+          <aside class="studio-dock" aria-label="Shadow description">
             <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p class="dock-description-text">Estimates sun azimuth from embedded capture time and GPS metadata, then proposes candidate shadow vectors within the image frame.</p>
+              <div class="dock-card-header"><span>About this tool</span><span class="dock-about-scope"></span></div>
+              <div id="shadow-about-text" class="dock-about-body"></div>
             </div>
-
-            <div id="outputs-shadow" class="dock-outputs-mount"></div>
           </aside>
         </div>
       </section>
@@ -1729,9 +1738,11 @@
                 <div class="evidence-empty">Add a target image and at least one matching reference image to run the comparison.</div>
               </div>
             </div>
+
+            <div id="outputs-prnu" class="outputs-mount"></div>
           </div>
 
-          <aside class="studio-dock" aria-label="Reference residual controls, description, and outputs">
+          <aside class="studio-dock" aria-label="Reference residual controls and description">
             <div class="dock-card space-y-3" role="group" aria-labelledby="residual-input-title">
               <div class="dock-card-header"><span id="residual-input-title">Reference images</span></div>
               <button id="btn-upload-prnu" type="button" class="case-action-btn w-full justify-center">Add reference images</button>
@@ -1741,11 +1752,9 @@
             </div>
 
             <div class="dock-card dock-description-card">
-              <div class="dock-card-header"><span>About this tool</span></div>
-              <p class="dock-description-text">Experimental high-pass residual correlation against distinct dimension-matched references. Colored tiles show correlation, not verified camera provenance.</p>
+              <div class="dock-card-header"><span>About this tool</span><span class="dock-about-scope"></span></div>
+              <div id="prnu-about-text" class="dock-about-body"></div>
             </div>
-
-            <div id="outputs-prnu" class="dock-outputs-mount"></div>
           </aside>
         </div>
       </section>

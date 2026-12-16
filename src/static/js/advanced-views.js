@@ -109,9 +109,6 @@ function drawChart(chart) {
 
 function showResult(host, result) {
   const section = element("section", "advanced-result space-y-4");
-  const summaryCard = element("div", "result-summary");
-  summaryCard.append(element("h3", "panel-heading", result.title), element("p", "panel-subtext", result.summary));
-  section.append(summaryCard);
   for (const image of result.images ?? []) {
     const fileName = `${(image.label || result.title || "analysis").toLowerCase().replace(/[^a-z0-9]+/g, "_")}.png`;
     const card = element("article", "evidence-card");
@@ -134,6 +131,9 @@ function showResult(host, result) {
     section.append(card);
   }
   for (const chart of result.charts ?? []) section.append(drawChart(chart));
+  const summaryCard = element("div", "result-summary");
+  summaryCard.append(element("h3", "panel-heading", result.title), element("p", "panel-subtext", result.summary));
+  section.append(summaryCard);
   host.replaceChildren(section);
 }
 
@@ -480,7 +480,9 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) 
     panel.dataset.spectrum = spectrum?.url ?? "";
     const selected = sameSpectrum ? Number(controls.querySelector("select")?.value ?? 0) : 0;
     const settings = element("div", "dock-card space-y-3");
-    settings.append(element("h3", "panel-heading", "Peak inspector"));
+    const head = element("div", "dock-card-header");
+    head.append(element("span", "", "Peak inspector"));
+    settings.append(head);
     renderPeaks(panel, settings, frequency, showLocalSpectra, frame, target, selected);
     controls.replaceChildren(settings);
     host.append(panel);

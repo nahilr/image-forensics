@@ -1,5 +1,4 @@
 import { setToolBusy } from "./tool-activity.js";
-import { outputInfo } from './output-info.js';
 
 let sdkPromise;
 let activeRequest = 0;
@@ -93,7 +92,6 @@ export function showContentCredentials(item, onActivity) {
     section.id = 'content-credentials';
     section.className = 'panel-card space-y-4';
     section.innerHTML = '<div class="panel-toolbar"><div><h3 class="panel-heading">Content credentials (C2PA)</h3><p class="panel-subtext">Embedded claims are read automatically in your browser. Optionally supply trusted PEM certificates to check signer trust against your own policy; remote manifests and revocation checks are disabled.</p></div></div><div><label class="field-label" for="c2pa-anchors">Trust anchors (optional PEM file)</label><input id="c2pa-anchors" type="file" accept=".pem,.crt,.cer" class="block text-xs text-zinc-300 mt-1.5"></div><pre class="report-preview-pre" tabindex="0" aria-live="polite"></pre>';
-    section.querySelector('h3').append(' ', outputInfo('content credentials', 'Displays embedded provenance claims and validation results. Trust depends on the supplied certificates; signatures cannot establish that the claims are true.'));
     container.append(section);
   }
   const output = section.querySelector('pre');

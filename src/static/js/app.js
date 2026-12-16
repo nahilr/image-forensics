@@ -9,7 +9,7 @@ import { inspectionView, setInspectionTarget, clearInspectionTargets, forgetInsp
 import { ComparisonSlider } from "./slider.js";
 import { displayImageBytes, inspectLocalFile } from "./local-inspector.js";
 import { metadataGroups } from "./metadata-sources.js";
-import { outputInfo } from "./output-info.js";
+import { renderAboutTool } from "./tool-about.js";
 import { createPortableReportControl } from "./portable-report.js";
 import { clearContentCredentials, ensureContentCredentials, showContentCredentials } from "./c2pa-view.js";
 import { openStreetMapUrls } from "./gps-preview.js";
@@ -121,7 +121,7 @@ function createToastContainer() {
 // ---------------------------------------------------------------------------
 
 document.addEventListener("DOMContentLoaded", async () => {
-  initOutputInfo();
+  initAboutPanels();
   initTabs();
   initSubtabs("metadata", updateCaseControls);
   initSubtabs("steg", syncStegSubtab);
@@ -146,48 +146,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   await restoreSession();
 });
 
-function initOutputInfo() {
-  const explanations = {
-    '#tab-metadata .workspace-heading': 'Displays file structure, embedded metadata, service heuristics, and cryptographic hashes. Check JPEG quality, trailing bytes after EOI/IEND, C2PA manifests, and thumbnail correlation first; metadata and tables can be missing, rewritten, or shared across tools, and hashes only identify identical bytes.',
-    '#hidden-pixels-heading': 'Inspect transparent RGB and JPEG frame padding. Ordinary encoder padding can create edge artifacts.',
-    '#icc-heading': 'Compare unconverted RGB with the embedded profile converted to sRGB using LittleCMS.',
-    '#jpeg-details-heading': 'Lists JPEG markers, stream coding/subsampling/scan parameters, comments, Service heuristics, and quantization tables. Table matches and encoder cues describe compatible compression settings, not the identity of the editor.',
-    '#metadata-strings-heading': 'Printable sequences from the original file may also occur by chance in binary data.',
-    '#tab-magnifier .workspace-heading': 'Enlarges source pixels and optionally enhances contrast or edges. Pixel values and visible patterns reflect the decoded image and selected enhancement.',
-    '#tab-level-sweep .workspace-heading': 'Stretches a selected range of brightness values. Abrupt edges or banding can reveal hidden detail, noise differences, or prior edits, though normal shadows and compression gradients also appear.',
-    '#tab-luminance .workspace-heading': 'Maps local brightness slope directions to color to help check lighting angle consistency across similar surfaces or pasted cutouts. Shadows, specular highlights, and texture also change gradients, so cross-check with Noise and ELA.',
-    '#tab-noise .workspace-heading': 'Isolates high-frequency grain via median residuals, blockwise residual variance, Laplacian high-pass, or local variance. Splices, airbrushing, and inpainting may look smoother or noisier than surrounding surfaces, but compare like with like: shadows, bokeh, and fine detail naturally vary.',
-    '#tab-ela .workspace-heading': 'Recompresses the image at a chosen JPEG quality and measures pixel differences. Unedited areas saved once tend to settle evenly across similar textures; regions with a different compression history may stand out. Use the difference heatmap and quality curve to inspect intensity and minimum-MSE quality, and watch for sharp edges, highlights, dark shadows, chroma rainbowing, and social-media re-encoding.',
-    '#keypoint-main-title': 'Scans for cloned regions via exact 8×8 rolling hashes, 4×4 block signatures, displacement vector lines, and ORB affine RANSAC matching. Colored regions and lines highlight repeated patches, though windows, bricks, tiles, foliage, water ripples, and fences legitimately repeat.',
-    '#tab-prnu .workspace-heading': 'Compares high-pass residuals against selected reference images. Colored tiles show correlation, not a verified camera fingerprint or proof of manipulation.',
-    '#tab-shadow .workspace-heading': 'Estimates sun position from recorded coordinates and time and proposes image-space shadow vectors. Camera direction and scene geometry are unknown.',
-    '#tab-statistical .workspace-heading': 'Inspect periodic patterns and their scale, direction, and location.',
-    '#tab-jpeg-compression .workspace-heading': 'Inspect JPEG block alignment, coefficient energy, and recompression minima.',
-    '#tab-export .workspace-heading': 'Packages the selected case findings, limitations and available evidence. A report records measurements; it does not establish authenticity.',
-  };
-  for (const [selector, explanation] of Object.entries(explanations)) {
-    const heading = document.querySelector(selector);
-    if (heading) heading.append(' ', outputInfo(heading.textContent.trim(), explanation));
-  }
+function initAboutPanels() {
+  renderAboutTool("magnifier-help", "magnifier");
+  renderAboutTool("shadow-about-text", "shadow");
+  renderAboutTool("prnu-about-text", "prnu");
+  renderAboutTool("statistical-description", "statistical-default");
+  renderAboutTool("jpeg-compression-description", "jpeg-default");
+  renderAboutTool("keypoint-main-description", "keypoint-spatial");
 }
-
-const subtabDescriptions = {
-  "meta-tab-summary": "Shows file format, timestamps, camera/software declarations, structural warnings, and an interactive OpenStreetMap location preview when GPS tags exist.",
-  "sweep-tab-slice": "Stretch a narrow tonal slice to inspect faint transitions. Hold Shift and scroll over the image to sweep.",
-  "sweep-tab-adjust": "Adjust brightness, contrast, and gamma across the entire preview.",
-  "meta-tab-structure": "Compares the embedded EXIF preview against the decoded image.",
-  "meta-tab-jpeg": "Inspect JPEG markers, coding details, and quantization tables.",
-  "meta-tab-pixels": "Compare unconverted RGB with the embedded ICC profile converted to sRGB. The difference panel amplifies changes eightfold.",
-  "meta-tab-tags": "Tags are grouped by source and category. Search by source, category, tag path, or value.",
-  "meta-tab-c2pa": "Reads embedded C2PA provenance manifests locally with optional offline PEM trust-anchor validation.",
-  "steg-tab-overview": "Scanning starts locally when you open Steganography. Switching sections preserves results.",
-  "steg-tab-planes": "Explore stored bits on PNG and BMP images.",
-  "steg-tab-hidden": "Inspect transparent RGB in PNG and WebP or encoded padding in JPEG.",
-  "steg-tab-stats": "RS and sample pairs estimate random LSB replacement under specific assumptions. JPEG coefficient counts describe the stored signal. Neither establishes the presence of a payload.",
-  "steg-tab-embedded": "Check trailing data, PNG chunks and file signatures in the hex viewer. Printable strings can occur by chance in compressed bytes.",
-  "steg-tab-carrier": "Use a supplied passphrase with a compatible baseline JPEG or BMP. A successful CRC check verifies integrity but cannot establish who created the payload.",
-  "steg-tab-hex": "Enter decimal offsets and lengths. The viewer shows hexadecimal addresses. High entropy is common in compressed images.",
-};
 
 function initSubtabs(workspace, onSelect) {
   const tablist = document.getElementById(workspace + "-tablist");
@@ -216,7 +182,7 @@ function initSubtabs(workspace, onSelect) {
     if (targetTab.id === "meta-tab-c2pa") void ensureContentCredentials().finally(updateCaseControls);
     if (targetTab.id === "meta-tab-structure") drawThumbnailOverlay();
     const about = document.getElementById(workspace + "-about-text");
-    if (about && subtabDescriptions[targetTab.id]) about.textContent = subtabDescriptions[targetTab.id];
+    if (about) renderAboutTool(about, targetTab.id);
     if (notify) onSelect?.(targetTab);
     if (focusTab) {
       targetTab.focus();
@@ -946,22 +912,11 @@ function refreshAdvancedInputControls() {
   const keypointInputTitle = document.getElementById("keypoint-input-title");
   const keypointInputDescription = document.getElementById("keypoint-input-description");
   if (keypointTitle) {
-    const label = pairwiseMode ? "Pairwise matching" : "Copy-move search";
-    keypointTitle.firstChild.textContent = `${label} `;
-    const infoButton = keypointTitle.querySelector(".output-info-button");
-    const infoPanel = keypointTitle.querySelector(".output-info-panel");
-    if (infoButton) infoButton.setAttribute("aria-label", `About ${label}`);
-    if (infoPanel) {
-      infoPanel.textContent = pairwiseMode
-        ? "Compares ORB keypoints between the active target and a selected comparison image, fitting a homography with RANSAC (4 px residual tolerance). Shared landmarks or duplicates can match; this does not prove shared provenance."
-        : "Scans for cloned regions via exact 8×8 rolling hashes, 4×4 block signatures, displacement vector lines, and ORB affine RANSAC matching. Colored regions and lines highlight repeated patches, though windows, bricks, tiles, foliage, water ripples, and fences legitimately repeat.";
-    }
+    keypointTitle.textContent = pairwiseMode ? "Pairwise matching" : "Copy-move search";
   }
-  if (keypointDescription) keypointDescription.textContent = pairwiseMode
-    ? "Compare this target with an image added here. ORB matches are exploratory and do not verify shared geometry or authenticity."
-    : isRegionsTab
-      ? "Extracts ORB keypoints within this image and checks for pairs fitting a common affine transform. Genuine repeated objects can also match."
-      : "Find repeated texture at consistent displacements. Search settings control which block matches appear in the overlay.";
+  if (keypointDescription) {
+    renderAboutTool(keypointDescription, pairwiseMode ? "keypoint-pairwise" : isRegionsTab ? "keypoint-features" : "keypoint-spatial");
+  }
   keypointInputPanel?.classList.toggle("hidden", !pairwiseMode);
   if (keypointInputTitle) keypointInputTitle.textContent = pairwiseMode ? "Add a comparison image" : "Copy-move search";
   if (keypointInputDescription) keypointInputDescription.textContent = pairwiseMode
@@ -1293,14 +1248,29 @@ function syncPcaCardUi(imageId) {
   const cached = imageId ? pcaCache.get(imageId) : null;
   const metrics = document.getElementById("pca-metrics");
   metrics.replaceChildren();
+  metrics.classList.toggle("hidden", !cached?.metrics);
   if (cached?.metrics) {
+    const head = document.createElement("div");
+    head.className = "result-summary-head";
+    const badge = document.createElement("span");
+    badge.className = "result-status badge-clean";
+    badge.textContent = "Complete";
+    const titleMeta = document.createElement("span");
+    titleMeta.className = "result-summary-meta";
+    titleMeta.textContent = cached.statusText || "Principal component metrics";
+    head.append(badge, titleMeta);
+    metrics.append(head);
+
     const rows = document.createElement("dl");
-    rows.className = "hud-metrics";
+    rows.className = "result-metrics";
     cached.metrics.variance_pct.forEach((variance, index) => {
       const row = document.createElement("div");
+      row.className = "result-metric";
       const dt = document.createElement("dt");
+      dt.className = "result-metric-label";
       dt.textContent = `PC${index + 1} variance`;
       const dd = document.createElement("dd");
+      dd.className = "result-metric-value";
       dd.textContent = `${variance}% (λ ${cached.metrics.eigenvalues[index]})`;
       row.append(dt, dd);
       rows.append(row);
@@ -1308,9 +1278,12 @@ function syncPcaCardUi(imageId) {
     const anomaly = cached.metrics.anomaly;
     if (anomaly) {
       const row = document.createElement("div");
+      row.className = "result-metric";
       const dt = document.createElement("dt");
+      dt.className = "result-metric-label";
       dt.textContent = `Anomalies ≥ ${anomaly.threshold}×`;
       const dd = document.createElement("dd");
+      dd.className = "result-metric-value";
       dd.textContent = `${anomaly.flagged} / ${anomaly.measured} blocks`;
       row.append(dt, dd);
       rows.append(row);
@@ -1318,26 +1291,38 @@ function syncPcaCardUi(imageId) {
     metrics.append(rows);
     if (anomaly?.regions.length) {
       const details = document.createElement("details");
-      details.className = "dock-separator";
+      details.open = true;
       const heading = document.createElement("summary");
-      heading.className = "dock-label cursor-pointer";
-      heading.textContent = `Flagged blocks (${anomaly.regions.length})`;
-      const body = document.createElement("div");
-      body.className = "dock-regions-scroll mt-2";
-      const list = document.createElement("ul");
-      list.className = "p-2 space-y-1 text-xs font-mono";
+      heading.textContent = `Flagged 32×32 blocks (${anomaly.regions.length})`;
+      const regionToolbar = document.createElement("div");
+      regionToolbar.className = "dock-regions-head";
+      const hint = document.createElement("p");
+      hint.className = "dock-description-text";
+      hint.textContent = "Select a coordinate to highlight the block on the preview.";
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "case-tool-btn";
+      clearBtn.textContent = "Clear outline";
+      clearBtn.addEventListener("click", () => {
+        metrics.querySelectorAll(".region-jump-btn.is-active").forEach((active) => active.classList.remove("is-active"));
+        inspectionView(img).clearRegion();
+      });
+      regionToolbar.append(hint, clearBtn);
+
+      const scrollBox = document.createElement("div");
+      scrollBox.className = "dock-regions-scroll";
+      const table = document.createElement("table");
+      table.className = "data-table is-compact";
+      table.innerHTML = '<thead><tr><th scope="col">Origin</th><th scope="col">Size</th><th scope="col">Projection ratio</th></tr></thead>';
+      const tbody = table.createTBody();
       for (const { x, y, ratio } of anomaly.regions) {
-        const entry = document.createElement("li");
-        entry.className = "flex items-center justify-between gap-2";
-        const jump = regionButton(img, { x, y, width: 32, height: 32 }, `${x}, ${y}`);
-        const value = document.createElement("span");
-        value.className = "text-zinc-300 tabular-nums";
-        value.textContent = `${ratio.toFixed(2)}× RMS`;
-        entry.append(jump, value);
-        list.append(entry);
+        const tr = tbody.insertRow();
+        tr.insertCell().append(regionButton(img, { x, y, width: 32, height: 32 }, `${x}, ${y}`));
+        tr.insertCell().textContent = "32×32";
+        tr.insertCell().textContent = `${ratio.toFixed(2)}× RMS`;
       }
-      body.append(list);
-      details.append(heading, body);
+      scrollBox.append(table);
+      details.append(heading, regionToolbar, scrollBox);
       metrics.append(details);
     }
   }
@@ -1874,6 +1859,9 @@ function refreshCanvasComparison(key, canvas) {
 
 function clearClientCanvasTools() {
   document.getElementById("color-statistics").hidden = true;
+  document.getElementById("color-statistics-metrics")?.replaceChildren();
+  const sweepSummary = document.getElementById("sweep-range-summary");
+  if (sweepSummary) sweepSummary.textContent = "";
   renderRegionMeasurements("ela-regions", null);
   renderRegionMeasurements("noise-regions", null);
   document.getElementById("sweep-auto-levels").disabled = true;
@@ -2147,12 +2135,19 @@ function renderLevelSweep() {
       state.levelSweepPos,
       state.levelSweepWidth,
     );
+    const sweepSummary = document.getElementById("sweep-range-summary");
+    if (sweepSummary) {
+      const lower = Math.round(state.levelSweepPos * (255 - state.levelSweepWidth));
+      const upper = Math.min(255, lower + state.levelSweepWidth);
+      sweepSummary.textContent = `Slice ${lower}–${upper} / 255 · Width ${state.levelSweepWidth}`;
+    }
   });
 }
 
 function renderLuminanceGradient() {
   const gradient = subtabMode("color") === "gradient";
-  const view = document.getElementById("color-view").value;
+  const viewSelect = document.getElementById("color-view");
+  const view = viewSelect.value;
   document.getElementById("color-statistics").hidden = gradient || !canvasSource;
   paintCanvasTool("luminance", (pixels, output) => {
     if (gradient) {
@@ -2182,9 +2177,23 @@ function renderLuminanceGradient() {
     });
     const mean = count ? sum / count : 0;
     const deviation = count ? Math.sqrt(Math.max(0, squares / count - mean ** 2)) : 0;
+    const channelName = viewSelect.selectedOptions[0]?.textContent || view;
+    const channelBadge = document.getElementById("color-channel-label");
+    if (channelBadge) channelBadge.textContent = channelName;
     document.getElementById("color-statistics-text").textContent = count
       ? `Mean ${mean.toFixed(1)} · Standard deviation ${deviation.toFixed(1)}`
       : "No visible pixels.";
+    const metricsHost = document.getElementById("color-statistics-metrics");
+    if (metricsHost) {
+      metricsHost.innerHTML = [
+        ["Channel", channelName],
+        ["Mean intensity", count ? mean.toFixed(1) : "—"],
+        ["Standard deviation", count ? deviation.toFixed(1) : "—"],
+        ["Visible pixels", count.toLocaleString()],
+      ].map(([label, value]) =>
+        `<div class="result-metric"><dt class="result-metric-label">${escapeHtml(label)}</dt><dd class="result-metric-value">${escapeHtml(value)}</dd></div>`
+      ).join("");
+    }
   });
 }
 
@@ -2216,15 +2225,32 @@ function renderRegionMeasurements(id, container, units) {
     return;
   }
 
+  const statMetrics = [
+    ["Measured blocks", `${container.count.toLocaleString()} (top ${container.rows.length})`],
+  ];
+  if (container.mean != null) {
+    statMetrics.push(
+      ["Mean", container.mean.toFixed(2)],
+      ["Max", container.max.toFixed(2)],
+      ["Std dev", container.stddev.toFixed(2)],
+    );
+  }
+  if (container.threshold != null) {
+    statMetrics.push(["Outlier cutoff", `${container.threshold.toFixed(2)} levels²`]);
+  }
+  const metricsList = document.createElement("dl");
+  metricsList.className = "result-metrics";
+  metricsList.innerHTML = statMetrics.map(([label, value]) =>
+    `<div class="result-metric"><dt class="result-metric-label">${escapeHtml(label)}</dt><dd class="result-metric-value">${escapeHtml(value)}</dd></div>`
+  ).join("");
+
   const head = document.createElement("div");
   head.className = "dock-regions-head";
   const caption = document.createElement("p");
   caption.className = "dock-description-text";
-  caption.textContent = `Top ${container.rows.length} of ${container.count} blocks`;
-  if (container.mean != null) {
-    caption.textContent += ` · Mean ${container.mean.toFixed(2)} · Max ${container.max.toFixed(2)} · SD ${container.stddev.toFixed(2)}`;
-  }
-  if (container.threshold != null) caption.textContent += ` · Cutoff ${container.threshold.toFixed(2)} levels²`;
+  caption.textContent = container.threshold != null
+    ? "Select a block origin to highlight it on the canvas (★ exceeds outlier cutoff)."
+    : "Select a block origin to highlight it on the canvas.";
   const clearBtn = document.createElement("button");
   clearBtn.type = "button";
   clearBtn.className = "case-tool-btn";
@@ -2249,7 +2275,7 @@ function renderRegionMeasurements(id, container, units) {
     row.insertCell().textContent = `${value.toFixed(2)}${flagged ? " ★" : ""}`;
   }
   scrollBox.append(table);
-  mount.append(head, scrollBox);
+  mount.append(metricsList, head, scrollBox);
 }
 
 function strongestRegions(rows) {
@@ -2537,7 +2563,7 @@ function initClientToolControls() {
     });
   }
   initSubtabs("sweep", (tab) => {
-    document.getElementById("histogram-preview-canvas").closest(".dock-card").hidden = tab.id === "sweep-tab-adjust";
+    document.getElementById("sweep-histogram-card").hidden = tab.id === "sweep-tab-adjust";
     if (state.activeTab === "tab-level-sweep") schedule(renderLevelSweep);
   });
   document.getElementById("sweep-auto-levels").addEventListener("click", () => {
@@ -3188,13 +3214,13 @@ function syncToolDockContext(tool, key, activeTab) {
       : activeTab?.fileName === jpegOutputs.ghost.name || activeTab?.fileName === jpegOutputs.ghostQuality.name;
     document.getElementById(controlId).classList.toggle("hidden", !showSettings);
     document.getElementById("ghost-map-palette-control").classList.toggle("hidden", activeTab?.fileName !== jpegOutputs.ghostQuality.name);
-    const scopeKey = activeTab?.category;
     const statAbout = document.getElementById(`${tool}-description`);
     if (statAbout) {
-      statAbout.textContent = (activeTab?.advanced && activeTab.description)
-        ?? statisticalDockConfigs[activeTab?.fileName]?.description
-        ?? statisticalDockConfigs[scopeKey]?.description
-        ?? (tool === "statistical" ? "Inspect spatial frequencies." : "Inspect JPEG compression artifacts.");
+      renderAboutTool(
+        statAbout,
+        activeTab?.fileName || activeTab?.id,
+        tool === "statistical" ? "statistical-default" : "jpeg-default",
+      );
     }
   } else if (tool === "keypoint" && key === "keypoint") {
     const isRegions = activeTab?.id === "Feature matching";
@@ -3202,9 +3228,7 @@ function syncToolDockContext(tool, key, activeTab) {
     document.getElementById("tool-content-keypoint").classList.toggle("hide-quantized", isRegions);
     const kpAbout = document.getElementById("keypoint-main-description");
     if (kpAbout) {
-      kpAbout.textContent = isRegions
-        ? "Extracts ORB keypoints within this image and checks for pairs fitting a common affine transform. Genuine repeated objects can also match."
-        : "Find repeated texture at consistent displacements. Search settings control which block matches appear in the overlay.";
+      renderAboutTool(kpAbout, isRegions ? "keypoint-features" : "keypoint-spatial");
     }
   }
 }
@@ -3560,6 +3584,7 @@ function renderResultSummary(entry, options = {}) {
   const available = files.filter((file) => file.url).length;
   const unavailable = files.length - available;
   const flags = entry.observations?.length || 0;
+  const observations = entry.observations || [];
   const rows = collectMetricRows(entry.metrics || {});
   const status = statusLabels[entry.status] || entry.status || "Complete";
   const statusClass = entry.status === "complete" ? "badge-clean"
@@ -3580,6 +3605,13 @@ function renderResultSummary(entry, options = {}) {
     </div>
     ${rows.length ? `<dl class="result-metrics">${rows.map(({ label, value }) => `
       <div class="result-metric"><dt class="result-metric-label">${escapeHtml(label)}</dt><dd class="result-metric-value">${escapeHtml(value)}</dd></div>`).join("")}</dl>` : ""}
+    ${observations.length ? `
+      <div class="result-flags-block">
+        <h4>Review flags</h4>
+        <ul class="result-flags-list">${observations.map(({ label, description }) => `
+          <li><strong>${escapeHtml(label)}</strong><span>${escapeHtml(description)}</span></li>`).join("")}</ul>
+      </div>
+    ` : ""}
     ${(findings.length || limitations.length) ? `
       <div class="result-details-grid">
         ${findings.length ? `<div class="result-detail-block"><h4>Observations</h4><ul>${findings.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}</ul></div>` : ""}
@@ -3593,8 +3625,9 @@ function renderResultSummary(entry, options = {}) {
   if (options.tool === "jpeg-compression" && gridRegions?.length) {
     const details = document.createElement("details");
     const heading = document.createElement("summary");
-    heading.textContent = "Regions with a different grid phase";
+    heading.textContent = `Regions with a different grid phase (${gridRegions.length})`;
     const list = document.createElement("ul");
+    list.className = "result-region-chips";
     for (const { x, y, phase_x, phase_y } of gridRegions) {
       const item = document.createElement("li");
       item.append(regionButton(() => document.getElementById(options.containerId)?.querySelector(".evidence-card-img"),
@@ -3610,8 +3643,10 @@ function renderResultSummary(entry, options = {}) {
     title.textContent = "Raw metrics";
     const json = JSON.stringify(entry.metrics, null, 2);
     const pre = document.createElement("pre");
-    pre.className = "overflow-auto max-h-64 text-xs";
+    pre.className = "steg-code-pre";
     pre.textContent = json;
+    const actionsRow = document.createElement("div");
+    actionsRow.className = "flex justify-end mt-2";
     const download = document.createElement("button");
     download.type = "button";
     download.className = "view-btn";
@@ -3621,7 +3656,8 @@ function renderResultSummary(entry, options = {}) {
       const output = options.activeTab?.fileName?.replace(/\.[^.]+$/, "");
       downloadFile(`${[state.currentImage?.filename, tool, output, "metrics"].filter(Boolean).join("_")}.json`, json);
     });
-    details.append(title, pre, download);
+    actionsRow.append(download);
+    details.append(title, pre, actionsRow);
     summary.append(details);
   }
   const revealGroup = (category) => {
@@ -3650,7 +3686,7 @@ function renderResultSummary(entry, options = {}) {
 }
 
 function collectMetricRows(metrics, path = "", depth = 0, rows = []) {
-  if (!metrics || typeof metrics !== "object" || depth > 2 || rows.length >= 12) return rows;
+  if (!metrics || typeof metrics !== "object" || depth > 2 || rows.length >= 16) return rows;
   for (const [key, value] of Object.entries(metrics)) {
     if (metricIgnoreKeys.has(key) || value == null) continue;
     const nextPath = path ? `${path}.${key}` : key;
@@ -3669,7 +3705,7 @@ function collectMetricRows(metrics, path = "", depth = 0, rows = []) {
     } else if (depth < 2) {
       collectMetricRows(value, nextPath, depth + 1, rows);
     }
-    if (rows.length >= 12) break;
+    if (rows.length >= 16) break;
   }
   return rows;
 }
@@ -3748,13 +3784,7 @@ function createEvidenceCard(file, category, tool, compact = false, allowCompare 
   const title = document.createElement("h3");
   title.className = duplicateTitle ? "evidence-card-title sr-only" : "evidence-card-title";
   title.textContent = titleText;
-  const infoBtn = outputInfo(titleText, file.description || file.unavailableReason || "This output is a measurement for manual review and does not establish authenticity.");
-  if (duplicateTitle) {
-    headerMain.append(title, infoBtn);
-  } else {
-    title.append(" ", infoBtn);
-    headerMain.append(title);
-  }
+  headerMain.append(title);
 
   const tags = document.createElement("div");
   tags.className = "evidence-card-tags";
@@ -3814,6 +3844,12 @@ function createEvidenceCard(file, category, tool, compact = false, allowCompare 
     reason.textContent = file.unavailableReason || "No output was produced for this source.";
     placeholder.append(badge, reason);
     card.append(placeholder);
+  }
+  if (file.url && file.description && !["statistical", "jpeg-compression"].includes(tool)) {
+    const caption = document.createElement("p");
+    caption.className = "evidence-card-caption";
+    caption.textContent = file.description;
+    card.append(caption);
   }
 
   return card;
@@ -3981,10 +4017,14 @@ function renderRawMetadataTable(rawTags) {
     section.className = "panel-card space-y-4";
     section.innerHTML = `
       <div class="panel-toolbar">
-        <h4 class="panel-heading"></h4>
+        <div>
+          <h4 class="panel-heading"></h4>
+          <p class="panel-subtext"></p>
+        </div>
         <span class="count-pill"></span>
       </div>`;
-    section.querySelector("h4").append(title, outputInfo(title, info));
+    section.querySelector("h4").textContent = title;
+    section.querySelector(".panel-subtext").textContent = info;
     const sections = categories.map(({ title: category, entries }) => {
       const group = document.createElement("section");
       group.className = "space-y-2";
