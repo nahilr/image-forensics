@@ -29,9 +29,12 @@ export function setInspectionTarget(id) {
 export function clearInspectionTargets(images) {
   setInspectionTarget(null);
   preferences.clear();
-  for (const { id } of images) {
-    try { localStorage.removeItem(prefix + id); } catch { /* Storage may be blocked. */ }
-  }
+  for (const { id } of images) forgetInspectionTarget(id);
+}
+
+export function forgetInspectionTarget(id) {
+  preferences.delete(id);
+  try { localStorage.removeItem(prefix + id); } catch { /* Storage may be blocked. */ }
 }
 const clamp = (n, low, high) => Math.max(low, Math.min(high,n));
 const prefix = "studio.zoom.image.";

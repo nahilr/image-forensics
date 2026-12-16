@@ -225,6 +225,26 @@ try {
       await page.locator("#btn-download-portable").click();
       const pngExport = await readFile(await (await pngDownloadReady).path(), "utf8");
       assert.ok(pngExport.includes('alt="RGB bit 0"'), "The PNG bit-plane preview must be embedded");
+      const comparison = page.locator(".ribbon-file").filter({ has: page.locator(".ribbon-badge-compare") });
+      const removeComparison = comparison.getByRole("button", { name: "Remove default.jpg from case" });
+      await removeComparison.focus();
+      assert.equal(await removeComparison.evaluate(button => getComputedStyle(button).opacity), "1");
+      await removeComparison.press("Enter");
+      await comparison.waitFor({ state: "detached" });
+      assert.ok(await page.locator('.ribbon-card.active').getByText("bit-plane.png").isVisible());
+
+      const removeActive = page.getByRole("button", { name: "Remove bit-plane.png from case" });
+      await removeActive.locator("..").hover();
+      await removeActive.click();
+      await page.locator(".ribbon-card.active").getByText("default.jpg").waitFor();
+      await page.reload();
+      await page.locator(".ribbon-card.active").getByText("default.jpg").waitFor();
+      assert.equal(await page.locator(".ribbon-file").count(), 2);
+      await page.getByRole("button", { name: "Remove forensic-target.jpg from case" }).press("Enter");
+      await page.getByRole("button", { name: "Remove forensic-target.jpg from case" }).waitFor({ state: "detached" });
+      await page.getByRole("button", { name: "Remove default.jpg from case" }).press("Enter");
+      await page.locator("#case-empty-intake-panel").waitFor();
+      assert.equal(await page.locator(".ribbon-file").count(), 0);
       assert.deepEqual(errors, []);
       console.log(engine, "automatic tab analysis, scoped reruns, and advanced views passed");
     } finally {

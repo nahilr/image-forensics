@@ -152,6 +152,17 @@ export function readActiveTarget() {
   return withStores([CASE_STORE], "readonly", (transaction) => transaction.objectStore(CASE_STORE).get(ACTIVE_TARGET_KEY));
 }
 
+export function deleteLocalImage(id) {
+  return withStores([IMAGE_STORE, CASE_STORE], "readwrite", (transaction) => {
+    transaction.objectStore(IMAGE_STORE).delete(id);
+    const caseStore = transaction.objectStore(CASE_STORE);
+    const lookup = caseStore.get(ACTIVE_TARGET_KEY);
+    lookup.onsuccess = () => {
+      if (lookup.result === id) caseStore.delete(ACTIVE_TARGET_KEY);
+    };
+  });
+}
+
 export function clearLocalImages() {
   return withStores([IMAGE_STORE, CASE_STORE], "readwrite", (transaction) => {
     transaction.objectStore(IMAGE_STORE).clear();

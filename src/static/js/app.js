@@ -5,7 +5,7 @@ import { setRunButtonBusy, setToolBusy, syncTabBusy } from "./tool-activity.js";
 import {initSteg, selectStegTarget, ensureStegScan} from "./steg-view.js";
 import { cloneSettings } from "./clone-settings.js";
 import { ForensicCanvasEngine, hasTransparency, pixelLuma, blendPixels, initialElaGain, initialSweepPosition, renderThumbnailProofOverlay } from "./forensic_canvas.js";
-import { inspectionView, setInspectionTarget, clearInspectionTargets } from "./inspection-view.js";
+import { inspectionView, setInspectionTarget, clearInspectionTargets, forgetInspectionTarget } from "./inspection-view.js";
 import { ComparisonSlider } from "./slider.js";
 import { inspectLocalFile } from "./local-inspector.js";
 import { metadataGroups } from "./metadata-sources.js";
@@ -14,7 +14,7 @@ import { createPortableReportControl } from "./portable-report.js";
 import { clearContentCredentials, ensureContentCredentials, showContentCredentials } from "./c2pa-view.js";
 import { openStreetMapUrls } from "./gps-preview.js";
 import { fetchRemoteImage } from "./remote-image.js";
-import { clearLocalImages, listLocalImages, readActiveTarget, saveActiveTarget, saveLocalImages } from "./local-store.js";
+import { clearLocalImages, deleteLocalImage, listLocalImages, readActiveTarget, saveActiveTarget, saveLocalImages } from "./local-store.js";
 import {
   analyzeModule, automaticKeys, buildReport, groupEvidenceFiles, matchingResidualReferences, moduleLabels, renderPortablePreviews, suiteKeys,
   isRegionFeatureFinding, mergeAnalysisOutput, releaseEvidence, statusLabels,
@@ -741,6 +741,8 @@ function initRibbonUploads() {
   });
 }
 
+const unsavedImages = new WeakSet();
+
 async function importImages(files, role) {
   if (state.intakeBusy) {
     showToast("Wait for the current case operation to finish.", "warning");
@@ -773,6 +775,7 @@ async function importImages(files, role) {
       try {
         await saveLocalImages(accepted);
       } catch {
+        for (const item of accepted) unsavedImages.add(item);
         showToast("Local storage is unavailable. The added files are available until you close or reload this page.", "warning", 8000);
       }
       state.sessionImages.push(...accepted);
@@ -1002,26 +1005,17 @@ function updateCaseControls() {
     btn.disabled = state.intakeBusy || !state.currentImage || advancedViews.active() || busy;
     setRunButtonBusy(btn, busy);
   }
+  for (const btn of document.querySelectorAll("[data-remove-case-file]")) btn.disabled = state.intakeBusy;
   refreshAdvancedInputControls();
 }
 
 function initClearLocalCase() {
   document.getElementById("btn-clear-local")?.addEventListener("click", async () => {
     if (state.intakeBusy || !window.confirm("Remove all images from this browser’s local case?")) return;
-    clearPcaPreview(true);
-    document.querySelector('#clone-settings [name="showQuantized"]').checked = false;
-    clearQuantizedPreview();
-    clearContentCredentials();
-    stringsWorker?.terminate();
-    stringsWorker = null;
-    setToolBusy("steg", false, "strings");
     state.intakeBusy = true;
     updateCaseControls();
     try {
       const storageError = await clearLocalImages().then(() => null, (error) => error);
-      cancelAnalysis();
-      closeLightbox();
-      for (const tool of state.comparingTools) setToolComparison(tool, null);
       for (const item of state.sessionImages) URL.revokeObjectURL(item.image_url);
       for (const results of state.caseResults.values()) {
         for (const entry of Object.values(results)) releaseEvidence(entry);
@@ -1029,23 +1023,8 @@ function initClearLocalCase() {
       state.caseResults.clear();
       clearInspectionTargets(state.sessionImages);
       state.sessionImages = [];
-      state.currentImage = null;
-      advancedViews.reset(null);
-      resetPixelInspections();
-      selectStegTarget(null);
-      state.analysisResults = null;
-      state.keypointReferenceId = null;
-      document.getElementById("keypoint-mode").value = "copy-move";
-      clearClientCanvasTools();
-      renderRibbon();
-      document.getElementById("quick-metadata-tbody")?.replaceChildren();
-      renderRawMetadataTable({});
-      clearGPSMap();
-      renderFileDigests({});
-      renderStringsTab({});
-      document.getElementById("metadata-content-container")?.classList.add("hidden");
-      switchTab("tab-case");
-      renderAnalysisViews();
+      clearPcaPreview(true);
+      resetActiveTarget();
       setSystemStatus(storageError ? "Open case cleared" : "Case cleared", storageError ? "warning" : "neutral");
       if (storageError) showToast(`The browser could not clear saved case data. ${storageError.message}`, "warning");
     } catch (error) {
@@ -1056,6 +1035,91 @@ function initClearLocalCase() {
       document.getElementById("btn-upload-suspect")?.focus();
     }
   });
+}
+
+function resetActiveTarget() {
+  clearPcaPreview();
+  document.querySelector('#clone-settings [name="showQuantized"]').checked = false;
+  clearQuantizedPreview();
+  clearContentCredentials();
+  stringsWorker?.terminate();
+  stringsWorker = null;
+  setToolBusy("steg", false, "strings");
+  cancelAnalysis();
+  closeLightbox();
+  for (const tool of state.comparingTools) setToolComparison(tool, null);
+  state.currentImage = null;
+  setInspectionTarget(null);
+  advancedViews.reset(null);
+  resetPixelInspections();
+  selectStegTarget(null);
+  state.analysisResults = null;
+  document.getElementById("keypoint-mode").value = "copy-move";
+  clearClientCanvasTools();
+  renderRibbon();
+  document.getElementById("quick-metadata-tbody")?.replaceChildren();
+  renderRawMetadataTable({});
+  clearGPSMap();
+  renderFileDigests({});
+  renderStringsTab({});
+  document.getElementById("metadata-content-container")?.classList.add("hidden");
+  switchTab("tab-case");
+  renderAnalysisViews();
+}
+
+async function removeCaseImage(item) {
+  if (state.intakeBusy || !state.sessionImages.includes(item)) return;
+  state.intakeBusy = true;
+  updateCaseControls();
+  try {
+    if (!unsavedImages.has(item)) await deleteLocalImage(item.id);
+  } catch (error) {
+    showToast(`Could not remove ${item.filename}. ${error.message}`);
+    return;
+  } finally {
+    state.intakeBusy = false;
+    updateCaseControls();
+  }
+
+  state.sessionImages = state.sessionImages.filter(image => image !== item);
+  if (state.keypointReferenceId === item.id) state.keypointReferenceId = null;
+  if (state.currentImage === item) {
+    const next = state.sessionImages.findLast(image => image.role === "suspect");
+    if (next) selectSessionImage(next);
+    else {
+      resetActiveTarget();
+      setSystemStatus("Open a target image", "neutral");
+    }
+  } else {
+    const key = item.role === "compare" ? "keypoint-pairwise" : item.role === "prnu" ? "prnu" : null;
+    if (key) {
+      setToolComparison(key === "keypoint-pairwise" ? "keypoint" : key, null);
+      if (state.analysisJob?.runningKeys.has(key)) state.analysisJob.restart(key);
+      for (const results of state.caseResults.values()) {
+        if (!results[key]?.references?.some(reference => reference.id === item.id)) continue;
+        closeLightbox(results[key].evidence_files);
+        releaseEvidence(results[key]);
+        delete results[key];
+      }
+    }
+    renderRibbon();
+    updateCaseControls();
+    renderAnalysisViews();
+    maybeAutoRunReferenceResiduals();
+  }
+
+  for (const entry of Object.values(state.caseResults.get(item.id) ?? {})) releaseEvidence(entry);
+  state.caseResults.delete(item.id);
+  advancedViews.forgetTarget(item.id);
+  const pca = pcaCache.get(item.id);
+  if (pca?.url) URL.revokeObjectURL(pca.url);
+  pcaCache.delete(item.id);
+  forgetInspectionTarget(item.id);
+  URL.revokeObjectURL(item.image_url);
+  const focus = document.querySelector(".ribbon-card.active") ??
+    document.querySelector("[data-remove-case-file]") ?? document.getElementById("btn-upload-suspect");
+  focus?.focus();
+  announceStatus(`${item.filename} removed from the case.`);
 }
 
 function selectSessionImage(item) {
@@ -1321,11 +1385,24 @@ function renderRibbon() {
     `;
 
     if (isTarget) card.addEventListener("click", () => {
+      if (state.intakeBusy) return;
       selectSessionImage(item);
       strip.querySelector(`[data-ribbon-image="${item.id}"]`)?.focus();
     });
 
-    strip.appendChild(card);
+    const preview = document.createElement("div");
+    preview.className = "ribbon-file";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "ribbon-remove-file";
+    remove.dataset.removeCaseFile = item.id;
+    remove.disabled = state.intakeBusy;
+    remove.title = "Remove from case";
+    remove.setAttribute("aria-label", `Remove ${item.filename} from case`);
+    remove.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6"/></svg>';
+    remove.addEventListener("click", () => void removeCaseImage(item));
+    preview.append(card, remove);
+    strip.appendChild(preview);
   });
   const activeCard = strip.querySelector(".ribbon-card.active");
   if (activeCard) {
@@ -2388,22 +2465,15 @@ function syncSubtabFlag(button) {
 
 function updateLeftSidebarAlerts(analyses = {}) {
   document.querySelectorAll(".subtab-btn").forEach(syncSubtabFlag);
-  let total = 0;
   for (const [key] of Object.entries(moduleLabels)) {
     const badge = document.getElementById(`badge-nav-${key}`);
     const count = analyses[key]?.observations.length || 0;
-    total += count;
     if (badge) {
       badge.className = count ? "nav-tab-badge badge-warning" : "nav-tab-badge hidden";
       badge.textContent = count ? String(count) : "";
       if (count) badge.setAttribute("aria-label", `${count} review flag${count === 1 ? "" : "s"}`);
       else badge.removeAttribute("aria-label");
     }
-  }
-  const triagePill = document.getElementById("triage-count-pill");
-  if (triagePill) {
-    triagePill.textContent = String(total);
-    triagePill.classList.toggle("has-flags", total > 0);
   }
 }
 
@@ -3767,6 +3837,12 @@ function renderExecutiveTriage(triage) {
   const mount = document.getElementById("executive-triage-mount");
   const badge = document.getElementById("findings-selected-badge");
   if (!mount) return;
+  const count = triage?.observations.length ?? 0;
+  const toggle = document.getElementById("btn-toggle-findings");
+  document.getElementById("triage-toggle-label").textContent = count ? `Triage (${count})` : "Triage";
+  toggle.classList.toggle("has-flags", count > 0);
+  if (count) toggle.setAttribute("aria-description", `${count} review flag${count === 1 ? "" : "s"}`);
+  else toggle.removeAttribute("aria-description");
   if (!triage) {
     if (badge) {
       badge.textContent = state.currentImage ? "Pending" : "No target";
@@ -3779,7 +3855,6 @@ function renderExecutiveTriage(triage) {
     `;
     return;
   }
-  const count = triage.observations.length;
   if (badge) {
     badge.textContent = `${count} flag${count === 1 ? "" : "s"}`;
     badge.className = `ml-2 text-[10px] px-2 py-0.5 rounded font-mono ${count ? "badge-warning" : "badge-clean"}`;

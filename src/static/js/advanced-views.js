@@ -443,5 +443,12 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) 
     host.append(panel);
   }
 
-  return { tabs, render, renderPeakInspector, reset, active: () => Boolean(running) };
+  function forgetTarget(id) {
+    for (const entry of cachedResults.get(id)?.values() ?? []) {
+      for (const image of entry.result.images ?? []) URL.revokeObjectURL(image.url);
+    }
+    cachedResults.delete(id);
+  }
+
+  return { tabs, render, renderPeakInspector, reset, forgetTarget, active: () => Boolean(running) };
 }

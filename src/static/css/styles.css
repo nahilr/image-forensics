@@ -199,29 +199,11 @@ body {
   border-color: var(--border-default);
   color: var(--text-primary);
 }
-.sidebar-toggle-icon { width: 15px; height: 15px; flex: none; }
+.sidebar-toggle-findings.has-flags { color: #fbbf24; }
+.triage-toggle-panel { width: 16px; height: 16px; flex: none; }
+.triage-toggle-arrow { transform-box: fill-box; transform-origin: center; }
+.sidebar-toggle-findings[aria-expanded="true"] .triage-toggle-arrow { transform: scaleX(-1); }
 .mobile-only { display: none; }
-
-.triage-count-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--status-neutral-bg);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.triage-count-pill.has-flags {
-  background: var(--status-warning-bg);
-  border: 1px solid var(--status-warning-border);
-  color: var(--status-warning-text);
-}
 
 .ribbon-divider {
   width: 1px;
@@ -247,6 +229,43 @@ body {
   white-space: nowrap;
 }
 
+.ribbon-file {
+  position: relative;
+  display: flex;
+  flex: none;
+  max-inline-size: 160px;
+}
+.ribbon-remove-file {
+  position: absolute;
+  inset-inline-end: 4px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  background: var(--bg-surface-elevated);
+  opacity: 0;
+  pointer-events: none;
+}
+.ribbon-remove-file svg { width: 15px; height: 15px; }
+.ribbon-file:hover .ribbon-remove-file,
+.ribbon-file:focus-within .ribbon-remove-file {
+  opacity: 1;
+  pointer-events: auto;
+}
+.ribbon-remove-file:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+.ribbon-remove-file:hover { color: var(--status-warning-text); }
+@media (hover: none) {
+  .ribbon-remove-file { opacity: 1; pointer-events: auto; }
+}
+
 .ribbon-card {
   display: inline-flex;
   appearance: none;
@@ -255,13 +274,14 @@ body {
   text-align: left;
   align-items: center;
   gap: 8px;
-  padding: 4px 9px 4px 5px;
+  padding: 4px 32px 4px 5px;
   border-radius: 7px;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   cursor: pointer;
   flex-shrink: 0;
-  max-width: 210px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
 .ribbon-card:hover {
@@ -298,10 +318,11 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 110px;
 }
 
 .ribbon-sub {
+  white-space: nowrap;
+  overflow: hidden;
   font-size: 10px;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
