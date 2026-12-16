@@ -90,3 +90,18 @@ test("right sidebars contain only controls and about cards, with outputs moved t
   }
 });
 
+test("footer info popout button sits next to GitHub link and targets app-info-dialog", async () => {
+  const html = await readFile(new URL("../src/static/index.html", import.meta.url), "utf8");
+  const statusMatch = html.match(/<div class="sidebar-status">[\s\S]*?<\/div>\s*<\/aside>/);
+  assert.ok(statusMatch, "sidebar-status block exists");
+  assert.ok(statusMatch[0].includes('id="btn-app-info"'));
+  assert.ok(statusMatch[0].includes("https://github.com/nahilr/image-forensics"));
+  const dialogMatch = html.match(/<dialog id="app-info-dialog"[\s\S]*?<\/dialog>/);
+  assert.ok(dialogMatch, "app-info-dialog exists");
+  assert.ok(dialogMatch[0].includes('aria-labelledby="app-info-title"'));
+  assert.ok(dialogMatch[0].includes('closedby="any"'));
+  assert.ok(!dialogMatch[0].includes('role="dialog"') && !dialogMatch[0].includes("aria-modal"));
+  assert.ok(dialogMatch[0].includes("Keyboard &amp; pointer shortcuts"));
+  assert.ok(dialogMatch[0].includes("https://nahil.xyz"));
+  assert.ok(dialogMatch[0].includes("https://github.com/nahilr/image-forensics"));
+});

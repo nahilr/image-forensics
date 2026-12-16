@@ -137,6 +137,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   initClientToolControls();
   initSearchFilters();
   initLightbox();
+  initAppInfoDialog();
   initFindingsControls();
   void registerOfflineApp();
   initClearLocalCase();
@@ -2736,6 +2737,7 @@ function setSystemStatus(message, statusType) {
   if (status) {
     status.parentElement.dataset.state = statusType;
     status.textContent = message;
+    status.title = message;
   }
   announceStatus(message);
 }
@@ -2807,7 +2809,7 @@ function executeAnalysis(keys, { skipGhost = false, outputName } = {}) {
     const detail = sweep ? `JPEG sweep ${sweep.done}/${sweep.total}` : "";
     updateProgress(done + (sweep ? sweep.done / sweep.total : 0), job.total, detail);
     if (announce && job.runningKeys.size) {
-      setSystemStatus(`Analyzing (${done}/${job.total} done)`, "running");
+      setSystemStatus(`Analyzing ${done}/${job.total}`, "running");
     }
   }
 
@@ -2885,7 +2887,7 @@ function executeAnalysis(keys, { skipGhost = false, outputName } = {}) {
       state.analysisJob = null;
       updateProgress(0, 0);
       const failed = [...job.completed].some(key => results[key]?.status === "error");
-      setSystemStatus(failed ? "Analysis finished with errors" : "Analysis complete", failed ? "error" : "success");
+      setSystemStatus(failed ? "Finished with errors" : "Analysis complete", failed ? "error" : "success");
     } else updateStatus();
     renderAnalysisViews(finished ? undefined : key === "keypoint-pairwise" ? "keypoint" : key);
     if (finished) {
@@ -4431,6 +4433,16 @@ function initLightbox() {
   dialog?.addEventListener("close", () => {
     document.getElementById("lightbox-img").removeAttribute("src");
     document.getElementById("lightbox-download-btn").removeAttribute("href");
+  });
+}
+
+function initAppInfoDialog() {
+  const button = document.getElementById("btn-app-info");
+  const dialog = document.getElementById("app-info-dialog");
+  if (!button || !dialog) return;
+  enableDialogLightDismiss(dialog);
+  button.addEventListener("click", () => {
+    if (!dialog.open) dialog.showModal();
   });
 }
 
