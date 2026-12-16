@@ -1,3 +1,38 @@
+import { heatmapColors } from "./heatmap-palettes.js";
+
+// Estimate black and white points from the visible luminance distribution.
+export function autoToneLevels(bins) {
+  const count = bins.reduce((sum, frequency) => sum + frequency, 0);
+  const quantile = (fraction) => {
+    const target = Math.ceil(count * fraction);
+    let seen = 0;
+    return bins.findIndex(frequency => (seen += frequency) >= target) / 255;
+  };
+  const low = quantile(0.01);
+  const high = quantile(0.99);
+  if (!count || high === low) return { brightness: 0, contrast: 1, gamma: 1 };
+
+  // Match the limits of the Tone adjustments controls.
+  const contrast = Math.min(3, 1 / (high - low));
+  const brightness = Math.max(-100, Math.min(100, 100 * (0.5 - (low + high) / 2) * contrast));
+  const midpoint = Math.max(0.05, Math.min(0.95, (quantile(0.5) - 0.5) * contrast + 0.5 + brightness / 100));
+  const gamma = Math.max(0.1, Math.min(3, Math.log(midpoint) / Math.log(0.5)));
+  return { brightness, contrast, gamma };
+}
+
+export function adjustTones({ data: source }, { data: output }, brightness, contrast, gamma) {
+  const lookup = Uint8ClampedArray.from({ length: 256 }, (_, value) => {
+    const adjusted = (value / 255 - 0.5) * contrast + 0.5 + brightness / 100;
+    return Math.min(1, Math.max(0, adjusted)) ** (1 / gamma) * 255;
+  });
+  for (let index = 0; index < source.length; index += 4) {
+    output[index] = lookup[source[index]];
+    output[index + 1] = lookup[source[index + 1]];
+    output[index + 2] = lookup[source[index + 2]];
+    output[index + 3] = source[index + 3];
+  }
+}
+
 export function blendPixels(output, original, opacity) {
   if (opacity >= 1) return;
   const out = output.data;
@@ -324,7 +359,79 @@ export class ForensicCanvasEngine {
     if (equalize) this.equalizeRGB(destination);
   }
 
-  processNoiseAnalysis({ data: source, width, height }, destination, amplitude, equalize, mode = "median") {
+  _wideMedianResidual({ data: source, width, height }, { data: output }, kernel, amplitude) {
+    if (!this._noiseHoriz || this._noiseHoriz.length < source.length) {
+      this._noiseHoriz = new Uint8ClampedArray(source.length);
+    }
+    const horizontal = this._noiseHoriz;
+    const samples = new Uint8Array(kernel);
+    const radius = kernel >> 1;
+    for (const vertical of [false, true]) {
+      const input = vertical ? horizontal : source;
+      const target = vertical ? output : horizontal;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const index = (y * width + x) * 4;
+          target[index + 3] = source[index + 3];
+          if (!source[index + 3]) continue;
+          for (let channel = 0; channel < 3; channel++) {
+            for (let sample = 0; sample < kernel; sample++) {
+              const sx = vertical ? x : Math.max(0, Math.min(width - 1, x + sample - radius));
+              const sy = vertical ? Math.max(0, Math.min(height - 1, y + sample - radius)) : y;
+              const position = (sy * width + sx) * 4;
+              samples[sample] = input[(source[position + 3] ? position : index) + channel];
+            }
+            samples.sort();
+            const median = samples[radius];
+            target[index + channel] = vertical ? Math.abs(source[index + channel] - median) * amplitude : median;
+          }
+        }
+      }
+    }
+  }
+
+  processNoiseAnalysis(image, destination, amplitude, equalize, mode = "median", { kernel = 3, window = 32, onRegion } = {}) {
+    const { data: source, width, height } = image;
+    if (mode === "residual-variance") {
+      this.processNoiseAnalysis(image, destination, 1, false, "median", { kernel });
+      const { data } = destination;
+      for (let top = 0; top < height; top += window) {
+        for (let left = 0; left < width; left += window) {
+          const bottom = Math.min(height, top + window);
+          const right = Math.min(width, left + window);
+          let sum = 0, squares = 0, count = 0;
+          for (let y = top; y < bottom; y++) {
+            for (let x = left; x < right; x++) {
+              const index = (y * width + x) * 4;
+              if (!data[index + 3]) continue;
+              const value = pixelLuma(data[index], data[index + 1], data[index + 2]);
+              sum += value;
+              squares += value ** 2;
+              count++;
+            }
+          }
+          if (!count) continue;
+          const mean = sum / count;
+          const variance = Math.max(0, squares / count - mean ** 2);
+          onRegion?.({ x: left, y: top, width: right - left, height: bottom - top, value: variance });
+          const spread = Math.sqrt(variance) * amplitude;
+          for (let y = top; y < bottom; y++) {
+            for (let x = left; x < right; x++) {
+              const index = (y * width + x) * 4;
+              data[index] = data[index + 1] = data[index + 2] = spread;
+            }
+          }
+        }
+      }
+      if (equalize) this.equalizeRGB(destination);
+      return;
+    }
+
+    if (mode === "median" && (kernel === 5 || kernel === 7)) {
+      this._wideMedianResidual(image, destination, kernel, amplitude);
+      if (equalize) this.equalizeRGB(destination);
+      return;
+    }
     const output = destination.data;
     const len = source.length;
     const stride = width * 4;
@@ -500,19 +607,22 @@ export class ForensicCanvasEngine {
     return result;
   }
 
-  drawGhostHeatmap(context, differences, width, height, gain, original, opacity, targetImageData = null) {
+  drawGhostHeatmap(context, differences, width, height, gain, original, opacity, targetImageData = null, palette = "default") {
     const result = targetImageData || context.createImageData(width, height);
     const out = result.data;
     const orig = original.data;
     const inv = 1 - opacity;
     const len = out.length;
     const scale = gain / 3;
+    const colors = palette === "default" ? null : heatmapColors(palette);
     for (let i = 0; i < len; i += 4) {
       let t = (differences[i] + differences[i + 1] + differences[i + 2]) * scale / 255;
       if (t > 1) t = 1;
       // Low error = cool cyan/blue (potential local minimum), high error = warm amber/red
       let r, g, b;
-      if (t < 0.25) {
+      if (colors) {
+        [r, g, b] = colors[Math.round(t * 255)];
+      } else if (t < 0.25) {
         const k = t * 4;
         r = 12; g = 28 + k * 140; b = 70 + k * 185;
       } else if (t < 0.6) {
@@ -572,6 +682,39 @@ export class ForensicCanvasEngine {
       ctx.fill();
     }
   }
+}
+
+export function compareThumbnailLuminance(a, b) {
+  const count = a.length >>> 2;
+  let variesA = false, variesB = false, firstA, firstB;
+  let sumA = 0, sumB = 0, squareA = 0, squareB = 0, products = 0, delta = 0;
+  const threshold = 16;
+  let maximum = 0, aboveThreshold = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    const x = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2];
+    const y = 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2];
+    if (i === 0) { firstA = x; firstB = y; }
+    variesA ||= x !== firstA;
+    variesB ||= y !== firstB;
+    sumA += x;
+    sumB += y;
+    squareA += x * x;
+    squareB += y * y;
+    products += x * y;
+    const difference = Math.abs(x - y);
+    delta += difference;
+    maximum = Math.max(maximum, difference);
+    if (difference > threshold) aboveThreshold++;
+  }
+  const inv = 1 / count;
+  const ma = sumA * inv, mb = sumB * inv;
+  const varianceA = Math.max(0, squareA * inv - ma * ma);
+  const varianceB = Math.max(0, squareB * inv - mb * mb);
+  const correlation = variesA && variesB && varianceA > 0 && varianceB > 0
+    ? Math.max(-1, Math.min(1, (products * inv - ma * mb) / Math.sqrt(varianceA * varianceB)))
+    : null;
+  return { correlation, mean_difference: delta * inv, max_difference: maximum,
+    difference_threshold: threshold, above_threshold_pct: aboveThreshold * inv * 100 };
 }
 
 export function renderThumbnailProofOverlay(canvas, image, opacityPct = 50, mode = "blend") {

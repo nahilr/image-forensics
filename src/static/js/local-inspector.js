@@ -1,5 +1,11 @@
 export const INSPECTION_VERSION = 4;
 
+// Pixel tools can use a locally decoded preview while byte-level tools keep the original file.
+export function displayImageBytes({ file, inspection }) {
+  const mime = inspection?.metadata?.mime_type;
+  return inspection?.previewBlob || (mime ? file.slice(0, file.size, mime) : file);
+}
+
 export function inspectLocalFile(file, onProgress = () => {}) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./local-inspector.worker.js", import.meta.url), { type: "module" });
@@ -17,7 +23,7 @@ export function inspectLocalFile(file, onProgress = () => {}) {
         }
       } else if (message?.type === "result") {
         worker.terminate();
-        resolve({ ...message.inspection, version: INSPECTION_VERSION, thumbnailBlob: message.thumbnailBlob || null });
+        resolve({ ...message.inspection, version: INSPECTION_VERSION, thumbnailBlob: message.thumbnailBlob || null, previewBlob: message.previewBlob || null });
       } else if (message?.type === "error") {
         fail(new Error(message.message));
       }

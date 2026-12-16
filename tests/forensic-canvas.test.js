@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ForensicCanvasEngine, hasTransparency, blendPixels, initialElaGain, initialSweepPosition, renderThumbnailProofOverlay } from "../src/static/js/forensic_canvas.js";
+import {
+  ForensicCanvasEngine,
+  adjustTones,
+  autoToneLevels,
+  blendPixels,
+  compareThumbnailLuminance,
+  hasTransparency,
+  initialElaGain,
+  initialSweepPosition,
+  renderThumbnailProofOverlay,
+} from "../src/static/js/forensic_canvas.js";
 
 const engine = new ForensicCanvasEngine();
 const image = (width, height, data = []) => ({
@@ -152,4 +162,72 @@ test("renderThumbnailProofOverlay handles blend, split, diff, and incomplete ima
   assert.equal(savedAlpha, 20);
   assert.equal(renderThumbnailProofOverlay(canvas, proofImg, 100, "diff"), true);
   assert.equal(savedAlpha, 120);
+});
+
+test("autoToneLevels and adjustTones stretch dim ranges and preserve transparency", () => {
+  const flatBins = new Uint32Array(256);
+  flatBins[64] = 10;
+  assert.deepEqual(autoToneLevels(flatBins), { brightness: 0, contrast: 1, gamma: 1 });
+
+  const bins = new Uint32Array(256);
+  bins[25] = 40;
+  bins[51] = 40;
+  bins[76] = 20;
+  const levels = autoToneLevels(bins);
+  assert.equal(levels.contrast, 3);
+  assert.ok(levels.brightness > 50);
+  assert.ok(levels.gamma >= 0.1 && levels.gamma <= 3);
+
+  const source = image(2, 1, [30, 60, 90, 200, 128, 128, 128, 0]);
+  const output = image(2, 1);
+  adjustTones(source, output, 20, 1.5, 1.2);
+  assert.ok(output.data[0] > 30 && output.data[1] > 60 && output.data[2] > 90);
+  assert.equal(output.data[3], 200);
+  assert.equal(output.data[7], 0);
+});
+
+test("noise residual-variance highlights locally noisy windows over flat regions and passes alpha through", () => {
+  const source = image(8, 8);
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    const o = (y * 8 + x) * 4;
+    const v = x >= 4 && y >= 4 ? ((x + y) % 2 ? 220 : 20) : 80;
+    source.data[o] = v;
+    source.data[o + 1] = v;
+    source.data[o + 2] = v;
+    source.data[o + 3] = x === 0 && y === 0 ? 128 : 255;
+  }
+  const result = image(8, 8);
+  const flagged = [];
+  engine.processNoiseAnalysis(source, result, 1, false, "residual-variance", {
+    kernel: 5,
+    window: 4,
+    onRegion: (region) => flagged.push(region),
+  });
+  assert.equal(result.data[0], 0);
+  assert.equal(result.data[3], 128);
+  assert.equal(flagged.length, 4);
+  const noisy = flagged.filter((region) => region.value > 0);
+  assert.equal(noisy.length, 1);
+  assert.deepEqual({ x: noisy[0].x, y: noisy[0].y, width: noisy[0].width, height: noisy[0].height }, { x: 4, y: 4, width: 4, height: 4 });
+  assert.ok(result.data[(4 * 8 + 4) * 4] > 0);
+});
+
+test("compareThumbnailLuminance reports null correlation on constant images and counts large luminance shifts", () => {
+  const flatA = image(2, 1, [100, 100, 100, 255, 100, 100, 100, 255]);
+  const flatB = image(2, 1, [100, 100, 100, 255, 100, 100, 100, 255]);
+  assert.deepEqual(compareThumbnailLuminance(flatA.data, flatB.data), {
+    correlation: null,
+    mean_difference: 0,
+    max_difference: 0,
+    difference_threshold: 16,
+    above_threshold_pct: 0,
+  });
+
+  const left = image(2, 1, [20, 20, 20, 255, 120, 120, 120, 255]);
+  const right = image(2, 1, [20, 20, 20, 255, 160, 160, 160, 255]);
+  const diff = compareThumbnailLuminance(left.data, right.data);
+  assert.equal(diff.correlation, 1);
+  assert.equal(diff.mean_difference, 20);
+  assert.equal(diff.max_difference, 40);
+  assert.equal(diff.above_threshold_pct, 50);
 });

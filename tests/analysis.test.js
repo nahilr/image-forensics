@@ -4,10 +4,12 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import cvModule from "@techstark/opencv-js";
 import { readBaselineCoefficients } from "../src/static/js/jpeg-coefficients.js";
-import { ForensicCanvasEngine, blendPixels, jpegRecompressionFrame } from "../src/static/js/forensic_canvas.js";
+import { ForensicCanvasEngine, blendPixels, compareThumbnailLuminance, jpegRecompressionFrame } from "../src/static/js/forensic_canvas.js";
 import { findApproximateClonePairs, paintQuantizedCloneBlock } from "../src/static/js/spatial-clone-features.js";
 import { cloneSettings } from "../src/static/js/clone-settings.js";
 import { jpegWithoutExif, readHiddenPng } from "../src/static/js/hidden-pixels.js";
+import { heatmapColors } from "../src/static/js/heatmap-palettes.js";
+import { ghostLaneCount, strongestGhost } from "../src/static/js/jpeg-ghost.js";
 import { jpegOutputs, statisticalOutputs } from "../src/static/js/statistical-outputs.js";
 
 class TestCanvas {
@@ -25,7 +27,7 @@ function loadWorker(name, helpers, globals = {}) {
   const url = new URL(`../src/static/js/${name}.worker.js`, import.meta.url);
   const source = readFileSync(url, "utf8").replace(/^import .*\n/gm, "");
   return runInNewContext(`${source}\n({ ${helpers.join(", ")} })`, {
-    self: { addEventListener() {} }, OffscreenCanvas: TestCanvas, cloneSettings, findApproximateClonePairs, paintQuantizedCloneBlock, readBaselineCoefficients, Uint8Array, ForensicCanvasEngine, blendPixels, jpegRecompressionFrame,
+    self: { addEventListener() {} }, OffscreenCanvas: TestCanvas, cloneSettings, findApproximateClonePairs, paintQuantizedCloneBlock, readBaselineCoefficients, Uint8Array, ForensicCanvasEngine, blendPixels, jpegRecompressionFrame, heatmapColors, ghostLaneCount, strongestGhost, scanGhostLane: globals.scanGhostLane ?? (() => Promise.resolve(null)),
     ...globals,
   }, { filename: url.pathname });
 }
@@ -33,10 +35,18 @@ function loadWorker(name, helpers, globals = {}) {
 const {
   statistics, correlation, generate2DFftSpectrum, generatePcaNoise,
   generateBlockArtifactGrid, generateDctAnalysis, generateLsbStego, generateSpatialCopyMove,
+  generateJpegGhost,
 } = loadWorker("local-analysis", [
   "statistics", "correlation", "generate2DFftSpectrum", "generatePcaNoise",
   "generateBlockArtifactGrid", "generateDctAnalysis", "generateLsbStego", "generateSpatialCopyMove",
-]);
+  "generateJpegGhost",
+], {
+  scanGhostLane: async ({ onQualityMap }, onProgress) => {
+    onProgress?.();
+    onQualityMap?.([50, 0, 70, 50], 2);
+    return null;
+  },
+});
 
 function image(width, height, color) {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -61,6 +71,10 @@ test("the FFT reports high-band peaks for a periodic image and none for a flat f
   const wave = await generate2DFftSpectrum(image(256, 256, (x) => 128 + 100 * Math.cos(x * 2 * Math.PI * 47 / 256)));
   assert.ok(wave.metrics.peak_count > 0);
   assert.equal(wave.metrics.sample_width, 256);
+  const grid = await generate2DFftSpectrum(image(128, 128, (x, y) =>
+    128 + 70 * Math.cos(x * Math.PI / 4) + 12 * Math.cos(y * Math.PI / 16)));
+  assert.ok(grid.metrics.jpeg_grid_strength_horizontal > 10);
+  assert.ok(grid.metrics.jpeg_grid_strength_horizontal > grid.metrics.jpeg_grid_strength_vertical);
 });
 
 function analysisWorkerMessages(globals) {
@@ -192,11 +206,12 @@ test("PCA previews keep files with identical file metadata distinct", async () =
 });
 
 test("thumbnail correlation measures low-contrast samples and leaves constant samples undefined", () => {
-  const { compareLuminance } = loadWorker("local-analysis", ["compareLuminance"]);
   const pixels = (...values) => Uint8ClampedArray.from(values.flatMap(value => [value, value, value, 255]));
-  const weak = compareLuminance(pixels(50, 51, 50, 51), pixels(70, 72, 70, 72));
+  const weak = compareThumbnailLuminance(pixels(50, 51, 50, 51), pixels(70, 72, 70, 72));
   assert.ok(Math.abs(weak.correlation - 1) < 1e-9);
-  assert.equal(compareLuminance(pixels(30, 30, 30, 30), pixels(70, 72, 70, 72)).correlation, null);
+  assert.equal(weak.above_threshold_pct, 100);
+  assert.equal(weak.difference_threshold, 16);
+  assert.equal(compareThumbnailLuminance(pixels(30, 30, 30, 30), pixels(70, 72, 70, 72)).correlation, null);
 });
 
 test("JPEG grid phases identify both axes and avoid fabricating results for a flat field", async () => {
@@ -249,6 +264,10 @@ test("copy-move matching locates a contiguous exact copy with an off-grid transl
   const result = await generateSpatialCopyMove(input);
   assert.ok(result.blob);
   assert.deepEqual(Array.from(result.metrics.clusters[0].displacement_px), [dx, dy]);
+  const limited = await generateSpatialCopyMove(input, { maxDisplayedPairs: 1 });
+  assert.equal(limited.metrics.matched_pairs, 1);
+  assert.equal(limited.metrics.display_truncated, true);
+  assert.equal(limited.metrics.repeated_region_signal, result.metrics.repeated_region_signal);
 });
 
 test("copy-move finds a perturbed patch at a displacement off both sampling axes", async () => {
@@ -274,6 +293,8 @@ test("copy-move finds a perturbed patch at a displacement off both sampling axes
     && cluster.displacement_px[1] === dy);
   assert.ok(detected, JSON.stringify(result.metrics.clusters));
   assert.ok(detected.candidate_matches >= 8);
+  const strict = await generateSpatialCopyMove(input, { maxMatchError: 0 });
+  assert.ok(strict.metrics.clusters.every(cluster => cluster.mean_luma_difference === 0));
 });
 
 test("the quantized preview draws blocks on a constant image", async () => {
@@ -333,4 +354,40 @@ test("coefficient reader preserves signed AC values and handles restart markers"
   progressive[progressive.indexOf(192)] = 194;
   assert.throws(() => readBaselineCoefficients(progressive, () => {}), /baseline Huffman/);
   assert.throws(() => readBaselineCoefficients(jpeg.subarray(0, -2), () => {}), /Malformed/);
+});
+
+test("BAG supports 4 px phase mapping and JPEG Ghost supports per-block quality map output", async () => {
+  const fourGrid = image(32, 32, (x, y) => (x % 4 === 0 || y % 4 === 0 ? 220 : 20));
+  const bagPhase = await generateBlockArtifactGrid(fourGrid, { gridSize: 4, gridView: "phase" });
+  assert.equal(bagPhase.metrics.grid_spacing, 4);
+  assert.equal(bagPhase.metrics.view, "Local phase map");
+
+  const target = image(32, 32, () => 128);
+  const ghostMap = await generateJpegGhost(target, 90, () => {}, {
+    view: "quality",
+    palette: "viridis",
+    min: 50,
+    max: 90,
+    step: 20,
+  });
+  assert.equal(ghostMap.metrics.view, "Per-block quality map");
+  assert.equal(ghostMap.metrics.palette, "viridis");
+  assert.equal(ghostMap.metrics.measured_blocks, 4);
+  assert.equal(ghostMap.metrics.blocks_with_minima, 3);
+  assert.deepEqual({ ...ghostMap.metrics.minimum_quality_histogram }, { 50: 2, 70: 1 });
+});
+
+test("PCA anomaly mode flags 32x32 regions exceeding the 2x RMS projection threshold", async () => {
+  const anomalyImage = image(96, 96, (x, y) => (
+    x >= 32 && x < 64 && y < 32
+      ? [(x + y) % 2 ? 255 : 0, (x + y) % 2 ? 255 : 0, (x + y) % 2 ? 255 : 0, 255]
+      : [40, 40, 40, 255]
+  ));
+  const result = await generatePcaNoise(anomalyImage, { mode: "anomaly", component: 1, palette: "viridis" });
+  assert.equal(result.metrics.anomaly.threshold, 2);
+  assert.equal(result.metrics.anomaly.measured, 9);
+  assert.equal(result.metrics.anomaly.flagged, 1);
+  assert.equal(result.metrics.anomaly.regions[0].x, 32);
+  assert.equal(result.metrics.anomaly.regions[0].y, 0);
+  assert.ok(result.metrics.anomaly.regions[0].ratio >= 2);
 });

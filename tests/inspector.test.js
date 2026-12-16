@@ -9,9 +9,11 @@ import {
   identifyImageFormat,
   inferServiceIndicators,
   inspectFile,
+  handleStringsSearch,
   parseJPEGStructure,
   parseNonJPEGStructure,
 } from "../src/static/js/local-inspector.worker.js";
+import { decodeTiffPreview } from "../src/static/js/tiff-preview.js";
 
 const soi = Buffer.from([0xff, 0xd8]);
 const eoi = Buffer.from([0xff, 0xd9]);
@@ -250,4 +252,105 @@ test("service heuristics identify Meta, Photoshop presets, and progressive CDN i
   });
   assert.ok(meta.candidates.some((c) => /Meta/i.test(c)));
   assert.ok(meta.candidates.some((c) => /Photoshop/i.test(c)));
+});
+
+function buildGrayscaleTiff({ width, height, pixels, bitsPerSample = 8, sampleFormat = 1 }) {
+  // Classic little-endian TIFF with 8 IFD tags at offset 8, followed by pixel data.
+  const ifdOffset = 8;
+  const tagCount = 9;
+  const pixelOffset = ifdOffset + 2 + tagCount * 12 + 4;
+  const buf = Buffer.alloc(pixelOffset + pixels.length);
+  buf.write("II", 0, "ascii");
+  buf.writeUInt16LE(42, 2);
+  buf.writeUInt32LE(ifdOffset, 4);
+  buf.writeUInt16LE(tagCount, ifdOffset);
+
+  const tags = [
+    [256, 4, 1, width],           // ImageWidth
+    [257, 4, 1, height],          // ImageLength
+    [258, 3, 1, bitsPerSample],   // BitsPerSample
+    [259, 3, 1, 1],               // Compression = Uncompressed
+    [262, 3, 1, 1],               // PhotometricInterpretation = BlackIsZero
+    [273, 4, 1, pixelOffset],     // StripOffsets
+    [278, 4, 1, height],          // RowsPerStrip
+    [279, 4, 1, pixels.length],   // StripByteCounts
+    [339, 3, 1, sampleFormat],    // SampleFormat
+  ];
+  tags.forEach(([tag, type, count, value], idx) => {
+    const pos = ifdOffset + 2 + idx * 12;
+    buf.writeUInt16LE(tag, pos);
+    buf.writeUInt16LE(type, pos + 2);
+    buf.writeUInt32LE(count, pos + 4);
+    if (type === 3) buf.writeUInt16LE(value, pos + 8);
+    else buf.writeUInt32LE(value, pos + 8);
+  });
+  buf.writeUInt32LE(0, ifdOffset + 2 + tagCount * 12);
+  Buffer.from(pixels).copy(buf, pixelOffset);
+  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+}
+
+test("decodeTiffPreview decodes uncompressed 8-bit grayscale TIFFs and validates bounds and formats", async (t) => {
+  const originalCanvas = globalThis.OffscreenCanvas;
+  const originalImageData = globalThis.ImageData;
+  let capturedRgba = null;
+  globalThis.ImageData = class {
+    constructor(data, width, height) { this.data = data; this.width = width; this.height = height; }
+  };
+  globalThis.OffscreenCanvas = class {
+    constructor(width, height) { this.width = width; this.height = height; }
+    getContext() {
+      return {
+        putImageData(img) { capturedRgba = img.data; },
+        setTransform() {},
+        drawImage() {},
+      };
+    }
+    async convertToBlob({ type }) { return new Blob([capturedRgba], { type }); }
+  };
+  t.after(() => {
+    globalThis.OffscreenCanvas = originalCanvas;
+    globalThis.ImageData = originalImageData;
+  });
+
+  const tiffBuffer = buildGrayscaleTiff({ width: 2, height: 1, pixels: [40, 200] });
+  const decoded = await decodeTiffPreview(tiffBuffer, 100);
+  assert.equal(decoded.width, 2);
+  assert.equal(decoded.height, 1);
+  assert.equal(decoded.previewBlob.type, "image/png");
+  assert.deepEqual([...capturedRgba], [40, 40, 40, 255, 200, 200, 200, 255]);
+
+  await assert.rejects(() => decodeTiffPreview(tiffBuffer, 1), /local processing limit/);
+  const floatTiff = buildGrayscaleTiff({ width: 2, height: 1, pixels: [0, 0, 0, 0, 0, 0, 0, 0], bitsPerSample: 32, sampleFormat: 3 });
+  await assert.rejects(() => decodeTiffPreview(floatTiff, 100), /unsupported sample format/);
+});
+
+test("strings search extracts marker counts, offsets, category filters, and isolates caches by fileId", async (t) => {
+  const originalBitmap = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = async () => ({ width: 8, height: 8, close() {} });
+  t.after(() => { globalThis.createImageBitmap = originalBitmap; });
+
+  const comAlpha = jpegSegment(0xfe, Buffer.from("Edited with Adobe Photoshop https://alpha.example c2pa"));
+  const comBeta = jpegSegment(0xfe, Buffer.from("Captured on PixelCamera mailto:beta@example.org"));
+  const jpegAlpha = Buffer.concat([soi, comAlpha, soi, eoi, eoi]);
+  const jpegBeta = Buffer.concat([soi, comBeta, eoi]);
+
+  const { inspection } = await inspectFile(new File([jpegAlpha], "sample.jpg"));
+  assert.deepEqual(inspection.strings.jpeg_marker_counts, { soi: 2, eoi: 2 });
+
+  const softwareMatches = searchStrings(jpegAlpha, "", 0, "software");
+  assert.ok(softwareMatches.total >= 1);
+  assert.ok(softwareMatches.items.some((item) => item.text.includes("Photoshop") && item.offset > 0));
+  assert.equal(searchStrings(jpegBeta, "", 0, "contact").items[0].text.includes("beta@example.org"), true);
+
+  const sharedTime = 1700000000000;
+  // Pad to identical byte size, name, and lastModified to test fileId cache isolation.
+  const paddedBeta = Buffer.concat([jpegBeta, Buffer.alloc(jpegAlpha.length - jpegBeta.length)]);
+  const fileA = new File([jpegAlpha], "identical.jpg", { lastModified: sharedTime });
+  const fileB = new File([paddedBeta], "identical.jpg", { lastModified: sharedTime });
+  assert.equal(fileA.size, fileB.size);
+
+  const resA = await handleStringsSearch({ file: fileA, fileId: "img-a", query: "Photoshop", page: 0, kind: "" });
+  const resB = await handleStringsSearch({ file: fileB, fileId: "img-b", query: "Photoshop", page: 0, kind: "" });
+  assert.equal(resA.total, 1);
+  assert.equal(resB.total, 0);
 });

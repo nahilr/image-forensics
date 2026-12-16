@@ -20,7 +20,7 @@ Detection uses magic bytes, never the filename or declared MIME type.
 | AVIF | ISO-BMFF `ftyp` with an `avif`/`avis` brand |
 | HEIC | `ftyp` with a HEIC-family brand |
 
-For ISO-BMFF files the box length is validated (`≥16`, within the buffer, multiple of four) and the minor-version field is skipped before brands are read.
+For ISO-BMFF files the box length is validated (`≥16`, within the buffer, multiple of four) and the minor-version field is skipped before brands are read. TIFF files are decoded locally with `geotiff` (respecting EXIF orientation tags 1–8 and the 40 MP / block pixel limits) to build the PNG analysis preview when the browser cannot render raw TIFFs natively.
 
 ### 1.2 JPEG structure
 
@@ -69,7 +69,7 @@ Derived fields:
 
 ### 1.6 Strings
 
-The raw bytes are decoded as Windows-1252 and scanned for printable ASCII runs of at least four characters. The stored inspection retains up to 300 short samples for reports. The strings table searches the complete original file in a worker and displays results in pages of 100, including runs beyond those samples. Search includes the full contents of each run. Long runs display their first 4096 characters and provide a download of the full string. Recognized terms such as `photoshop`, `lightroom`, `c2pa`, and `synthid` are marked as leads, not evidence of manipulation.
+The raw bytes are decoded as Windows-1252 and scanned for printable ASCII runs of at least four characters, recording raw byte offsets and JPEG `SOI`/`EOI` marker occurrence counts (`jpeg_marker_counts`). The stored inspection retains up to 300 short samples for reports. The strings table searches the complete original file in a worker and displays results in pages of 100, including runs beyond those samples, with optional category filters (`contact`, `software`, `provenance`). Search includes the full contents of each run. Long runs display their first 4096 characters and provide a download of the full string. Recognized terms such as `photoshop`, `lightroom`, `c2pa`, and `synthid` are marked as leads, not evidence of manipulation.
 
 ### 1.7 Digests
 
@@ -102,10 +102,11 @@ These run on the main thread against the displayed canvas.
 | Tool | Method |
 | --- | --- |
 | Magnifier | Nearest-pixel sampling with per-channel readout. Optional equalisation, per-channel or global auto-contrast, Laplacian edges, and inversion. Transparent pixels are skipped by filters. |
+| Tone adjustments | Adjusts brightness (`−100…100`), contrast (`0.1…3.0`), and gamma (`0.1…3.0`) over RGB while preserving alpha. **Auto levels** estimates contrast from the 1st–99th luminance quantiles and matches brightness and gamma to the median. |
 | Level sweep | Converts to luma (`0.2126R + 0.7152G + 0.0722B`), maps `[lower, lower+width]` to `[0,255]`, and preserves alpha. The histogram uses the same luma formula as the output. |
-| Luminance gradient | Central differences of luma, encoded as a surface normal (`128 − 127·dx/n`, `128 − 127·dy/n`, `128 + 127/n`). Edge pixels reuse the nearest neighbour so borders are not invented. |
-| Noise residual | Separable 3×3 median residual, 3×3 Laplacian high-pass, 3×3 local variance, or Y/Cb/Cr/R/G/B channel isolation, with optional equalisation and alpha preservation. |
-| ELA preview | Canvas JPEG re-encode at the chosen quality, decode, per-channel absolute difference, rendered either in standard ELA (`Difference`), a `Ghost heatmap` highlighting low-error regions, or synced with an interactive `Q15–100` quality curve sweep (`ghost-curve`). Fails explicitly if the browser does not return a JPEG. |
+| Luminance gradient | Central differences of luma, either surface-normalised (`128 − 127·dx/n`, `128 − 127·dy/n`, `128 + 127/n`) or unnormalised (`128 − 127·dx`, `128 − 127·dy`, `128`). Edge pixels reuse the nearest neighbour so borders are not invented. |
+| Noise residual | Separable 3×3, 5×5, or 7×7 median residual, blockwise residual standard deviation (`residual-variance` over 16–64 px windows with robust cutoff `median + 3 × 1.4826 × MAD`), 3×3 Laplacian high-pass, 3×3 local variance, or Y/Cb/Cr/R/G/B channel isolation, with optional equalisation and alpha preservation. |
+| ELA preview | Canvas JPEG re-encode at the chosen quality, decode, per-channel absolute difference, rendered in standard ELA (`Difference`, with `Viridis`, `Inferno`, `Turbo`, or `Grayscale` heatmap palettes and top `32×32` mean-error blocks), a `Ghost heatmap` highlighting low-error regions, or an interactive `Q15–100` (step 5) quality curve sweep (`ghost-curve`). Fails explicitly if the browser does not return a JPEG. |
 
 Level sweep, luminance gradient, noise, and ELA previews provide an opacity control that blends the displayed analysis with the decoded source. Captured ELA evidence includes the visible blend.
 
@@ -129,9 +130,10 @@ The engine uses the full decoded dimensions. For JPEG and 8-bit truecolour PNG i
 ### 4.2 2D FFT
 
 - 512×512 luma tiles at source resolution. The final tiles align with the image edges and can overlap their neighbors. Smaller inputs are zero-padded. The display combines the tiles using the square root of mean power per frequency.
-- Mean subtraction and a separable Hann window.
+- Mean subtraction and a selectable separable window: Hann (default), Hamming, or rectangular (`none`).
 - In-place radix-2 FFT: rows then columns, with precomputed bit-reversal, cosine, and sine tables.
-- Magnitude is `log1p(hypot(re, im))`, shifted so the centre is zero frequency. Display range maps the 1st–99.9th percentile to 0–255 with a blue→green→white ramp and adds centre lines and radii.
+- Magnitude is `log1p(hypot(re, im))`, shifted so the centre is zero frequency. Display range maps the 1st–99.9th percentile to 0–255 with the default blue→green→white ramp or a `Viridis`, `Inferno`, `Turbo`, or `Grayscale` palette and adds centre lines and radii.
+- **JPEG-grid harmonic strength:** when sampled extent is at least 32 px on an axis, compares axial power at `1/8`, `2/8`, and `3/8` cycles/pixel against nearby offset bins and reports horizontal and vertical ratios.
 - **Local peaks:** counts maxima on one half-plane, excluding zero frequency. Reports the strongest peak’s excess over the mean at its radius.
 
 - Radial power averages non-DC squared FFT magnitudes by radius up to 0.5 cycles/pixel. Directional power averages the same samples in 5° bins. Directions indicate intensity change, perpendicular to stripe orientation. Both plots use decibels relative to their strongest bin.
@@ -143,23 +145,23 @@ The engine uses the full decoded dimensions. For JPEG and 8-bit truecolour PNG i
 - Solves it with a cyclic Jacobi eigen-decomposition.
 - The smallest-variance eigenvector is PC3, the "noise" colour direction.
 - PC3 values are stretched between the 0.5th and 99.5th percentiles and rendered as greyscale.
-- The interactive PCA preview can choose PC1–PC3, projection, component, residual difference, or distance to the selected component; optionally it linearizes sRGB and inverts the display. Projection and distance can use percentile auto-contrast or no enhancement. Linearized values are displayed in linear space.
-- Metrics report eigenvalues, variance percentages, eigenvectors, and mean RGB.
+- The interactive PCA preview can choose PC1–PC3, projection, component, residual difference, distance to the selected component, or regional `32×32` projection anomalies (`anomaly`, flagging blocks whose RMS projection is at least `2×` the global RMS); optionally it linearizes sRGB, chooses a heatmap palette, and inverts the display. Projection and distance can use percentile auto-contrast or no enhancement. Linearized values are displayed in linear space.
+- Metrics report eigenvalues, variance percentages, eigenvectors, mean RGB, and anomaly region counts when active.
 
-### 4.4 JPEG 8×8 block-artifact grid (BAG) & 8×8 DCT periodicity
+### 4.4 JPEG block-artifact grid (BAG) & 8×8 DCT periodicity
 
 - Converts to luma.
-- For each axis, sums absolute neighbour differences per phase `position mod 8`.
-- Reports the strongest phase and its ratio to the other phases’ mean when measurable. Flat or tied phases may be indeterminate. The map compares local phases in 32 px tiles with the overall phase.
+- For each axis, sums absolute neighbour differences per phase `position mod P` (`P` selectable as 4, 8, or 16 px; default 8).
+- Reports the strongest phase and its ratio to the other phases’ mean when measurable. Flat or tied phases may be indeterminate. The overlay compares local phases in 32 px tiles with the overall phase, and the `Local phase map` view color-codes each tile’s detected horizontal/vertical phase directly.
 - For a JPEG, the block-grid map is available even if the phase cannot be measured. Red marks tiles with a different phase, green marks matching tiles, and white lines show the overall phase.
 - **8×8 DCT analysis** reads baseline Huffman JPEG coefficients. The energy map uses dequantized AC values. The periodicity scan ranks periods 2–16 across all populated bands using a sample-weighted ratio, excluding padded blocks. It reports scores and sample support for interpretation.
 
 ### 4.5 JPEG ghost sweep
 
 - Requires a JPEG with at least one complete 16×16 block. Tests each of the 64 grid origins that still has a complete block after the offset.
-- Sweeps browser JPEG quality settings below the source quality estimate when available. With no estimate, it scans the planned full range.
+- Sweeps browser JPEG quality settings below the source quality estimate when available, or a custom `[min, max, step]` range. With no estimate, it scans the planned full range.
 - Error is mean squared RGB difference per block. A local minimum is any measured dip below both adjacent quality settings.
-- Highlights the largest group of connected blocks with the same minimum quality, including single blocks. The report includes the mean dip depth. If there is no local minimum, the output shows the source and the report gives the measurements available.
+- In cluster mode, highlights the largest group of connected blocks with the same minimum quality, including single blocks, and reports mean dip depth. In **Per-block quality map** mode (`view: "quality"`), evaluates offset `(0, 0)`, renders each block’s lowest-error quality index using the selected palette, and records `minimum_quality_histogram`. If there is no local minimum, the output shows the source and the report gives the measurements available.
 
 ### 4.6 LSB pairs-of-values
 
@@ -236,6 +238,7 @@ Portable HTML additionally renders report-only PC3, baseline ELA, thumbnail RGB 
 | `browser_block_grid_map.png` | JPEG compression analysis | Per-tile phase agreement overlay. |
 | `browser_dct_energy_map.png` | JPEG compression analysis | 8×8 DCT AC coefficient energy heatmap. |
 | `browser_jpeg_ghost_map.png` | JPEG compression analysis | Largest lower-quality ghost cluster. |
+| `browser_jpeg_ghost_quality_map.png` | JPEG compression analysis | Per-block minimum-error JPEG quality index map. |
 | `spatial_copy_move_candidates.png` | Copy-move | Cluster overlay. |
 | `repeated_region_feature_matches.png` | Copy-move ORB | ORB affine inliers. |
 | `pairwise_orb_matches.png` | Pairwise | Side-by-side correspondences. |

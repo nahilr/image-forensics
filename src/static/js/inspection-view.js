@@ -21,7 +21,10 @@ export function setInspectionTarget(id) {
   centers.clear();
   for (const root of document.querySelectorAll(".inspection-view")) {
     const view = byRoot.get(root);
-    if (view) view.cx = view.cy = 0.5;
+    if (view) {
+      view.cx = view.cy = 0.5;
+      view.clearRegion();
+    }
   }
   layoutVisibleViews();
 }
@@ -221,6 +224,33 @@ class InspectionView {
     this.lens.hidden = true;
   }
 
+  highlightRegion({ x, y, width, height }) {
+    const imageWidth = this.media.naturalWidth ?? this.media.width;
+    const imageHeight = this.media.naturalHeight ?? this.media.height;
+    if (!imageWidth || !imageHeight || x >= imageWidth || y >= imageHeight) return;
+    width = Math.min(width, imageWidth - x);
+    height = Math.min(height, imageHeight - y);
+    if (!this.regionOutline) {
+      this.regionOutline = document.createElement("div");
+      this.regionOutline.className = "inspection-region-outline";
+      this.regionOutline.setAttribute("aria-hidden", "true");
+      this.frame.append(this.regionOutline);
+    }
+    Object.assign(this.regionOutline.style, {
+      left: `${100 * x / imageWidth}%`, top: `${100 * y / imageHeight}%`,
+      width: `${100 * width / imageWidth}%`, height: `${100 * height / imageHeight}%`,
+    });
+    this.cx = (x + width / 2) / imageWidth;
+    this.cy = (y + height / 2) / imageHeight;
+    this.layout();
+    this.port.scrollIntoView({ block: "nearest" });
+  }
+
+  clearRegion() {
+    this.regionOutline?.remove();
+    this.regionOutline = null;
+  }
+
   changeZoom(action,px=this.port.clientWidth/2,py=this.port.clientHeight/2) {
     if (!this.scale) return;
     const next = action === "fit" ? 0 : action === "actual" ? 1 :
@@ -249,7 +279,7 @@ class InspectionView {
     port.onpointerdown = event => {
       if (!event.isPrimary || event.button !== 0) return;
       moved = false;
-      const split = this.slider && (this.slider.line.contains(event.target) || (!this.magnify && !port.classList.contains("can-pan")));
+      const split = this.slider && !this.slider.overlay && (this.slider.line.contains(event.target) || (!this.magnify && !port.classList.contains("can-pan")));
       if (!split && !port.classList.contains("can-pan") && !this.magnify) return;
       drag = {x:event.clientX,y:event.clientY,split};
       if (split || this.magnify) port.onpointermove(event);
@@ -288,7 +318,7 @@ class InspectionView {
     this.lensY = py;
     const x = px-this.x, y = py-this.y;
     if (x<0 || x>=this.width || y<0 || y>=this.height) { lens.hidden = true; return; }
-    const source = slider && px<slider.edge ? slider.original : this.media;
+    const source = slider && !slider.overlay && px<slider.edge ? slider.original : this.media;
     if (source instanceof HTMLImageElement && !source.naturalWidth) { lens.hidden = true; return; }
     const ctx = lens.getContext("2d");
     const sx = (source.naturalWidth ?? source.width)/this.width;
@@ -297,6 +327,13 @@ class InspectionView {
     ctx.clearRect(0,0,size,size);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(source,(x-span/2)*sx,(y-span/2)*sy,span*sx,span*sy,0,0,size,size);
+    if (slider?.overlay && slider.original.naturalWidth) {
+      const ox = slider.original.naturalWidth / this.width;
+      const oy = slider.original.naturalHeight / this.height;
+      ctx.globalAlpha = (100 - slider.opacity) / 100;
+      ctx.drawImage(slider.original, (x-span/2)*ox, (y-span/2)*oy, span*ox, span*oy, 0, 0, size, size);
+      ctx.globalAlpha = 1;
+    }
     ctx.strokeStyle = "#fff";
     ctx.lineWidth = 1;
     ctx.strokeRect(size/2-3.5,size/2-3.5,7,7);

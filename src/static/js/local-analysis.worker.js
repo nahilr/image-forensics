@@ -1,10 +1,11 @@
+import { heatmapColors } from "./heatmap-palettes.js";
 import { coefficientHistogram, detailMap, periodicityMap, regionBounds, regionalGhostCurves } from "./advanced-forensics.js";
 import { jpegOutputs, statisticalOutputs } from "./statistical-outputs.js";
 import GhostWorker from "./jpeg-ghost.worker.js?worker";
 import { ghostLaneCount, scanGhostLane, strongestGhost } from "./jpeg-ghost.js";
 import { readBaselineCoefficients } from "./jpeg-coefficients.js";
 import { jpegWithoutExif, readHiddenPng } from "./hidden-pixels.js";
-import { ForensicCanvasEngine, blendPixels, jpegRecompressionFrame, renderThumbnailProofOverlay } from "./forensic_canvas.js";
+import { ForensicCanvasEngine, blendPixels, compareThumbnailLuminance, jpegRecompressionFrame, renderThumbnailProofOverlay } from "./forensic_canvas.js";
 import { extractPlane } from "./steg-planes.js";
 import { cloneSettings } from "./clone-settings.js";
 import { findApproximateClonePairs, paintQuantizedCloneBlock } from "./spatial-clone-features.js";
@@ -161,11 +162,13 @@ async function ela(file, metadata = {}, renderPreview = false) {
   const changed = context.getImageData(0, 0, width, height).data;
   const count = width * height;
   const histogram = new Uint32Array(766);
-  let total = 0;
+  let total = 0, squares = 0, maximum = 0;
   for (let i = 0, p = 0; p < count; i += 4, p++) {
     const sum = Math.abs(original[i] - changed[i]) + Math.abs(original[i + 1] - changed[i + 1]) + Math.abs(original[i + 2] - changed[i + 2]);
     histogram[sum]++;
     total += sum;
+    squares += sum ** 2;
+    maximum = Math.max(maximum, sum);
   }
   let cumulative = 0, p95 = 0;
   const p95Rank = Math.ceil(count * 0.95);
@@ -173,7 +176,9 @@ async function ela(file, metadata = {}, renderPreview = false) {
     cumulative += histogram[index];
     if (cumulative >= p95Rank) { p95 = index; break; }
   }
-  const result = { metrics: { ...metrics, mean_difference: total / (count * 3), p95_difference: p95 / 3 } };
+  const mean = total / (count * 3);
+  const result = { metrics: { ...metrics, mean_difference: mean, p95_difference: p95 / 3,
+    max_difference: maximum / 3, stddev_difference: Math.sqrt(Math.max(0, squares / (count * 9) - mean ** 2)) } };
   if (renderPreview) {
     const display = context.createImageData(width, height);
     const gain = p95 > 0 ? 255 / p95 : 1 / 3;
@@ -773,7 +778,7 @@ async function renderLocalSpectra(samples, columns, cropW, cropH) {
   };
 }
 
-async function generate2DFftSpectrum(image, includeViews = false, windowType = "hann", selectedStage) {
+async function generate2DFftSpectrum(image, includeViews = false, windowType = "hann", selectedStage, palette = "default") {
   const N = FFT_N;
   const halfN = FFT_HALF;
   const { width, height } = image;
@@ -886,13 +891,15 @@ async function generate2DFftSpectrum(image, includeViews = false, windowType = "
   const px = imgData.data;
   const scale = 255 / denom;
 
+  const colors = palette === "default" ? null : heatmapColors(palette);
+
   for (let i = 0, p = 0; i < total; i++, p += 4) {
     let val = Math.round((shiftedMag[i] - pLow) * scale);
     if (val < 0) val = 0;
     else if (val > 255) val = 255;
-    px[p] = FFT_COLOR_R[val];
-    px[p + 1] = FFT_COLOR_G[val];
-    px[p + 2] = FFT_COLOR_B[val];
+    px[p] = colors?.[val][0] ?? FFT_COLOR_R[val];
+    px[p + 1] = colors?.[val][1] ?? FFT_COLOR_G[val];
+    px[p + 2] = colors?.[val][2] ?? FFT_COLOR_B[val];
     px[p + 3] = 255;
   }
   ctx.putImageData(imgData, 0, 0);
@@ -908,11 +915,29 @@ async function generate2DFftSpectrum(image, includeViews = false, windowType = "
   }
   ctx.stroke();
 
+  // Compare axial power at 1/8, 2/8, and 3/8 cycles/pixel with nearby bins.
+  function gridStrength(stride, extent) {
+    if (extent < 32) return null;
+    const offset = Math.max(2, Math.ceil(2 * N / extent));
+    let onGrid = 0, nearby = 0;
+    for (const harmonic of [1, 2, 3]) {
+      const bin = harmonic * N / 8;
+      onGrid += power[bin * stride];
+      nearby += (power[(bin - offset) * stride] + power[(bin + offset) * stride]) / 2;
+    }
+    return nearby > 0 ? onGrid / nearby : null;
+  }
+  const horizontalGrid = gridStrength(N, cropW);
+  const verticalGrid = gridStrength(1, cropH);
+
   const result = {
     blob: await outCanvas.convertToBlob({ type: "image/png" }),
     metrics: {
       fft_size: `${N}×${N}`,
       window: windowType,
+      palette,
+      jpeg_grid_strength_horizontal: horizontalGrid,
+      jpeg_grid_strength_vertical: verticalGrid,
       sample_width: cropW,
       sample_height: cropH,
       tiles_analyzed: tiles,
@@ -1049,6 +1074,59 @@ function solvePcaStats(data, n) {
   return { eig, mr, mg, mb, varPct };
 }
 
+async function renderPcaAnomalies(image, projections, options, stats) {
+  const { width, height, data } = image;
+  const size = 32;
+  const threshold = 2;
+  let totalSquares = 0, pixelCount = 0;
+  for (let pixel = 0; pixel < projections.length; pixel++) {
+    if (!data[pixel * 4 + 3]) continue;
+    totalSquares += projections[pixel] ** 2;
+    pixelCount++;
+  }
+  const meanSquare = pixelCount ? totalSquares / pixelCount : 0;
+  const colors = heatmapColors(options.palette);
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext("2d");
+  const original = context.createImageData(width, height);
+  original.data.set(options.originalData ?? data);
+  context.putImageData(original, 0, 0);
+  context.globalCompositeOperation = "source-atop";
+  context.globalAlpha = (options.opacity ?? 100) / 100;
+  const regions = [];
+  let measured = 0, flagged = 0;
+  for (let y = 0; y < height; y += size) {
+    for (let x = 0; x < width; x += size) {
+      const right = Math.min(width, x + size);
+      const bottom = Math.min(height, y + size);
+      let sum = 0, count = 0;
+      for (let row = y; row < bottom; row++) {
+        for (let col = x; col < right; col++) {
+          const pixel = row * width + col;
+          if (!data[pixel * 4 + 3]) continue;
+          sum += projections[pixel] ** 2;
+          count++;
+        }
+      }
+      if (!count || !meanSquare) continue;
+      measured++;
+      const ratio = Math.sqrt(sum / count / meanSquare);
+      if (ratio >= threshold) {
+        flagged++;
+        regions.push({ x, y, ratio });
+      }
+      const color = colors[Math.round(255 * Math.min(1, ratio / threshold))];
+      context.fillStyle = `rgb(${color.join(",")})`;
+      context.fillRect(x, y, right - x, bottom - y);
+    }
+  }
+  regions.sort((a, b) => b.ratio - a.ratio);
+  return {
+    blob: await canvas.convertToBlob({ type: "image/png" }),
+    metrics: { ...pcaMetrics(stats), anomaly: { threshold, measured, flagged, regions: regions.slice(0, 12) } },
+  };
+}
+
 function generatePcaNoise(image, options = {}, cachedStats = null) {
   const { width, height } = image;
   const n = width * height;
@@ -1078,6 +1156,8 @@ function generatePcaNoise(image, options = {}, cachedStats = null) {
     const bin = ((val + R) * invBW) | 0;
     hst[bin < 0 ? 0 : bin < NB ? bin : NB - 1]++;
   }
+
+  if (options.mode === "anomaly") return renderPcaAnomalies(image, pc3Vals, options, stats);
 
   let accLo = 0, lo = -R;
   const targetLo = 0.005 * n;
@@ -1163,36 +1243,36 @@ function pcaMetrics({ eig, varPct, mr, mg, mb }) {
 // 3. JPEG 8x8 Block Artifact Grid (BAG)
 // ---------------------------------------------------------------------------
 
-const bagSumsX = new Float64Array(8);
-const bagCountsX = new Uint32Array(8);
-const bagSumsY = new Float64Array(8);
-const bagCountsY = new Uint32Array(8);
+const bagSumsX = new Float64Array(16);
+const bagCountsX = new Uint32Array(16);
+const bagSumsY = new Float64Array(16);
+const bagCountsY = new Uint32Array(16);
 
-function strongestPhase(sums, counts) {
+function strongestPhase(sums, counts, period) {
   let total = 0, peak = -1, phase = 0;
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < period; i++) {
     const c = counts[i];
     if (!c) return { phase: null, strength: null };
     const m = sums[i] / c;
     total += m;
     if (m > peak) { peak = m; phase = i; }
   }
-  const baseline = (total - peak) / 7;
+  const baseline = (total - peak) / (period - 1);
   return { phase: peak > baseline ? phase : null, strength: baseline ? peak / baseline : null };
 }
 
-function blockGridPhases(gray, width, x0, y0, x1, y1) {
+function blockGridPhases(gray, width, x0, y0, x1, y1, period) {
   bagSumsX.fill(0); bagCountsX.fill(0);
   bagSumsY.fill(0); bagCountsY.fill(0);
   for (let y = y0; y < y1; y++) {
     const row = y * width;
-    const py = y & 7;
+    const py = y % period;
     const hasY = y > y0;
     for (let x = x0; x < x1; x++) {
       const index = row + x;
       const g = gray[index];
       if (x > x0) {
-        const px = x & 7;
+        const px = x % period;
         bagSumsX[px] += Math.abs(g - gray[index - 1]);
         bagCountsX[px]++;
       }
@@ -1202,23 +1282,30 @@ function blockGridPhases(gray, width, x0, y0, x1, y1) {
       }
     }
   }
-  return [strongestPhase(bagSumsX, bagCountsX), strongestPhase(bagSumsY, bagCountsY)];
+  return [strongestPhase(bagSumsX, bagCountsX, period), strongestPhase(bagSumsY, bagCountsY, period)];
 }
 
-async function generateBlockArtifactGrid(image) {
+async function generateBlockArtifactGrid(image, options) {
+  const period = [4, 16].includes(options?.gridSize) ? options.gridSize : 8;
+  const phaseMap = options?.gridView === "phase";
   const { data, width, height } = image;
   const len = width * height;
   const gray = new Float32Array(len);
   for (let i = 0, p = 0; p < len; i += 4, p++) {
     gray[p] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
   }
-  const phases = blockGridPhases(gray, width, 0, 0, width, height);
+  const phases = blockGridPhases(gray, width, 0, 0, width, height, period);
   const offsetX = phases[0].phase;
   const offsetY = phases[1].phase;
   const detected = offsetX !== null || offsetY !== null;
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext("2d");
   ctx.drawImage(image.canvas, 0, 0);
+  if (phaseMap) {
+    ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+    ctx.fillRect(0, 0, width, height);
+  }
+  const regions = [];
   let measured = 0, mismatched = 0;
   const size = 32;
 
@@ -1229,35 +1316,41 @@ async function generateBlockArtifactGrid(image) {
       const stepY = Math.min(size, height - y);
       for (let x = 0; x < width; x += size) {
         const stepX = Math.min(size, width - x);
-        const [lx, ly] = blockGridPhases(gray, width, x, y, x + stepX, y + stepY);
+        const [lx, ly] = blockGridPhases(gray, width, x, y, x + stepX, y + stepY, period);
         const mx = lx.phase !== null && offsetX !== null;
         const my = ly.phase !== null && offsetY !== null;
         if (!mx && !my) continue;
         const differs = (mx && lx.phase !== offsetX) || (my && ly.phase !== offsetY);
         measured++;
+        if (phaseMap) {
+          const scale = 255 / (period - 1);
+          ctx.fillStyle = `rgba(${Math.round((lx.phase ?? 0) * scale)}, ${Math.round((ly.phase ?? 0) * scale)}, 120, 0.85)`;
+          ctx.fillRect(x, y, stepX, stepY);
+        }
         if (differs) {
           mismatched++;
+          if (regions.length < 24) regions.push({ x, y, phase_x: lx.phase, phase_y: ly.phase });
           mismatchRects.push(x, y, stepX, stepY);
         } else {
           matchRects.push(x, y, stepX, stepY);
         }
       }
     }
-    if (matchRects.length) {
+    if (!phaseMap && matchRects.length) {
       ctx.fillStyle = "rgba(16, 185, 129, 0.16)";
       for (let i = 0; i < matchRects.length; i += 4) ctx.fillRect(matchRects[i], matchRects[i + 1], matchRects[i + 2], matchRects[i + 3]);
     }
-    if (mismatchRects.length) {
+    if (!phaseMap && mismatchRects.length) {
       ctx.fillStyle = "rgba(244, 63, 94, 0.40)";
       for (let i = 0; i < mismatchRects.length; i += 4) ctx.fillRect(mismatchRects[i], mismatchRects[i + 1], mismatchRects[i + 2], mismatchRects[i + 3]);
     }
     ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
     ctx.lineWidth = 1;
     ctx.beginPath();
-    if (offsetX !== null) for (let x = offsetX || 8; x < width; x += 8) {
+    if (!phaseMap && offsetX !== null) for (let x = offsetX || period; x < width; x += period) {
       ctx.moveTo(x, 0); ctx.lineTo(x, height);
     }
-    if (offsetY !== null) for (let y = offsetY || 8; y < height; y += 8) {
+    if (!phaseMap && offsetY !== null) for (let y = offsetY || period; y < height; y += period) {
       ctx.moveTo(0, y); ctx.lineTo(width, y);
     }
     ctx.stroke();
@@ -1268,6 +1361,9 @@ async function generateBlockArtifactGrid(image) {
     metrics: {
       available: true,
       phase_measured: detected,
+      grid_spacing: period,
+      view: phaseMap ? "Local phase map" : "Grid overlay",
+      regions,
       offset_x: offsetX,
       offset_y: offsetY,
       strength: phases.some(phase => phase.strength !== null)
@@ -1308,6 +1404,47 @@ async function generateJpegGhost(image, sourceQuality, onProgress = () => {}, ra
       levels.push(estimatedQuality);
       if (levels.length < 3) levels.push(...[5, 10, 15].filter(quality => quality > estimatedQuality).slice(0, 3 - levels.length));
     }
+  }
+  if (range.view === "quality") {
+    const output = new OffscreenCanvas(width, height);
+    const context = output.getContext("2d");
+    context.drawImage(canvas, 0, 0);
+    context.fillStyle = "rgba(0, 0, 0, 0.72)";
+    context.fillRect(0, 0, width, height);
+    const palette = range.palette && range.palette !== "default" ? range.palette : "viridis";
+    const colors = heatmapColors(palette);
+    const histogram = {};
+    let blocksWithMinima = 0;
+    const measuredBlocks = Math.floor(width / size) * Math.floor(height / size);
+    let done = 0;
+    await scanGhostLane({
+      canvas, data, width, height, levels, size, sourceQuality: estimatedQuality,
+      offsets: [[0, 0]], lane: 0, count: 1,
+      onQualityMap(dips, columns) {
+        for (let index = 0; index < dips.length; index++) {
+          const quality = dips[index];
+          if (!quality) continue;
+          blocksWithMinima++;
+          histogram[quality] = (histogram[quality] ?? 0) + 1;
+          context.fillStyle = `rgb(${colors[Math.round(quality * 2.55)].join(",")})`;
+          context.fillRect((index % columns) * size, Math.floor(index / columns) * size, size, size);
+        }
+      },
+    }, () => onProgress(++done, levels.length));
+    return {
+      blob: await output.convertToBlob({ type: "image/png" }),
+      metrics: {
+        available: true,
+        view: "Per-block quality map",
+        palette,
+        dominant_quality: estimatedQuality,
+        browser_quality_levels: levels,
+        tested_grid_offsets: [[0, 0]],
+        measured_blocks: measuredBlocks,
+        blocks_with_minima: blocksWithMinima,
+        minimum_quality_histogram: histogram,
+      },
+    };
   }
   const testedOffsets = Array.from({ length: 64 }, (_, i) => [i % 8, Math.floor(i / 8)])
     .filter(([x, y]) => width - x >= size && height - y >= size);
@@ -1564,6 +1701,8 @@ async function generateSpatialCopyMove(image, options) {
     return { blob: await quantizedCanvas.convertToBlob({ type: "image/png" }), metrics: { ...metrics, quantized_preview: true } };
   }
 
+  const maxMatchError = Number.isFinite(options?.maxMatchError)
+    ? Math.min(255, Math.max(0, options.maxMatchError)) : null;
   const groups = new Map();
   const approximateGroups = new Map();
 
@@ -1605,11 +1744,14 @@ async function generateSpatialCopyMove(image, options) {
       }
     }
 
+    const error = distance * invBlock;
+    if (!exact && maxMatchError !== null && error > maxMatchError) return;
+
     if (!group) {
       group = { dx: ndx, dy: ndy, overlaps, matches: new Map() };
       matchesByShift.set(key, group);
     }
-    group.matches.set(index, { source: { x: sx, y: sy }, target: { x: tx, y: ty }, error: distance * invBlock, occurrences });
+    group.matches.set(index, { source: { x: sx, y: sy }, target: { x: tx, y: ty }, error, occurrences });
   }
 
   if (featCount) {
@@ -1680,7 +1822,17 @@ async function generateSpatialCopyMove(image, options) {
   const separated = clusters.filter(cluster => !cluster.overlaps);
   const overlapping = clusters.filter(cluster => cluster.overlaps);
   const localCount = Math.min(overlapping.length, Math.max(Math.floor(limit / 4), limit - separated.length));
-  const shown = [...separated.slice(0, limit - localCount), ...overlapping.slice(0, localCount)];
+  const selected = [...separated.slice(0, limit - localCount), ...overlapping.slice(0, localCount)];
+  const maxDisplayedPairs = Number.isFinite(options?.maxDisplayedPairs)
+    ? Math.min(5000, Math.max(1, Math.floor(options.maxDisplayedPairs))) : null;
+  let remainingPairs = maxDisplayedPairs ?? Infinity;
+  const shown = [];
+  for (const cluster of selected) {
+    if (remainingPairs <= 0) break;
+    const pairs = cluster.pairs.slice(0, remainingPairs);
+    shown.push({ ...cluster, pairs });
+    remainingPairs -= pairs.length;
+  }
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext("2d");
   context.drawImage(image.canvas, 0, 0);
@@ -1739,6 +1891,12 @@ async function generateSpatialCopyMove(image, options) {
       matched_pairs: shown.reduce((total, cluster) => total + cluster.pairs.length, 0),
       clusters_count: shown.length,
       candidate_clusters: clusters.length,
+      repeated_region_signal: selected.some(cluster => !cluster.overlaps &&
+        (cluster.exact ? cluster.pairs.length >= 8 : cluster.pairs.length >= 30 && +cluster.error.toFixed(2) <= 3)),
+      max_match_error: maxMatchError,
+      max_displayed_pairs: maxDisplayedPairs,
+      display_truncated: shown.reduce((total, cluster) => total + cluster.pairs.length, 0) <
+        clusters.reduce((total, cluster) => total + cluster.pairs.length, 0),
       overlapping_clusters: shown.filter(cluster => cluster.overlaps).length,
       clusters: shown.map((cluster) => ({
         displacement_px: [cluster.dx, cluster.dy],
@@ -1751,7 +1909,7 @@ async function generateSpatialCopyMove(image, options) {
   };
 }
 
-async function generateDctAnalysis(jpegBytes) {
+async function generateDctAnalysis(jpegBytes, palette = "default") {
   let width, height, bxCount, byCount, energies;
   // (0,1), (1,0), (1,1), (2,0), (0,2) in JPEG zigzag order.
   const bandCoords = [1, 2, 4, 3, 5];
@@ -1820,13 +1978,14 @@ async function generateDctAnalysis(jpegBytes) {
   const imgData = ctx.createImageData(width, height);
   const px = imgData.data;
 
+  const colors = palette === "default" ? null : heatmapColors(palette);
   for (let by = 0; by < byCount; by++) {
     for (let bx = 0; bx < bxCount; bx++) {
       const e = energies[by * bxCount + bx];
       let val = scale ? Math.round((e - pLow) * scale) : 0;
       if (val < 0) val = 0;
       else if (val > 255) val = 255;
-      const r = FFT_COLOR_R[val], g = FFT_COLOR_G[val], b = FFT_COLOR_B[val];
+      const [r, g, b] = colors?.[val] ?? [FFT_COLOR_R[val], FFT_COLOR_G[val], FFT_COLOR_B[val]];
       for (let dy = 0; dy < 8 && by * 8 + dy < height; dy++) {
         let off = ((by * 8 + dy) * width + bx * 8) * 4;
         for (let dx = 0; dx < 8 && bx * 8 + dx < width; dx++, off += 4) {
@@ -1841,6 +2000,7 @@ async function generateDctAnalysis(jpegBytes) {
     blob: await outCanvas.convertToBlob({ type: "image/png" }),
     metrics: {
       available: true,
+      palette,
       blocks_analyzed: totalBlocks,
       coefficient_source: "stored_quantized_ac",
       periodicity_bands_eligible: bandNonZero.filter(Boolean).length,
@@ -1927,33 +2087,6 @@ function thumbnailCanvas(source, angle, mirror, w, h, cover = false) {
   return canvas;
 }
 
-function compareLuminance(a, b) {
-  const count = a.length >>> 2;
-  let variesA = false, variesB = false, firstA, firstB;
-  let sumA = 0, sumB = 0, squareA = 0, squareB = 0, products = 0, delta = 0;
-  for (let i = 0; i < a.length; i += 4) {
-    const x = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2];
-    const y = 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2];
-    if (i === 0) { firstA = x; firstB = y; }
-    variesA ||= x !== firstA;
-    variesB ||= y !== firstB;
-    sumA += x;
-    sumB += y;
-    squareA += x * x;
-    squareB += y * y;
-    products += x * y;
-    delta += Math.abs(x - y);
-  }
-  const inv = 1 / count;
-  const ma = sumA * inv, mb = sumB * inv;
-  const varianceA = Math.max(0, squareA * inv - ma * ma);
-  const varianceB = Math.max(0, squareB * inv - mb * mb);
-  const correlation = variesA && variesB && varianceA > 0 && varianceB > 0
-    ? Math.max(-1, Math.min(1, (products * inv - ma * mb) / Math.sqrt(varianceA * varianceB)))
-    : null;
-  return { correlation, mean_difference: delta * inv };
-}
-
 async function compareThumbnailWorker(file, thumbnailBlob) {
   const [thumbnail, primary] = await Promise.all([
     createImageBitmap(thumbnailBlob),
@@ -1982,7 +2115,7 @@ async function compareThumbnailWorker(file, thumbnailBlob) {
       for (const mirrored of [false, true]) {
         const thumb = thumbnailCanvas(thumbnail, angle, mirrored, w, h);
         const thumbImg = thumb.getContext("2d").getImageData(0, 0, w, h);
-        const metrics = compareLuminance(thumbImg.data, mainEntry.pixels);
+        const metrics = compareThumbnailLuminance(thumbImg.data, mainEntry.pixels);
         if (!best || aspectDistance < best.aspectDistance ||
             (aspectDistance === best.aspectDistance && (metrics.correlation ?? -2) > (best.metrics.correlation ?? -2))) {
           best = {
@@ -2090,7 +2223,7 @@ self.addEventListener("message", async (event) => {
         cachedStats = { stats: inputCache.srgb };
       }
       const result = await generatePcaNoise(image, { ...options, originalData: original.data }, cachedStats);
-      self.postMessage({ id, type: "result", evidence: result.blob });
+      self.postMessage({ id, type: "result", evidence: result.blob, metrics: result.metrics });
       return;
     }
     if (key === "compare-thumbnail") {
@@ -2113,6 +2246,10 @@ self.addEventListener("message", async (event) => {
         const spec = specs[stage];
         const file = {
           ...spec, blob: result.blob, comparable: spec.comparable ?? sample.comparable,
+          ...(result.metrics?.view === "Per-block quality map" ? {
+            label: "JPEG Ghost per-block quality map",
+            description: "Strongest measured local recompression minimum for each complete 16 × 16 block at grid offset (0, 0). The selected palette runs from low to high quality. Dimmed blocks have no measured minimum.",
+          } : null),
           unavailableReason: result.blob ? undefined : (result.metrics?.reason || "This check did not produce an output for the selected source."),
         };
         files.push(file);
@@ -2127,7 +2264,7 @@ self.addEventListener("message", async (event) => {
         if (!selectedStage) Object.assign(metrics, statistics(image), { resampled: false });
         startOutput(selectedStage ?? "fft");
         const windowType = ["hamming", "none"].includes(options?.fftWindow) ? options.fftWindow : "hann";
-        const spectrum = await generate2DFftSpectrum(image, true, windowType, selectedStage).catch(unavailableFromError);
+        const spectrum = await generate2DFftSpectrum(image, true, windowType, selectedStage, options?.fftPalette).catch(unavailableFromError);
         finishOutput(selectedStage ?? "fft", spectrum);
         if (!selectedStage) {
           for (const stage of ["radial", "directional", "local"]) {
@@ -2154,15 +2291,16 @@ self.addEventListener("message", async (event) => {
           .then(async bytes => ({ native: await loadPixels(jpegWithoutExif(bytes), true) }))
           .catch(error => ({ decodeFailure: unavailableFromError(error) })) : {};
         const sample = native ? nativeSampleMetrics(native, metadata) : {};
-        if (runs("bag")) finishOutput("bag", native ? await generateBlockArtifactGrid(native).catch(unavailableFromError)
+        if (runs("bag")) finishOutput("bag", native ? await generateBlockArtifactGrid(native, options).catch(unavailableFromError)
           : decodeFailure ?? unavailable("JPEG block grid analysis requires a JPEG source."), sample);
         if (runs("dct")) {
           if (jpeg) startOutput("dct");
-          finishOutput("dct", jpeg ? await jpegBytes.then(generateDctAnalysis).catch(unavailableFromError)
+          finishOutput("dct", jpeg ? await jpegBytes.then(bytes => generateDctAnalysis(bytes, options?.dctPalette)).catch(unavailableFromError)
             : unavailable("8×8 DCT periodicity analysis requires a JPEG source."), sample);
         }
-        if (runs("ghost") && (!options?.skipGhost || !jpeg)) {
-          if (jpeg) startOutput("ghost");
+        for (const ghostStage of ["ghost", "ghostQuality"]) {
+          if (!runs(ghostStage) || (options?.skipGhost && jpeg)) continue;
+          if (jpeg) startOutput(ghostStage);
           let lastUpdate = 0;
           const reportSweep = (done, total) => {
             const now = performance.now();
@@ -2170,10 +2308,11 @@ self.addEventListener("message", async (event) => {
             lastUpdate = now;
             self.postMessage({ id, type: "progress", sweep: { done, total } });
           };
-          const ghost = native ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, reportSweep, options?.ghostRange).catch(unavailableFromError)
+          const ghost = native ? await generateJpegGhost(native, metadata.jpeg_structure?.estimated_quality, reportSweep, { ...options?.ghostRange, view: ghostStage === "ghostQuality" ? "quality" : "cluster" }).catch(unavailableFromError)
             : decodeFailure ?? unavailable("JPEG ghost analysis requires a JPEG source.");
-          finishOutput("ghost", ghost, sample);
-        } else if (!selectedStage) {
+          finishOutput(ghostStage, ghost, sample);
+        }
+        if (!selectedStage && options?.skipGhost && jpeg) {
           metrics.ghost = { status: "not_run", reason: "The sweep starts when its subtab opens." };
         }
       }

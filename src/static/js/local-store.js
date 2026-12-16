@@ -1,4 +1,4 @@
-import { INSPECTION_VERSION, inspectLocalFile } from "./local-inspector.js";
+import { displayImageBytes, INSPECTION_VERSION, inspectLocalFile } from "./local-inspector.js";
 
 const DB_NAME = "image-forensics-studio";
 const DB_VERSION = 2;
@@ -82,6 +82,12 @@ export function saveLocalImages(items) {
   });
 }
 
+function inspectionNeedsRefresh(inspection) {
+  return inspection?.version !== INSPECTION_VERSION ||
+    (inspection.metadata?.format === "TIFF" && !inspection.previewBlob) ||
+    (inspection.metadata?.format === "JPEG" && !inspection.strings?.jpeg_marker_counts);
+}
+
 export async function listLocalImages() {
   const records = await withStores([IMAGE_STORE], "readonly", (transaction) => transaction.objectStore(IMAGE_STORE).getAll());
   // getAll starts in primary-key order, which also breaks ties between older records.
@@ -95,7 +101,7 @@ export async function listLocalImages() {
       lastModified: record.lastModified ?? 0,
     });
     let inspection = record.inspection;
-    if (inspection?.version !== INSPECTION_VERSION) {
+    if (inspectionNeedsRefresh(inspection)) {
       try {
         inspection = await inspectLocalFile(file);
         refreshed.push({ id: record.id, inspection });
@@ -122,7 +128,7 @@ export async function listLocalImages() {
           const lookup = store.get(id);
           lookup.onsuccess = () => {
             const saved = lookup.result;
-            if (saved && saved.inspection?.version !== INSPECTION_VERSION) store.put({ ...saved, inspection });
+            if (saved && inspectionNeedsRefresh(saved.inspection)) store.put({ ...saved, inspection });
           };
         }
       });
@@ -130,11 +136,7 @@ export async function listLocalImages() {
       console.warn("Refreshed inspections could not be saved locally.", error);
     }
   }
-  return items.map((item) => {
-    const { file, inspection } = item;
-    const preview = file.slice(0, file.size, inspection.metadata?.mime_type || file.type);
-    return { ...item, image_url: URL.createObjectURL(preview) };
-  });
+  return items.map(item => ({ ...item, image_url: URL.createObjectURL(displayImageBytes(item)) }));
 }
 
 export function saveActiveTarget(id) {

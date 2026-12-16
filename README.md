@@ -6,9 +6,9 @@ A privacy-first, browser-only workspace for inspecting images and recording what
 
 | Area | Capability |
 | --- | --- |
-| Case workspace | Add a target, comparison images, and noise references; keep the case in IndexedDB; collect review flags; export Markdown, JSON, or a portable HTML report with the original image and available evidence. |
+| Case workspace | Add a target, comparison images, and noise references; keep the case in IndexedDB; collect review flags; export Markdown, plain text, JSON, or a portable HTML report with the original image and available evidence. |
 | File inspection | Signature-based format detection, JPEG/PNG/WebP structure parsing, JPEG stream parameters & service heuristics, EXIF/XMP/IPTC metadata, embedded thumbnail comparison (blend, split wipe, 6× diff), progressive JPEG & WebP hidden-pixel inspection, ICC profile header & LittleCMS comparison, searchable printable strings, MD5/SHA-1/SHA-256 digests, and local C2PA claim reading. |
-| Pixel tools | Forensic magnifier with pixel readout, level sweep, luminance gradient, multi-mode noise residual (median, Laplacian, local variance, Y/Cb/Cr/R/G/B isolation), error level analysis with JPEG Ghost heatmap & Q15–100 quality curve. |
+| Pixel tools | Forensic magnifier with pixel readout, level sweep, luminance gradient, multi-mode noise residual (selectable median kernel, residual variance map, Laplacian, local variance, Y/Cb/Cr/R/G/B isolation), error level analysis with JPEG Ghost heatmap & Q15–100 quality curve. |
 | Frequency analysis | 2D FFT spectrum with selectable Hann, Hamming, or rectangular windows, radial and directional power, and local tile spectra. |
 | JPEG compression analysis | JPEG 8×8 block-artifact grid, 8×8 DCT AC energy and double-JPEG periodicity scan, and JPEG ghost sweep. |
 | Interactive PCA | Color decomposition with adjustable components, enhancement, and comparison. |
@@ -23,9 +23,21 @@ Frequency analysis also includes a peak inspector and multiscale detail map. Reg
 
 ## Inspecting images
 
+Choose a file, drop it into the workspace, or paste an image from the clipboard. TIFF analysis uses an 8-bit preview of the first page. Metadata, hashes, and the downloadable original in the portable report use the source file.
+
 Run controls sit beside the tool title. Use the right side of the header for **− / +**, **Fit**, **1:1**, **Lens** and **Compare** where available. With **Lens** active, select **2×, 4×, 8× or 16×** relative to the displayed image. The default is 4×. The controls follow the focused or hovered preview. Each working image remembers its zoom across tools, evidence previews and reloads. Fit adapts to each viewport. Clearing the case removes its saved zoom settings.
 
-Drag a zoomed image to pan, or hold Alt and scroll to zoom around the pointer. With the viewport focused, use **+ / −**, **0** for Fit, **1** for actual pixels and the arrow keys to pan. Compare overlays the original on the left and the analysis on the right without changing the viewport. Drag the divider or focus it and use arrow keys to adjust the split. Fit and zoom affect display only.
+Drag a zoomed image to pan, or hold Alt and scroll to zoom around the pointer. With the viewport focused, use **+ / −**, **0** for Fit, **1** for actual pixels and the arrow keys to pan. Compare shows the original on the left and the analysis on the right without changing the viewport. On compatible generated outputs, **Overlay** blends the analysis with the original at the selected opacity. Drag the divider or focus it and use arrow keys to adjust the split. Fit and zoom affect display only.
+
+In **Tone Analysis**, the **Level Sweep** tab isolates a brightness range. The **Tone adjustments** tab applies brightness, contrast, and gamma to the full preview. **Auto Levels** estimates settings from the visible luminance histogram. Tone adjustments reset when you switch targets by default. Use **Show overlay** and its opacity slider to compare live analysis with the original.
+
+Outside form fields, **1–9** open Metadata, ELA, Noise, Copy-move, Luminance, JPEG Ghost, Frequency, JPEG Blocks, and Embedded Thumbnail. **F** fits the image, **M** opens the lens, **C** toggles split compare, **Space** toggles the overlay, and **E** downloads the visible output or opens the report workspace.
+
+In **Noise**, open **Median residual** for a kernel setting or **Residual variance** for the kernel and window settings. The map displays the standard deviation of luminance residuals. In **Frequency Analysis**, choose a window and rerun the analysis. In **JPEG Compression Analysis**, an optional Ghost sweep range controls which recompression qualities are sampled. Open **JPEG ghost sweep** for the largest minima cluster or **Per-block quality map** for local minima on the native JPEG grid. Each subtab has its own result. Open **Raw metrics** below a result to inspect or download its JSON.
+
+Noise residual variance and live ELA list their strongest measured regions in the tool controls. In **Copy-move search**, the approximate match error limit filters candidate pairs. The display cap limits how many pairs are drawn. In **Steganography**, printable strings can be filtered by category, and their byte offsets open the original bytes. **Export dossier** can download the full report or JSON for one analysis.
+
+Select a region's coordinates to highlight it in the preview. ELA reports maximum error and standard deviation, and Noise marks regions above a robust threshold based on the median and median absolute deviation. The FFT reports power at JPEG-grid harmonics relative to nearby frequencies. The string inspector counts raw JPEG start and end marker sequences, including occurrences inside embedded data. Choose a palette and rerun the FFT, DCT energy map, or JPEG Ghost quality map to recolor it.
 
 ## Quick start
 

@@ -24,7 +24,7 @@ export const statisticalOutputs = {
 
 export const jpegOutputs = {
   bag: {
-    name: "browser_block_grid_map.png", label: "JPEG 8×8 Block Grid",
+    name: "browser_block_grid_map.png", label: "JPEG Block Grid",
     category: "Compression Grid", kind: "map",
     description: "Block-phase mismatch map. Deviations can indicate recompression or splicing, but textured scene regions can also vary.",
   },
@@ -37,5 +37,10 @@ export const jpegOutputs = {
     name: "browser_jpeg_ghost_map.png", label: "JPEG Recompression Minima",
     category: "Recompression Analysis", kind: "map",
     description: "Largest measured local minimum across the available JPEG grid offsets. Scene detail can produce similar minima.",
+  },
+  ghostQuality: {
+    name: "browser_jpeg_ghost_quality_map.png", label: "Per-block quality map",
+    category: "Recompression Analysis", kind: "map",
+    description: "Strongest local recompression minimum per complete 16 × 16 block on the native grid. Colors encode quality from low to high. Dimmed blocks have no measured minimum.",
   },
 };

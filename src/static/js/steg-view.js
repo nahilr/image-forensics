@@ -9,7 +9,7 @@ const sections = {
   steghide: ["carrier"],
 };
 const actions = Object.keys(sections);
-let item, worker, page = 0;
+let item, worker, page = 0, manualHexNavigation = false;
 const links = ["save","save-image","image"];
 
 function clearOutput() {
@@ -66,6 +66,7 @@ function renderScan({structure,stats,planes,alpha,carrier,carrierReason,sha256})
   const {end, trailing, signatures, ancillary, entropy, blockSize, warnings} = structure;
   const size = item.file.size;
   showScan(true);
+  el("jump").disabled = false;
   el("no-planes").hidden = planes;
   const noCarrier = el("no-carrier");
   noCarrier.hidden = carrier;
@@ -121,6 +122,7 @@ function renderScan({structure,stats,planes,alpha,carrier,carrierReason,sha256})
     button.className = "case-tool-btn";
     button.textContent = "View bytes";
     button.onclick = () => {
+      manualHexNavigation = true;
       el("jump").selectedIndex = index;
       jump();
       openSection("hex");
@@ -133,7 +135,7 @@ function renderScan({structure,stats,planes,alpha,carrier,carrierReason,sha256})
   el("ranges").hidden = ranges.length === 1;
   el("no-ranges").hidden = ranges.length > 1;
   el("jump").replaceChildren(...ranges);
-  jump();
+  if (!manualHexNavigation) jump();
   el("planes").hidden = !planes;
   el("carrier").hidden = !carrier;
   el("channels").replaceChildren(...["RGB","BGR","R","G","B",...(alpha ? ["A","RGBA"] : [])].map(c=>new Option(c,c)));
@@ -144,6 +146,15 @@ function jump() {
   const offset = Number(option.value);
   el("offset").value = offset;
   el("length").value = option.dataset.length ?? Math.min(256,item.file.size-offset);
+  void showPage(offset);
+}
+
+export function inspectStegOffset(offset) {
+  if (!item || offset >= item.file.size) return;
+  manualHexNavigation = true;
+  el("offset").value = offset;
+  el("length").value = Math.min(256, item.file.size - offset);
+  openSection("hex");
   void showPage(offset);
 }
 
@@ -182,25 +193,32 @@ export function selectStegTarget(target) {
   stop("");
   clearOutput();
   item = target;
+  page = 0;
+  manualHexNavigation = false;
   el("scan").disabled = !item;
   showScan(false);
   el("name").textContent = item?.filename ?? "";
   el("range-list").replaceChildren();
   el("details").replaceChildren();
   for (const id of ["stats","hex","jump","summary","warnings","blocks"]) el(id).replaceChildren();
+  el("jump").disabled = true;
+  el("offset").value = 0;
+  el("length").value = "";
+  el("prev").disabled = el("next").disabled = true;
   el("entropy").width = 1;
   if (item?.stego) renderScan(item.stego);
 }
 
 export function initSteg(refresh) {
   el("bit").replaceChildren(...Array.from({length:8},(_,i)=>new Option(String(i),i)));
-  el("jump").onchange = jump;
-  el("offset").oninput = () => void showPage(el("offset").valueAsNumber);
-  el("prev").onclick = () => void showPage(Math.max(0,page-256));
-  el("next").onclick = () => void showPage(page+256);
+  el("jump").onchange = () => { manualHexNavigation = true; jump(); };
+  el("offset").oninput = () => { manualHexNavigation = true; void showPage(el("offset").valueAsNumber); };
+  el("prev").onclick = () => { manualHexNavigation = true; void showPage(Math.max(0,page-256)); };
+  el("next").onclick = () => { manualHexNavigation = true; void showPage(page+256); };
   el("cancel").onclick = () => stop("Cancelled.");
   for (const action of actions) el(action).onclick = () => {
     if (!item || worker) return;
+    if (action === "range") manualHexNavigation = true;
     clearOutput();
     const settings = action === "plane" ? {
       channels:el("channels").value, bit:Number(el("bit").value), order:el("order").value, packing:el("packing").value,

@@ -2680,3 +2680,14 @@ input[type="range"]:not(.slider-range):focus-visible {
   background: rgb(251 191 36 / 0.15);
   pointer-events: none;
 }
+
+.map-overlay-opacity { inline-size: 5rem; }
+
+
+.inspection-region-outline {
+  position: absolute;
+  z-index: 2;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px #111, inset 0 0 0 1px #111;
+  pointer-events: none;
+}

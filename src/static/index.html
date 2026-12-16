@@ -27,7 +27,7 @@
       </a>
     </div>
 
-    <input type="file" id="file-input" class="hidden" multiple accept="image/*">
+    <input type="file" id="file-input" class="hidden" multiple accept="image/*,.tif,.tiff">
 
     <!-- SESSION MEDIA BAR -->
     <div id="session-image-ribbon-bar" class="session-ribbon-bar">
@@ -166,8 +166,8 @@
               </svg>
             </span>
             <span class="nav-tab-text">
-              <span class="nav-tab-label">Level sweep</span>
-              <span class="nav-tab-sub">Tonal slice &amp; histogram</span>
+              <span class="nav-tab-label">Tone Analysis</span>
+              <span class="nav-tab-sub">Level sweep &amp; adjustments</span>
             </span>
           </button>
 
@@ -178,8 +178,8 @@
               </svg>
             </span>
             <span class="nav-tab-text">
-              <span class="nav-tab-label">Luminance gradient</span>
-              <span class="nav-tab-sub">Directional brightness</span>
+              <span class="nav-tab-label">Color Analysis</span>
+              <span class="nav-tab-sub">Channels &amp; luminance gradient</span>
             </span>
           </button>
 
@@ -362,7 +362,7 @@
               </div>
               <h3 class="intake-title">Open a target image</h3>
               <p class="intake-subtitle">
-                Drop a JPEG, PNG, WebP, AVIF, or BMP file here, or choose from your device. Files are processed locally and never uploaded.
+                Drop, paste, or choose a local image. Supported formats include JPEG, PNG, WebP, BMP, GIF, and TIFF.
               </p>
               <div class="mt-5 flex items-center justify-center gap-3">
                 <button id="case-dropzone-open-btn" class="case-action-btn primary" type="button">Choose local file</button>
@@ -540,11 +540,16 @@
               <div class="space-y-4">
                 <p id="metadata-thumbnail-status" class="panel-card" role="status"></p>
                 <div id="metadata-proof-container" class="panel-card hidden">
+                  <div id="thumbnail-tablist" class="output-switcher" aria-label="Thumbnail views">
+                    <button type="button" class="output-switcher-btn" id="thumbnail-view-compare" data-view-mode="compare" aria-selected="true" aria-controls="thumbnail-preview-panel">Compare</button>
+                    <button type="button" class="output-switcher-btn" id="thumbnail-view-thumbnail" data-view-mode="thumbnail" aria-selected="false" aria-controls="thumbnail-preview-panel">Embedded thumbnail</button>
+                    <button type="button" class="output-switcher-btn" id="thumbnail-view-primary" data-view-mode="primary" aria-selected="false" aria-controls="thumbnail-preview-panel">Aligned primary</button>
+                  </div>
                   <div class="panel-toolbar mb-4">
                     <h3 class="panel-heading">Embedded thumbnail vs decoded image</h3>
-                    <div class="flex flex-wrap items-center gap-3">
+                    <div id="thumbnail-compare-controls" class="flex flex-wrap items-center gap-3">
                       <select id="thumbnail-overlay-mode" class="select-input" aria-label="Thumbnail comparison mode">
-                        <option value="blend">Blend overlay</option>
+                        <option value="blend" selected>Blend overlay</option>
                         <option value="split">Split wipe</option>
                         <option value="diff-raw">RGB difference</option>
                         <option value="diff">RGB difference ×6</option>
@@ -556,7 +561,7 @@
                       </label>
                     </div>
                   </div>
-                  <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+                  <div id="thumbnail-preview-panel" role="tabpanel" class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
                     <div class="xl:col-span-5 space-y-2">
                       <div class="canvas-frame">
                         <canvas id="thumbnail-overlay" class="analysis-canvas" role="img" aria-label="Embedded thumbnail blended over the decoded image"></canvas>
@@ -700,16 +705,25 @@
                   <div class="flex flex-wrap items-center gap-2">
                     <label class="sr-only" for="strings-search-input">Filter extracted strings</label>
                     <input type="search" id="strings-search-input" placeholder="Filter extracted strings…" class="field-input w-56">
+                    <label class="sr-only" for="strings-kind">String category</label>
+                    <select id="strings-kind" class="select-input">
+                      <option value="">All strings</option>
+                      <option value="contact">URLs and emails</option>
+                      <option value="software">Software identifiers</option>
+                      <option value="provenance">Provenance markers</option>
+                    </select>
                     <span id="strings-count-badge" class="count-pill">0 strings</span>
                   </div>
                 </div>
 
+                <p id="strings-jpeg-markers" class="panel-subtext" hidden></p>
                 <div class="table-scroll-box" tabindex="0" role="region" aria-label="Extracted strings">
                   <table class="data-table">
                     <caption class="sr-only">Printable strings extracted from the original image file</caption>
                     <thead>
                       <tr>
                         <th scope="col" class="w-28">Indicator</th>
+                        <th scope="col">Byte offset</th>
                         <th scope="col">String content</th>
                       </tr>
                     </thead>
@@ -744,10 +758,10 @@
                 <canvas id="steg-entropy" height="96" class="w-full h-24" aria-label="Byte entropy over successive file blocks"></canvas>
                 <p id="steg-blocks"></p>
               </section>
-              <section class="panel-card space-y-3" data-steg-scan hidden>
+              <section class="panel-card space-y-3">
                 <h4 class="font-semibold">Original bytes</h4>
                 <label class="param-field">Jump to a container range or signature
-                  <select class="select-input" id="steg-jump"></select>
+                  <select class="select-input" id="steg-jump" disabled></select>
                 </label>
                 <div class="flex flex-wrap items-end gap-2">
                   <label class="param-field">Offset (decimal)<input class="field-input" type="number" min="0" id="steg-offset" value="0"></label>
@@ -873,11 +887,11 @@
         </div>
       </section>
 
-      <!-- 4. LEVEL SWEEP (CENTER MEDIA + RIGHT CONTROLS, DESCRIPTION & OUTPUTS) -->
+      <!-- 4. TONE ANALYSIS (CENTER MEDIA + RIGHT CONTROLS, DESCRIPTION & OUTPUTS) -->
       <section id="tab-level-sweep" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
-            <h2 class="workspace-heading">Level sweep</h2>
+            <h2 class="workspace-heading">Tone Analysis</h2>
           </div>
           <div class="inspection-actions">
             <div class="inspection-slot"></div>
@@ -891,47 +905,90 @@
         </div>
 
         <div class="studio-body">
-          <div class="studio-stage">
-            <div id="tool-content-level-sweep" class="canvas-stage-inner">
-              <canvas id="level-sweep-canvas" class="analysis-canvas" role="img" aria-label="Level sweep preview"></canvas>
+          <div class="studio-stage-scrollable space-y-4">
+            <div class="output-switcher" id="sweep-tablist" aria-label="Tone Analysis views">
+              <button type="button" class="output-switcher-btn" id="sweep-tab-slice" aria-selected="true" aria-controls="sweep-slice-controls">Level Sweep</button>
+              <button type="button" class="output-switcher-btn" id="sweep-tab-adjust" aria-selected="false" aria-controls="sweep-adjust-controls">Tone adjustments</button>
+            </div>
+            <div class="studio-stage">
+              <div id="tool-content-level-sweep" class="canvas-stage-inner">
+                <canvas id="level-sweep-canvas" class="analysis-canvas" role="img" aria-label="Tone Analysis preview"></canvas>
+              </div>
             </div>
           </div>
 
-          <aside class="studio-dock" aria-label="Level sweep controls and description">
+          <aside class="studio-dock" aria-label="Tone Analysis controls and description">
             <div class="dock-card space-y-4">
-              <div class="dock-slider-row">
-                <div class="dock-slider-head">
-                  <label for="sweep-pos-slider" class="dock-label">Slice position</label>
-                  <span id="sweep-pos-val" class="dock-val">0.50</span>
+              <div id="sweep-slice-controls" class="space-y-3" role="tabpanel" aria-labelledby="sweep-tab-slice">
+                <div class="dock-slider-row">
+                  <div class="dock-slider-head">
+                    <label for="sweep-pos-slider" class="dock-label">Slice position</label>
+                    <span id="sweep-pos-val" class="dock-val">0.50</span>
+                  </div>
+                  <input type="range" id="sweep-pos-slider" aria-label="Luminance slice position" min="0" max="1" step="0.01" value="0.5">
                 </div>
-                <input type="range" id="sweep-pos-slider" aria-label="Luminance slice position" min="0" max="1" step="0.01" value="0.5">
-              </div>
 
-              <div class="dock-slider-row">
-                <div class="dock-slider-head">
-                  <label for="sweep-width-slider" class="dock-label">Window width</label>
-                  <span id="sweep-width-val" class="dock-val">32</span>
+                <div class="dock-slider-row">
+                  <div class="dock-slider-head">
+                    <label for="sweep-width-slider" class="dock-label">Window width</label>
+                    <span id="sweep-width-val" class="dock-val">32</span>
+                  </div>
+                  <input type="range" id="sweep-width-slider" aria-label="Luminance slice width" min="8" max="128" step="1" value="32">
                 </div>
-                <input type="range" id="sweep-width-slider" aria-label="Luminance slice width" min="8" max="128" step="1" value="32">
-              </div>
 
-              <label class="param-field">Sweep channels
-                <select id="sweep-channels" class="select-input">
-                  <option value="rgb">RGB</option>
-                  <option value="luma">Luminance</option>
-                </select>
-              </label>
+                <label class="param-field">Sweep channels
+                  <select id="sweep-channels" class="select-input">
+                    <option value="rgb">RGB</option>
+                    <option value="luma">Luminance</option>
+                  </select>
+                </label>
+              </div>
+              <div id="sweep-adjust-controls" class="space-y-3" role="tabpanel" aria-labelledby="sweep-tab-adjust" hidden="until-found">
+                <div class="dock-slider-row">
+                  <div class="dock-slider-head">
+                    <label for="sweep-brightness-slider" class="dock-label">Brightness</label>
+                    <output id="sweep-brightness-val" class="dock-val" for="sweep-brightness-slider">0</output>
+                  </div>
+                  <input id="sweep-brightness-slider" type="range" min="-100" max="100" step="1" value="0">
+                </div>
+                <div class="dock-slider-row">
+                  <div class="dock-slider-head">
+                    <label for="sweep-contrast-slider" class="dock-label">Contrast</label>
+                    <output id="sweep-contrast-val" class="dock-val" for="sweep-contrast-slider">1</output>
+                  </div>
+                  <input id="sweep-contrast-slider" type="range" min="0" max="3" step="0.05" value="1">
+                </div>
+                <div class="dock-slider-row">
+                  <div class="dock-slider-head">
+                    <label for="sweep-gamma-slider" class="dock-label">Gamma</label>
+                    <output id="sweep-gamma-val" class="dock-val" for="sweep-gamma-slider">1</output>
+                  </div>
+                  <input id="sweep-gamma-slider" type="range" min="0.1" max="3" step="0.05" value="1">
+                </div>
+                <label class="flex items-center gap-2">
+                  <input id="sweep-auto-reset" type="checkbox" checked>
+                  Reset adjustments on image change
+                </label>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button id="sweep-auto-levels" class="view-btn" type="button" disabled>Auto Levels</button>
+                  <button id="sweep-reset" class="view-btn" type="button">Reset adjustments</button>
+                </div>
+              </div>
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
                   <label for="opacity-level-sweep" class="dock-label">Layer opacity</label>
                 </div>
-                <input id="opacity-level-sweep" type="range" data-layer-opacity="level-sweep" min="0" max="100" value="95" aria-label="Level sweep layer opacity">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" data-show-overlay="level-sweep" checked>
+                  Show overlay
+                </label>
+                <input id="opacity-level-sweep" type="range" data-layer-opacity="level-sweep" min="0" max="100" value="95" aria-label="Tone Analysis layer opacity">
               </div>
             </div>
 
             <div class="dock-card dock-description-card">
               <div class="dock-card-header"><span>About this tool</span></div>
-              <p class="dock-description-text">Stretches a narrow slice of luminance values to reveal faint tonal transitions, hidden compression seams, or shadow/highlight detail. Hold Shift + scroll over the image to sweep.</p>
+              <p id="sweep-about-text" class="dock-description-text">Stretch a narrow tonal slice to inspect faint transitions. Hold Shift and scroll over the image to sweep.</p>
             </div>
 
             <div class="dock-card">
@@ -948,7 +1005,7 @@
       <section id="tab-luminance" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
-            <h2 class="workspace-heading">Luminance gradient</h2>
+            <h2 class="workspace-heading">Color Analysis</h2>
           </div>
           <div class="inspection-actions">
             <div class="inspection-slot"></div>
@@ -962,51 +1019,79 @@
         </div>
 
         <div class="studio-body">
-          <div class="studio-stage">
-            <div id="tool-content-luminance" class="canvas-stage-inner">
-              <canvas id="luminance-canvas" class="analysis-canvas" role="img" aria-label="Luminance gradient preview"></canvas>
+          <div class="studio-stage-scrollable space-y-4">
+            <div id="color-tablist" class="output-switcher" aria-label="Color views">
+              <button type="button" class="output-switcher-btn" id="color-view-gradient" data-view-mode="gradient" aria-selected="true" aria-controls="color-preview-panel">Luminance gradient</button>
+              <button type="button" class="output-switcher-btn" id="color-view-channels" data-view-mode="channels" aria-selected="false" aria-controls="color-preview-panel">Color channels</button>
+            </div>
+            <div class="studio-stage" id="color-preview-panel" role="tabpanel">
+              <div id="tool-content-luminance" class="canvas-stage-inner">
+                <canvas id="luminance-canvas" class="analysis-canvas" role="img" aria-label="Color Analysis preview"></canvas>
+              </div>
             </div>
           </div>
 
-          <aside class="studio-dock" aria-label="Luminance gradient controls and description">
+          <aside class="studio-dock" aria-label="Color Analysis controls and description">
+            <div id="color-channel-controls" class="dock-card space-y-3" hidden>
+              <label class="param-field">Channel
+                <select id="color-view" class="select-input">
+                  <option value="red">Red</option>
+                  <option value="green">Green</option>
+                  <option value="blue">Blue</option>
+                  <option value="luma">Luminance (Y)</option>
+                  <option value="cb">Chroma blue (Cb)</option>
+                  <option value="cr">Chroma red (Cr)</option>
+                </select>
+              </label>
+              <div id="color-statistics" hidden>
+                <canvas id="color-histogram" class="histogram-preview-canvas w-full" width="256" height="56" role="img" aria-label="Selected channel histogram"></canvas>
+                <p id="color-statistics-text" class="dock-description-text"></p>
+              </div>
+            </div>
             <div class="dock-card space-y-4">
-              <div class="dock-control">
-                <span class="dock-label">Gain presets</span>
-                <div class="segmented-group w-full" role="group" aria-label="Gradient gain">
-                  <button class="segmented-btn lum-preset-btn flex-1" type="button" aria-pressed="false" data-lum="1">1×</button>
-                  <button class="segmented-btn lum-preset-btn flex-1 active" type="button" aria-pressed="true" data-lum="2">2×</button>
-                  <button class="segmented-btn lum-preset-btn flex-1" type="button" aria-pressed="false" data-lum="4">4×</button>
-                  <button class="segmented-btn lum-preset-btn flex-1" type="button" aria-pressed="false" data-lum="8">8×</button>
+              <div id="color-gradient-controls" class="space-y-4">
+                <div class="dock-control">
+                  <span class="dock-label">Gain presets</span>
+                  <div class="segmented-group w-full" role="group" aria-label="Gradient gain">
+                    <button class="segmented-btn lum-preset-btn flex-1" type="button" aria-pressed="false" data-lum="1">1×</button>
+                    <button class="segmented-btn lum-preset-btn flex-1 active" type="button" aria-pressed="true" data-lum="2">2×</button>
+                    <button class="segmented-btn lum-preset-btn flex-1" type="button" aria-pressed="false" data-lum="4">4×</button>
+                    <button class="segmented-btn lum-preset-btn flex-1" type="button" aria-pressed="false" data-lum="8">8×</button>
+                  </div>
                 </div>
-              </div>
 
-              <div class="dock-slider-row">
-                <div class="dock-slider-head">
-                  <label for="luminance-intensity-slider" class="dock-label">Fine gain</label>
-                  <span id="luminance-intensity-val" class="dock-val">2.00×</span>
+                <div class="dock-slider-row">
+                  <div class="dock-slider-head">
+                    <label for="luminance-intensity-slider" class="dock-label">Fine gain</label>
+                    <span id="luminance-intensity-val" class="dock-val">2.00×</span>
+                  </div>
+                  <input type="range" id="luminance-intensity-slider" aria-label="Gradient gain" min="1" max="16" step="0.01" value="2.0">
                 </div>
-                <input type="range" id="luminance-intensity-slider" aria-label="Gradient gain" min="1" max="16" step="0.01" value="2.0">
-              </div>
 
-              <label class="dock-checkbox-row">
-                <input type="checkbox" id="luminance-normalize" checked>
-                <span>Normalize gradient</span>
-              </label>
-              <label class="dock-checkbox-row">
-                <input type="checkbox" id="luminance-equalize">
-                <span>Equalize histogram</span>
-              </label>
+                <label class="dock-checkbox-row">
+                  <input type="checkbox" id="luminance-normalize" checked>
+                  <span>Normalize gradient</span>
+                </label>
+                <label class="dock-checkbox-row">
+                  <input type="checkbox" id="luminance-equalize">
+                  <span>Equalize histogram</span>
+                </label>
+              </div>
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
                   <label for="opacity-luminance" class="dock-label">Layer opacity</label>
                 </div>
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" data-show-overlay="luminance" checked>
+                  Show overlay
+                </label>
                 <input id="opacity-luminance" type="range" data-layer-opacity="luminance" min="0" max="100" value="95" aria-label="Luminance layer opacity">
               </div>
             </div>
 
             <div class="dock-card dock-description-card">
               <div class="dock-card-header"><span>About this tool</span></div>
-              <p class="dock-description-text">Maps the direction and magnitude of local brightness changes via central differences. Helps compare lighting edges across flat surfaces.</p>
+              <p class="dock-description-text">Inspect individual color channels or map the direction and magnitude of local brightness changes with the luminance gradient.</p>
             </div>
           </aside>
         </div>
@@ -1030,18 +1115,24 @@
         </div>
 
         <div class="studio-body">
-          <div class="studio-stage">
-            <div id="tool-content-noise" class="canvas-stage-inner">
-              <canvas id="noise-canvas" class="analysis-canvas" role="img" aria-label="Median-filter residual preview"></canvas>
+          <div class="studio-stage-scrollable space-y-4">
+            <div id="noise-tablist" class="output-switcher" aria-label="Noise views">
+              <button type="button" class="output-switcher-btn" id="noise-view-median" data-view-mode="median" aria-selected="true" aria-controls="noise-preview-panel">Median residual</button>
+              <button type="button" class="output-switcher-btn" id="noise-view-residual-variance" data-view-mode="residual-variance" aria-selected="false" aria-controls="noise-preview-panel">Residual variance</button>
+              <button type="button" class="output-switcher-btn" id="noise-view-filters" data-view-mode="filters" aria-selected="false" aria-controls="noise-preview-panel">Other filters</button>
+            </div>
+            <div class="studio-stage" id="noise-preview-panel" role="tabpanel">
+              <div id="tool-content-noise" class="canvas-stage-inner">
+                <canvas id="noise-canvas" class="analysis-canvas" role="img" aria-label="Median-filter residual preview"></canvas>
+              </div>
             </div>
           </div>
 
           <aside class="studio-dock" aria-label="Noise residual controls and description">
             <div class="dock-card space-y-4">
-              <div class="dock-control">
+              <div id="noise-filter-control" class="dock-control" hidden>
                 <label for="noise-mode-select" class="dock-label">Filter / channel</label>
                 <select id="noise-mode-select" class="select-input w-full mt-1">
-                  <option value="median">Median residual (3×3)</option>
                   <option value="laplacian">High-pass (Laplacian)</option>
                   <option value="variance">Local variance (3×3 std)</option>
                   <option value="luma">Luminance (Y)</option>
@@ -1053,7 +1144,21 @@
                 </select>
               </div>
 
-              <div class="dock-slider-row">
+              <label class="param-field" id="noise-kernel-control">Median kernel
+                <select id="noise-kernel" class="select-input">
+                  <option value="3">3×3</option>
+                  <option value="5">5×5</option>
+                  <option value="7">7×7</option>
+                </select>
+              </label>
+              <label class="param-field" id="noise-window-control" hidden>Variance window
+                <select id="noise-window" class="select-input">
+                  <option value="16">16×16 px</option>
+                  <option value="32" selected>32×32 px</option>
+                  <option value="64">64×64 px</option>
+                </select>
+              </label>
+              <div id="noise-amp-control" class="dock-slider-row">
                 <div class="dock-slider-head">
                   <label for="noise-amp-slider" class="dock-label">Amplitude</label>
                   <span id="noise-amp-val" class="dock-val">1×</span>
@@ -1070,14 +1175,19 @@
                 <div class="dock-slider-head">
                   <label for="opacity-noise" class="dock-label">Layer opacity</label>
                 </div>
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" data-show-overlay="noise" checked>
+                  Show overlay
+                </label>
                 <input id="opacity-noise" type="range" data-layer-opacity="noise" min="0" max="100" value="95" aria-label="Noise layer opacity">
               </div>
             </div>
 
             <div class="dock-card dock-description-card">
               <div class="dock-card-header"><span>About this tool</span></div>
-              <p class="dock-description-text">Subtracts a median-filtered pass to highlight high-frequency texture, edges, and sensor or compression noise across the frame.</p>
+              <p class="dock-description-text">Inspect residual texture and noise. The residual variance map shows the standard deviation of median-filter residuals in each window. Edges and compression can also raise the measurement.</p>
             </div>
+            <details id="noise-regions" class="dock-card hidden"><summary>Residual variance by region</summary><div></div></details>
           </aside>
         </div>
       </section>
@@ -1102,8 +1212,12 @@
 
         <div class="studio-body">
           <div class="studio-stage-scrollable space-y-4">
+            <div id="ela-tablist" class="output-switcher" aria-label="Ela views">
+              <button type="button" class="output-switcher-btn" id="ela-view-ela" data-view-mode="ela" aria-selected="true" aria-controls="ela-live-panel">Error level analysis</button>
+              <button type="button" class="output-switcher-btn" id="ela-view-ghost" data-view-mode="ghost" aria-selected="false" aria-controls="ela-live-panel">JPEG error heatmap</button>
+            </div>
             <div id="tool-content-ela" class="w-full">
-              <div id="ela-live-panel" class="studio-stage-card">
+              <div id="ela-live-panel" class="studio-stage-card" role="tabpanel">
                 <div class="canvas-stage-inner flex-col gap-3">
                   <div class="ela-live-bar">
                     <span id="ela-preview-status" class="text-xs text-zinc-400 font-mono" role="status" hidden></span>
@@ -1118,13 +1232,16 @@
 
           <aside class="studio-dock" aria-label="ELA controls, description, and outputs">
             <div id="ela-live-controls" class="dock-card space-y-4">
-              <div class="dock-control">
-                <label for="ela-display-mode" class="dock-label">Display mode</label>
-                <select id="ela-display-mode" class="select-input w-full mt-1">
-                  <option value="ela">Difference (ELA)</option>
-                  <option value="ghost">Error heatmap (blue = low error)</option>
+              <label class="param-field" id="ghost-palette-control" hidden>Heatmap palette
+                <select id="ghost-palette" class="select-input">
+                  <option value="default">Default</option>
+                  <option value="viridis">Viridis</option>
+                  <option value="inferno">Inferno</option>
+                  <option value="magma">Magma</option>
+                  <option value="jet">Jet</option>
+                  <option value="grayscale">Grayscale</option>
                 </select>
-              </div>
+              </label>
 
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
@@ -1150,6 +1267,10 @@
                 <div class="dock-slider-head">
                   <label for="opacity-ela" class="dock-label">Layer opacity</label>
                 </div>
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" data-show-overlay="ela" checked>
+                  Show overlay
+                </label>
                 <input id="opacity-ela" type="range" data-layer-opacity="ela" min="0" max="100" value="95" aria-label="ELA layer opacity">
               </div>
 
@@ -1165,6 +1286,7 @@
             </div>
 
             <div id="outputs-ela" class="dock-outputs-mount"></div>
+            <details id="ela-regions" class="dock-card hidden"><summary>Error level by region</summary><div></div></details>
           </aside>
         </div>
       </section>
@@ -1207,6 +1329,16 @@
                   <option value="hann">Hann</option>
                   <option value="hamming">Hamming</option>
                   <option value="none">None (rectangular)</option>
+                </select>
+              </label>
+              <label id="fft-palette-control" class="param-field">Heatmap palette
+                <select id="fft-palette" class="select-input">
+                  <option value="default">Default</option>
+                  <option value="viridis">Viridis</option>
+                  <option value="inferno">Inferno</option>
+                  <option value="magma">Magma</option>
+                  <option value="jet">Jet</option>
+                  <option value="grayscale">Grayscale</option>
                 </select>
               </label>
             </div>
@@ -1254,9 +1386,36 @@
               <p id="jpeg-compression-description" class="dock-description-text">Inspect JPEG compression artifacts.</p>
             </div>
 
+            <details id="jpeg-grid-controls" class="dock-card space-y-2 hidden">
+              <summary>Block grid settings</summary>
+              <p class="dock-description-text">Run this output again after changing the grid settings. The phase map uses red for horizontal phase and green for vertical phase.</p>
+              <label class="param-field">Grid spacing
+                <select id="jpeg-grid-size" class="select-input">
+                  <option value="4">4 px</option>
+                  <option value="8" selected>8 px</option>
+                  <option value="16">16 px</option>
+                </select>
+              </label>
+              <label class="param-field">Grid view
+                <select id="jpeg-grid-view" class="select-input">
+                  <option value="overlay">Grid overlay</option>
+                  <option value="phase">Local phase map</option>
+                </select>
+              </label>
+            </details>
             <details id="ghost-range-controls" class="dock-card space-y-2 hidden">
               <summary>JPEG Ghost sweep range</summary>
               <p class="dock-description-text">Leave the fields blank for the automatic range. Custom sweeps need at least three quality samples.</p>
+              <label id="ghost-map-palette-control" class="param-field hidden">Heatmap palette
+                <select id="ghost-map-palette" class="select-input">
+                  <option value="default">Default</option>
+                  <option value="viridis">Viridis</option>
+                  <option value="inferno">Inferno</option>
+                  <option value="magma">Magma</option>
+                  <option value="jet">Jet</option>
+                  <option value="grayscale">Grayscale</option>
+                </select>
+              </label>
               <label class="param-field">Minimum quality
                 <input id="ghost-quality-min" class="field-input" type="number" min="1" max="100" step="1" placeholder="Auto">
               </label>
@@ -1267,6 +1426,16 @@
                 <input id="ghost-quality-step" class="field-input" type="number" min="1" max="25" step="1" placeholder="5">
               </label>
             </details>
+            <label id="dct-palette-control" class="dock-card param-field hidden">Heatmap palette
+              <select id="dct-palette" class="select-input">
+                <option value="default">Default</option>
+                <option value="viridis">Viridis</option>
+                <option value="inferno">Inferno</option>
+                <option value="magma">Magma</option>
+                <option value="jet">Jet</option>
+                <option value="grayscale">Grayscale</option>
+              </select>
+            </label>
             <div id="jpeg-compression-advanced-controls" class="empty:hidden"></div>
             <div id="outputs-jpeg-compression" class="dock-outputs-mount"></div>
           </aside>
@@ -1291,7 +1460,11 @@
 
         <div class="studio-body">
           <div id="tool-content-pca" class="studio-stage-scrollable space-y-4">
-            <article id="pca-preview-card" class="evidence-card">
+            <div id="pca-tablist" class="output-switcher" aria-label="Pca views">
+              <button type="button" class="output-switcher-btn" id="pca-view-decomposition" data-view-mode="decomposition" aria-selected="true" aria-controls="pca-preview-card">Color decomposition</button>
+              <button type="button" class="output-switcher-btn" id="pca-view-anomaly" data-view-mode="anomaly" aria-selected="false" aria-controls="pca-preview-card">Regional anomalies</button>
+            </div>
+            <article id="pca-preview-card" class="evidence-card" role="tabpanel">
               <div class="evidence-card-body">
                 <div class="evidence-card-main">
                   <span id="pca-preview-status" role="status" class="text-xs font-mono text-zinc-400"></span>
@@ -1310,7 +1483,7 @@
             <div id="pca-controls-card" class="dock-card space-y-3">
               <div class="dock-card-header"><span>Interactive PCA</span></div>
               <form id="pca-preview-form" class="space-y-3">
-                <div role="group" aria-labelledby="pca-presets-label">
+                <div id="pca-presets" role="group" aria-labelledby="pca-presets-label">
                   <div id="pca-presets-label" class="dock-label">Presets</div>
                   <div class="mt-1 flex flex-wrap gap-1.5">
                     <button type="button" class="view-btn" data-pca-component="3" data-pca-mode="projection" aria-pressed="false">PC3 Projection</button>
@@ -1330,7 +1503,7 @@
                   <output id="pca-component-value" for="pca-component" class="dock-val">PC1</output>
                   <input type="range" id="pca-component" name="component" min="1" max="3" step="1" value="1">
                 </div>
-                <div>
+                <div id="pca-mode-control">
                   <label for="pca-mode" class="dock-label">Mode</label>
                   <select id="pca-mode" name="mode" class="select-input mt-1">
                     <option value="distance">Distance (Color residual)</option>
@@ -1339,7 +1512,7 @@
                     <option value="component">Component</option>
                   </select>
                 </div>
-                <div>
+                <div id="pca-enhancement-control">
                   <label for="pca-enhancement" class="dock-label">Enhancement</label>
                   <select id="pca-enhancement" name="enhancement" class="select-input mt-1">
                     <option value="equalize">Histogram equalization</option>
@@ -1347,12 +1520,22 @@
                     <option value="none">None</option>
                   </select>
                 </div>
+                <label class="param-field" id="pca-palette-control" hidden>Heatmap palette
+                  <select name="palette" class="select-input">
+                    <option value="viridis">Viridis</option>
+                    <option value="inferno">Inferno</option>
+                    <option value="magma">Magma</option>
+                    <option value="jet">Jet</option>
+                    <option value="grayscale">Grayscale</option>
+                  </select>
+                </label>
+                <div id="pca-metrics" class="space-y-2" aria-live="polite"></div>
                 <label class="param-field">Layer opacity
                   <input type="range" name="opacity" min="0" max="100" step="1" value="100">
                 </label>
                 <div class="flex flex-wrap gap-3 pt-1">
                   <label class="dock-checkbox-row"><input type="checkbox" name="linearize"><span>Linearize sRGB</span></label>
-                  <label class="dock-checkbox-row"><input type="checkbox" name="invert"><span>Invert</span></label>
+                  <label id="pca-invert-control" class="dock-checkbox-row"><input type="checkbox" name="invert"><span>Invert</span></label>
                 </div>
               </form>
             </div>
@@ -1408,7 +1591,7 @@
               </div>
               <p id="keypoint-reference-status" class="text-xs text-zinc-400" aria-live="polite">Pairwise comparison needs one reference image.</p>
               <input type="hidden" id="keypoint-mode" value="copy-move">
-              <input type="file" id="compare-file-input" class="hidden" accept="image/*">
+              <input type="file" id="compare-file-input" class="hidden" accept="image/*,.tif,.tiff">
             </div>
 
             <form id="clone-settings" class="dock-card space-y-3" aria-label="Spatial copy-move settings">
@@ -1428,6 +1611,12 @@
               <label class="dock-checkbox-row">
                 <input type="checkbox" name="showQuantized">
                 <span>Show quantized blocks</span>
+              </label>
+              <label class="param-field">Maximum approximate match error (0–255)
+                <input type="number" min="0" max="255" step="0.5" name="maxMatchError" class="field-input" placeholder="Any">
+              </label>
+              <label class="param-field">Maximum displayed match pairs
+                <input type="number" min="1" max="5000" step="1" name="maxDisplayedPairs" class="field-input" placeholder="Auto">
               </label>
               <label class="dock-checkbox-row">
                 <input type="checkbox" name="showMore">
@@ -1522,7 +1711,7 @@
             <div class="dock-card space-y-3" role="group" aria-labelledby="residual-input-title">
               <div class="dock-card-header"><span id="residual-input-title">Reference images</span></div>
               <button id="btn-upload-prnu" type="button" class="case-action-btn w-full justify-center">Add reference images</button>
-              <input type="file" id="ref-files-input" class="hidden" multiple accept="image/*">
+              <input type="file" id="ref-files-input" class="hidden" multiple accept="image/*,.tif,.tiff">
               <p id="prnu-reference-status" class="text-xs text-zinc-400" aria-live="polite">No reference images added.</p>
               <ul id="prnu-reference-list" class="analysis-reference-list"></ul>
             </div>
@@ -1553,8 +1742,16 @@
                 <h3 class="panel-heading">Download formats</h3>
                 <div class="flex flex-wrap gap-2">
                   <button id="btn-download-md" type="button" class="case-action-btn primary" disabled>Markdown (.md)</button>
+                  <button id="btn-download-txt" type="button" class="case-action-btn" disabled>Plain text (.txt)</button>
                   <button id="btn-download-json" type="button" class="case-action-btn" disabled>JSON (.json)</button>
                 </div>
+              </div>
+
+              <div class="panel-card space-y-3">
+                <label class="param-field">Analysis to export
+                  <select id="export-technique" class="select-input" disabled></select>
+                </label>
+                <button id="btn-download-technique" type="button" class="case-action-btn" disabled>Download analysis JSON</button>
               </div>
 
               <div class="panel-card space-y-3">

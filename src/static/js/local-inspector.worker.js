@@ -515,7 +515,7 @@ export function extractStrings(bytes) {
     if (initialPage.length < 100) {
       const fullText = fullLen <= 512 ? sample : decodeAsciiSlice(bytes, s, e);
       const pageMarker = fullLen <= 512 ? marker : (INTERESTING_PATTERN.exec(fullText)?.[0].toLowerCase() || null);
-      initialPage.push({ text: fullText, marker: pageMarker });
+      initialPage.push({ text: fullText, marker: pageMarker, offset: s });
     }
   }
   return {
@@ -526,7 +526,14 @@ export function extractStrings(bytes) {
   };
 }
 
-export function searchStrings(bytes, query = "", page = 0) {
+const stringCategories = {
+  contact: /(?:https?:\/\/|www\.)[^\s<>"']+|[\w.%+-]+@[\w.-]+\.[a-z]{2,}/i,
+  software: /photoshop|lightroom|\bgimp\b|imagemagick|adobe|capture one|software|creator tool/i,
+  provenance: /c2pa|jumbf|content credentials|digitalsourcetype|compositesynthetic|trainedalgorithmicmedia/i,
+};
+
+export function searchStrings(bytes, query = "", page = 0, kind = "") {
+  const category = Object.hasOwn(stringCategories, kind) ? stringCategories[kind] : null;
   const needle = query.toLowerCase().trim();
   const asciiNeedle = needle && /^[\x20-\x7e]+$/.test(needle)
     ? Uint8Array.from(needle, (ch) => ch.charCodeAt(0))
@@ -560,9 +567,11 @@ export function searchStrings(bytes, query = "", page = 0) {
         continue;
       }
     }
+    const categorized = category ? decodeAsciiSlice(bytes, s, e) : null;
+    if (category && !category.test(categorized)) continue;
     if (total >= startRank && items.length < 100) {
-      const clean = decodeAsciiSlice(bytes, s, e);
-      items.push({ text: clean, marker: INTERESTING_PATTERN.exec(clean)?.[0].toLowerCase() || null });
+      const clean = categorized ?? decodeAsciiSlice(bytes, s, e);
+      items.push({ text: clean, marker: INTERESTING_PATTERN.exec(clean)?.[0].toLowerCase() || null, offset: s });
     }
     total++;
   }
@@ -895,15 +904,17 @@ export async function inspectFile(file, onProgress = () => {}) {
     ? bytes.subarray(0, terminator + (format === "JPEG" ? 2 : 12))
     : bytes;
 
-  const bitmapPromise = createImageBitmap(file.slice(0, file.size, MIME_TYPES[format])).catch(() => {
-    throw new Error(`This browser could not decode the selected ${format} image. The format may be unsupported or the file may be damaged.`);
-  });
-  const [{ width, height }, { tags, thumbnailBlob }] = await Promise.all([
-    bitmapPromise.then((bitmap) => {
+  const decoded = format === "TIFF"
+    ? import("./tiff-preview.js").then(({ decodeTiffPreview }) => decodeTiffPreview(bytes.buffer, MAX_IMAGE_PIXELS))
+    : createImageBitmap(file.slice(0, file.size, MIME_TYPES[format])).then((bitmap) => {
       const dims = { width: bitmap.width, height: bitmap.height };
       bitmap.close();
       return dims;
-    }),
+    }).catch(() => {
+      throw new Error(`This browser could not decode the selected ${format} image. The format may be unsupported or the file may be damaged.`);
+    });
+  const [{ width, height, previewBlob }, { tags, thumbnailBlob }] = await Promise.all([
+    decoded,
     readMetadata(metadataBytes, format, format === "WEBP" ? structure : null),
   ]);
   if (width * height > MAX_IMAGE_PIXELS) throw new Error("Image exceeds the 40 megapixel local processing limit.");
@@ -925,23 +936,36 @@ export async function inspectFile(file, onProgress = () => {}) {
     c2pa_details: structure?.c2pa_present ? { segments: structure.c2pa_segments, bytes: structure.c2pa_bytes } : null,
   };
   metadata.service_info = inferServiceIndicators(metadata);
-  return { inspection: { metadata, strings: extractStrings(bytes) }, thumbnailBlob };
+  const strings = extractStrings(bytes);
+  if (format === "JPEG") {
+    let soi = 0, eoi = 0;
+    for (let index = 0; index + 1 < bytes.length; index++) {
+      if (bytes[index] !== 0xff) continue;
+      if (bytes[index + 1] === 0xd8) soi++;
+      if (bytes[index + 1] === 0xd9) eoi++;
+    }
+    strings.jpeg_marker_counts = { soi, eoi };
+  }
+  return { inspection: { metadata, strings }, thumbnailBlob, previewBlob };
 }
 
 let cachedStringsFileKey = "";
 let cachedStringsBytes = null;
 
+export async function handleStringsSearch({ file, fileId, query, page, kind }) {
+  const key = fileId ? `id:${fileId}` : `${file.name || ""}:${file.size}:${file.lastModified || 0}`;
+  if (!cachedStringsBytes || cachedStringsFileKey !== key) {
+    cachedStringsBytes = new Uint8Array(await file.arrayBuffer());
+    cachedStringsFileKey = key;
+  }
+  return searchStrings(cachedStringsBytes, query, page, kind);
+}
+
 if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
   self.addEventListener("message", async ({ data }) => {
     try {
       if (data?.type === "search-strings") {
-        const f = data.file;
-        const key = `${f.name || ""}:${f.size}:${f.lastModified || 0}`;
-        if (!cachedStringsBytes || cachedStringsFileKey !== key) {
-          cachedStringsBytes = new Uint8Array(await f.arrayBuffer());
-          cachedStringsFileKey = key;
-        }
-        self.postMessage({ type: "strings-result", requestId: data.requestId, ...searchStrings(cachedStringsBytes, data.query, data.page) });
+        self.postMessage({ type: "strings-result", requestId: data.requestId, ...await handleStringsSearch(data) });
         return;
       }
       const result = await inspectFile(data?.file, (percent) => self.postMessage({ type: "progress", percent }));

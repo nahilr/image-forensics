@@ -1,3 +1,6 @@
+import { compareThumbnailLuminance } from "./forensic_canvas.js";
+import { displayImageBytes } from "./local-inspector.js";
+
 export const automaticKeys = ["metadata", "ela", "statistical", "jpeg-compression", "keypoint", "shadow"];
 export const suiteKeys = ["metadata", "ela", "statistical", "jpeg-compression", "keypoint", "shadow"];
 
@@ -76,11 +79,6 @@ export function matchingResidualReferences(target, images) {
   }).slice(0, 6);
 }
 
-function imageBytes(image) {
-  const mime = image.inspection?.metadata?.mime_type;
-  return mime ? image.file.slice(0, image.file.size, mime) : image.file;
-}
-
 function runWorker(key, image, references, signal, options, extra = {}, onProgress) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
@@ -117,14 +115,14 @@ function runWorker(key, image, references, signal, options, extra = {}, onProgre
       worker.postMessage({
         id,
         key: pairwise ? "keypoint" : key,
-        file: imageBytes(image),
+        file: displayImageBytes(image),
         metadata: {
           format, dimensions, orientation, gps, capture_time_utc,
           jpeg_structure: { estimated_quality: jpeg_structure?.estimated_quality },
         },
         options,
-        references: pairwise ? [] : references.map(imageBytes),
-        referenceFile: pairwise ? imageBytes(references[0]) : null,
+        references: pairwise ? [] : references.map(displayImageBytes),
+        referenceFile: pairwise ? displayImageBytes(references[0]) : null,
         ...extra,
       });
     } catch (error) {
@@ -200,31 +198,6 @@ function thumbnailCanvas(source, angle, mirror, w, h, cover = false) {
   return canvas;
 }
 
-function compareLuminance(a, b) {
-  const count = a.length / 4;
-  let variesA = false, variesB = false, firstA, firstB;
-  let sumA = 0, sumB = 0, squareA = 0, squareB = 0, products = 0, delta = 0;
-  for (let i = 0; i < a.length; i += 4) {
-    const x = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2];
-    const y = 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2];
-    if (i === 0) { firstA = x; firstB = y; }
-    variesA ||= x !== firstA;
-    variesB ||= y !== firstB;
-    sumA += x;
-    sumB += y;
-    squareA += x * x;
-    squareB += y * y;
-    products += x * y;
-    delta += Math.abs(x - y);
-  }
-  const varianceA = Math.max(0, squareA / count - (sumA / count) ** 2);
-  const varianceB = Math.max(0, squareB / count - (sumB / count) ** 2);
-  const correlation = variesA && variesB && varianceA > 0 && varianceB > 0
-    ? Math.max(-1, Math.min(1, (products / count - sumA * sumB / count ** 2) / Math.sqrt(varianceA * varianceB)))
-    : null;
-  return { correlation, mean_difference: delta / count };
-}
-
 async function compareThumbnail(image, signal) {
   if (typeof Worker !== "undefined") {
     const output = await runWorker("compare-thumbnail", image, [], signal, undefined, {
@@ -234,7 +207,7 @@ async function compareThumbnail(image, signal) {
   }
   const [thumbnail, primary] = await Promise.all([
     createImageBitmap(image.inspection.thumbnailBlob),
-    createImageBitmap(imageBytes(image)),
+    createImageBitmap(displayImageBytes(image)),
   ]);
   try {
     signal.throwIfAborted();
@@ -260,7 +233,7 @@ async function compareThumbnail(image, signal) {
       for (const mirrored of [false, true]) {
         const thumb = thumbnailCanvas(thumbnail, angle, mirrored, w, h);
         const thumbImg = thumb.getContext("2d").getImageData(0, 0, w, h);
-        const metrics = compareLuminance(thumbImg.data, mainEntry.pixels);
+        const metrics = compareThumbnailLuminance(thumbImg.data, mainEntry.pixels);
         if (!best || aspectDistance < best.aspectDistance ||
             (aspectDistance === best.aspectDistance && (metrics.correlation ?? -2) > (best.metrics.correlation ?? -2))) {
           best = {
@@ -365,6 +338,10 @@ function describeStatistics(result, output) {
     result.findings.push(`Fourier spectrum: ${m.fft.reason || "unavailable for this source"}`);
   } else if (m.fft) {
     result.findings.push(`Fourier spectrum: ${m.fft.peak_count ?? m.fft.spike_count} local peaks.`);
+    if (Number.isFinite(m.fft.jpeg_grid_strength_horizontal) || Number.isFinite(m.fft.jpeg_grid_strength_vertical)) {
+      const format = value => Number.isFinite(value) ? `${value.toPrecision(3)}×` : "unavailable";
+      result.findings.push(`Fourier spectrum: JPEG-grid harmonic power relative to nearby frequencies is ${format(m.fft.jpeg_grid_strength_horizontal)} horizontally and ${format(m.fft.jpeg_grid_strength_vertical)} vertically. Repeated scene patterns can also raise these ratios.`);
+    }
   }
   if (m.pca) result.findings.push(`RGB principal components explain ${m.pca.variance_pct.map((value) => value.toFixed(2) + "%").join(", ")} of color variance.`);
   for (const [label, metric] of [["JPEG block grid", m.bag], ["8×8 DCT periodicity", m.dct], ["JPEG recompression sweep", m.ghost], ["LSB pair test", m.lsb]]) {
@@ -382,7 +359,7 @@ function describeStatistics(result, output) {
   }
   if (m.bag?.available) {
     result.findings.push(Number.isFinite(m.bag.mismatched_blocks_pct)
-      ? `${m.bag.mismatched_blocks_pct.toFixed(1)}% of measured regions differ from the strongest overall 8×8 grid phase.`
+      ? `${m.bag.mismatched_blocks_pct.toFixed(1)}% of measured regions differ from the strongest overall ${m.bag.grid_spacing ?? 8} px grid phase.`
       : "The block grid map has no measurable local phase comparison.");
     if (m.bag.strength >= 1.25 && m.bag.mismatched_blocks_pct > 15) {
       observation(result, "grid_variation", "Block-grid phase variation", `${m.bag.mismatched_blocks_pct.toFixed(1)}% of measured regions differ from the strongest overall grid phase.`);
@@ -404,6 +381,12 @@ function describeStatistics(result, output) {
     } else {
       result.findings.push("The JPEG recompression sweep measured no local minimum in the inspected quality range.");
     }
+  }
+  if (m.ghostQuality?.available) {
+    const { blocks_with_minima: minima, measured_blocks: blocks } = m.ghostQuality;
+    result.findings.push(`JPEG Ghost quality map shows ${minima} of ${blocks} blocks with a local minimum. Dimmed blocks have no measured minimum.`);
+  } else if (m.ghostQuality?.available === false) {
+    result.findings.push(`JPEG Ghost quality map: ${m.ghostQuality.reason}`);
   }
   if (m.lsb?.available && Number.isFinite(m.lsb.chi_per_dof)) {
     result.findings.push(`LSB pairs-of-values statistic: χ²/dof ${m.lsb.chi_per_dof.toFixed(2)}.`);
@@ -432,6 +415,9 @@ function describeWorkerResult(result, output) {
   if (result.key === "ela") {
     result.findings.push(
       `Browser JPEG recompression at Q${Math.round(m.jpeg_quality * 100)}. Mean RGB difference: ${m.mean_difference.toFixed(3)}. 95th percentile: ${m.p95_difference.toFixed(3)}.`,
+      ...(m.max_difference == null ? [] : [
+        `Maximum RGB difference: ${m.max_difference.toFixed(3)}. Standard deviation: ${m.stddev_difference.toFixed(3)}.`,
+      ]),
       m.resampled ? `Recompression used a downscaled ${m.analyzed_width} × ${m.analyzed_height} px image.` : "Recompression used the decoded image dimensions."
     );
     result.limitations.push("The browser encoder and image detail affect pixel differences. A non-JPEG source is measured after conversion to JPEG.");
@@ -447,7 +433,7 @@ function describeWorkerResult(result, output) {
       return;
     }
     const top = m.clusters?.[0];
-    if (m.clusters?.some(cluster => cluster.match_type === "exact" && cluster.candidate_matches >= 8 ||
+    if (m.repeated_region_signal ?? m.clusters?.some(cluster => cluster.match_type === "exact" && cluster.candidate_matches >= 8 ||
         cluster.match_type === "approximate" && cluster.candidate_matches >= 30 && cluster.mean_luma_difference <= 3)) {
       observation(result, "repeated_regions", "Repeated-region candidate", "Separated regions share similar blocks at a consistent displacement. Genuine repetition can also produce matches.");
     }
@@ -456,6 +442,9 @@ function describeWorkerResult(result, output) {
       result.findings.push(`Compared ${size} × ${size} px blocks.`);
     }
     result.findings.push(`Evaluated ${m.candidate_blocks || 0} exact search blocks and ${m.approximate_blocks || 0} approximate search blocks. Displayed ${m.clusters_count || 0} of ${m.candidate_clusters ?? m.clusters_count ?? 0} ranked displacement groups.`);
+    if (m.display_truncated) {
+      result.findings.push(`The display shows ${m.matched_pairs} match pairs after applying its display limits.`);
+    }
     if (m.overlapping_clusters) result.findings.push("Gray areas show overlapping blocks with local repetition.");
     if (top) result.findings.push(`Leading displacement: (${top.displacement_px.join(", ")}) px in the analysis image, with ${top.candidate_matches} ${top.match_type || "candidate"} block matches.`);
     result.evidence_files.push(evidence(
@@ -724,5 +713,18 @@ export function buildReport(image, analyses) {
       ...evidenceSection(entry), "",
     ]),
   ].join("\n");
-  return { analyses, image_name: image.filename, report, summary_md: summary, triage };
+  const summaryText = [
+    `Image inspection report — ${image.filename}`,
+    `Generated: ${generatedAt}`,
+    `Original SHA-256: ${hashes.sha256 || "unavailable"}`, "",
+    `${triage.completed} completed, ${triage.unavailable} unavailable, ${triage.failed} failed.`,
+    "These measurements support manual review. They do not provide an authenticity verdict.",
+    ...observations.map(({ label, description }) => `${label}: ${description}`), "",
+    ...entries.flatMap(entry => [
+      `${entry.label} — ${statusLabels[entry.status]}`,
+      ...entry.findings,
+      ...entry.limitations.map(limitation => `Limit: ${limitation}`), "",
+    ]),
+  ].join("\n");
+  return { analyses, image_name: image.filename, report, summary_md: summary, summary_txt: summaryText, triage };
 }

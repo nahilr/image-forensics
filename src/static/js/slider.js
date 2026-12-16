@@ -28,12 +28,19 @@ export class ComparisonSlider {
     });
     view.frame.append(this.original);
     this.original.addEventListener("load", () => {
-      if (view.slider === this) view.root.classList.add("original-loaded");
+      if (view.slider === this) this.layout();
     });
     view.port.append(this.line);
     view.activate();
     view.slider = this;
     this.setPosition(split);
+  }
+
+  setOverlay(opacity) {
+    this.opacity = opacity;
+    this.overlay = true;
+    this.line.hidden = true;
+    this.layout();
   }
 
   setPosition(value) {
@@ -51,6 +58,13 @@ export class ComparisonSlider {
     this.span = Math.min(width,port.clientWidth);
     this.edge = this.start + this.span * this.split / 100;
     const cut = this.edge - x;
+    this.view.root.classList.toggle("original-loaded", !this.overlay && this.original.complete && this.original.naturalWidth > 0);
+    if (this.overlay) {
+      this.original.style.clipPath = "";
+      this.original.style.opacity = (100 - this.opacity) / 100;
+      media.style.removeProperty("--analysis-cut");
+      return;
+    }
     this.original.style.clipPath = "inset(0 " + (width-cut) + "px 0 0)";
     media.style.setProperty("--analysis-cut",cut+"px");
     this.line.style.left = this.edge + "px";

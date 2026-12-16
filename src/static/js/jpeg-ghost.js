@@ -51,7 +51,7 @@ function createReadback(width, height) {
   };
 }
 
-export async function scanGhostLane({ canvas, data, width, height, levels, sourceQuality, size, offsets, lane, count }, onProgress) {
+export async function scanGhostLane({ canvas, data, width, height, levels, sourceQuality, size, offsets, lane, count, onQualityMap }, onProgress) {
   const shifted = new OffscreenCanvas(1, 1);
   const shiftedContext = shifted.getContext("2d");
   const readback = createReadback(width, height);
@@ -64,13 +64,13 @@ export async function scanGhostLane({ canvas, data, width, height, levels, sourc
     if (shifted.width !== phaseWidth) shifted.width = phaseWidth;
     if (shifted.height !== phaseHeight) shifted.height = phaseHeight;
     shiftedContext.drawImage(canvas, -x, -y);
-    const phase = await ghostPhase({ shifted, readback, data, width, x, y, columns, rows, size, levels, sourceQuality, onProgress });
+    const phase = await ghostPhase({ shifted, readback, data, width, x, y, columns, rows, size, levels, sourceQuality, onProgress, onQualityMap });
     if (phase) largest = strongestGhost(largest, { ...phase, index, x, y, columns });
   }
   return largest;
 }
 
-async function ghostPhase({ shifted, readback, data, width, x, y, columns, rows, size, levels, sourceQuality, onProgress }) {
+async function ghostPhase({ shifted, readback, data, width, x, y, columns, rows, size, levels, sourceQuality, onProgress, onQualityMap }) {
   const blocks = columns * rows;
   const errors = Array.from({ length: 3 }, () => new Float64Array(blocks));
   const dips = new Uint8Array(blocks);
@@ -123,6 +123,11 @@ async function ghostPhase({ shifted, readback, data, width, x, y, columns, rows,
       depths[block] = depth;
       dips[block] = levels[li - 1];
     }
+  }
+
+  if (onQualityMap) {
+    onQualityMap(dips, columns);
+    return null;
   }
 
   // Components are kept separate across both quality settings and grid phases.
