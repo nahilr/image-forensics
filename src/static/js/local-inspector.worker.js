@@ -450,7 +450,7 @@ function serializable(value) {
 
 function decodeAsciiSlice(bytes, start, end) {
   const n = end - start;
-  if (n <= 48) {
+  if (n <= 24) {
     let out = "";
     for (let i = start; i < end; i++) out += String.fromCharCode(bytes[i]);
     return out;

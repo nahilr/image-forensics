@@ -275,6 +275,7 @@ function initSidebarDrawers() {
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-modal", "true");
     panel.inert = false;
+    if (panel === findings && dirtyViews.delete("triage")) renderExecutiveTriage(state.analysisResults?.triage);
     if (header) header.inert = true;
     if (workspace) workspace.inert = true;
     const otherPanel = panel === tools ? findings : tools;
@@ -298,6 +299,7 @@ function initSidebarDrawers() {
     const isOpen = findings?.classList.toggle("is-open") || false;
     desktopFindingsOpen = isOpen;
     setExpanded(findingsToggle, isOpen);
+    if (isOpen && dirtyViews.delete("triage")) renderExecutiveTriage(state.analysisResults?.triage);
   });
 
   mobileLayout.addEventListener("change", () => {
@@ -308,6 +310,7 @@ function initSidebarDrawers() {
     } else {
       findings?.classList.toggle("is-open", desktopFindingsOpen);
       setExpanded(findingsToggle, desktopFindingsOpen);
+      if (desktopFindingsOpen && dirtyViews.delete("triage")) renderExecutiveTriage(state.analysisResults?.triage);
     }
   });
 
@@ -540,6 +543,19 @@ const MODULE_TAB_MAP = {
   shadow: "tab-shadow",
 };
 
+const TAB_TOOL_MAP = {
+  "tab-metadata": "metadata",
+  "tab-ela": "ela",
+  "tab-statistical": "statistical",
+  "tab-jpeg-compression": "jpeg-compression",
+  "tab-keypoint": "keypoint",
+  "tab-shadow": "shadow",
+  "tab-prnu": "prnu",
+};
+
+const ALL_MODULE_TOOLS = Object.values(TAB_TOOL_MAP);
+const dirtyViews = new Set(["triage", "export"]);
+
 function renderCaseWorkspace() {
   const activeTargetPanel = document.getElementById("case-active-target-panel");
   const emptyIntakePanel = document.getElementById("case-empty-intake-panel");
@@ -713,10 +729,13 @@ function switchTab(targetId) {
     ensureElaQualityCurve();
   }
 
-  if (["tab-keypoint", "tab-statistical", "tab-jpeg-compression"].includes(targetId)) {
-    renderDeepDiveModules(state.analysisResults?.analyses);
+  const tabTool = TAB_TOOL_MAP[targetId];
+  if (tabTool && (dirtyViews.delete(tabTool) || ["tab-keypoint", "tab-statistical", "tab-jpeg-compression"].includes(targetId))) {
+    renderDeepDiveModules(state.analysisResults?.analyses, tabTool);
   }
-  renderExecutiveTriage(state.analysisResults?.triage);
+  if (targetId === "tab-export" && dirtyViews.delete("export")) {
+    renderExportTab(state.analysisResults);
+  }
   maybeAutoRunReferenceResiduals(targetId);
 }
 
@@ -1897,15 +1916,19 @@ function clearClientCanvasTools() {
   document.getElementById("magnifier-lens").classList.remove("active");
   document.getElementById("magnifier-hud").classList.add("hidden");
   document.getElementById("magnifier-announcement").textContent = "";
+  magnifierHudLast = { hex: null, coords: null, rgb: null, luma: null, swatch: null, zoom: null, visible: false };
 
   for (const key of ["magnifier", "level-sweep", "luminance", "noise", "ela"]) {
     const canvas = document.getElementById(`${key}-canvas`);
     canvas._outputImageData = null;
+    canvas._effectBuffer = null;
+    canvas._effectKey = null;
     canvas.width = 1;
     canvas.height = 1;
     canvas.hidden = true;
     if (key !== "magnifier") setCanvasComparable(key, canvas, false);
   }
+  lastNoiseRegionKey = null;
   const histogram = document.getElementById("histogram-preview-canvas");
   histogram.getContext("2d").clearRect(0, 0, histogram.width, histogram.height);
   const status = document.getElementById("ela-preview-status");
@@ -2006,23 +2029,48 @@ function magnifierPointFromEvent(event, canvas) {
   };
 }
 
+let lastNoiseRegionKey = null;
+let magnifierEls = null;
+let magnifierHudLast = { hex: null, coords: null, rgb: null, luma: null, zoom: null, visible: false };
+
+function getMagnifierEls() {
+  return (magnifierEls ??= {
+    canvas: document.getElementById("magnifier-canvas"),
+    lens: document.getElementById("magnifier-lens"),
+    lensCanvas: document.getElementById("lens-canvas"),
+    hex: document.getElementById("hud-hex"),
+    coords: document.getElementById("hud-coords"),
+    rgb: document.getElementById("hud-rgb"),
+    luma: document.getElementById("hud-luma"),
+    swatch: document.getElementById("hud-color-swatch"),
+    zoomTag: document.getElementById("hud-zoom-tag"),
+    hud: document.getElementById("magnifier-hud"),
+    announcement: document.getElementById("magnifier-announcement"),
+  });
+}
+
 function renderMagnifierLens(mx, my, announce = false) {
   if (!canvasSource || state.activeTab !== "tab-magnifier") return;
-  const canvas = document.getElementById("magnifier-canvas");
-  const lens = document.getElementById("magnifier-lens");
-  const lensCanvas = document.getElementById("lens-canvas");
-  if (!canvas.clientWidth || !canvas.clientHeight) return;
+  const els = getMagnifierEls();
+  const { canvas, lens, lensCanvas } = els;
+  const cw = canvas.clientWidth;
+  const ch = canvas.clientHeight;
+  if (!cw || !ch) return;
 
   const image = sourceImgElement;
-  const size = Math.min(220, canvas.clientWidth, Math.max(64, canvas.clientHeight));
-  const maxLeft = Math.max(0, canvas.clientWidth - size);
-  const maxTop = Math.max(0, canvas.clientHeight - size);
-  const centerX = (mx + 0.5) / image.naturalWidth * canvas.clientWidth;
-  const centerY = (my + 0.5) / image.naturalHeight * canvas.clientHeight;
-  lens.style.left = `${Math.min(maxLeft, Math.max(0, centerX - size / 2))}px`;
-  lens.style.top = `${Math.min(maxTop, Math.max(0, centerY - size / 2))}px`;
-  lens.style.width = `${size}px`;
-  lens.style.height = `${size}px`;
+  const size = Math.min(220, cw, Math.max(64, ch));
+  const maxLeft = Math.max(0, cw - size);
+  const maxTop = Math.max(0, ch - size);
+  const centerX = (mx + 0.5) / image.naturalWidth * cw;
+  const centerY = (my + 0.5) / image.naturalHeight * ch;
+  const lx = Math.min(maxLeft, Math.max(0, centerX - size / 2));
+  const ly = Math.min(maxTop, Math.max(0, centerY - size / 2));
+  if (lens._lastSize !== size) {
+    lens._lastSize = size;
+    lens.style.width = `${size}px`;
+    lens.style.height = `${size}px`;
+  }
+  lens.style.transform = `translate3d(${lx}px, ${ly}px, 0)`;
   lens.classList.add("active");
 
   const [red, green, blue, alpha] = drawLoupe(
@@ -2037,43 +2085,77 @@ function drawLoupe(lensCanvas, image, mx, my, size, zoom, enhancement) {
   if (magnifierCrop.width !== cropSize || magnifierCrop.height !== cropSize) {
     magnifierCrop.width = cropSize;
     magnifierCrop.height = cropSize;
+    magnifierCrop._ctx = null;
   }
-  const cropContext = magnifierCrop.getContext("2d", { willReadFrequently: true });
+  const cropContext = (magnifierCrop._ctx ??= magnifierCrop.getContext("2d", { willReadFrequently: true }));
   cropContext.clearRect(0, 0, cropSize, cropSize);
   cropContext.drawImage(image, mx - radius, my - radius, cropSize, cropSize, 0, 0, cropSize, cropSize);
   const pixels = cropContext.getImageData(0, 0, cropSize, cropSize);
   const center = (radius * cropSize + radius) * 4;
-  const originalPixel = pixels.data.slice(center, center + 4);
+  const p = pixels.data;
+  const r0 = p[center], g0 = p[center + 1], b0 = p[center + 2], a0 = p[center + 3];
   if (enhancement !== "none") {
     forensicCanvas.enhancePixels(pixels, enhancement);
     cropContext.putImageData(pixels, 0, 0);
   }
 
-  lensCanvas.width = size;
-  lensCanvas.height = size;
-  const lensContext = lensCanvas.getContext("2d");
+  if (lensCanvas.width !== size || lensCanvas.height !== size) {
+    lensCanvas.width = size;
+    lensCanvas.height = size;
+    lensCanvas._ctx = null;
+  }
+  const lensContext = (lensCanvas._ctx ??= lensCanvas.getContext("2d"));
   lensContext.imageSmoothingEnabled = false;
   const drawSize = cropSize * zoom;
   const offset = Math.floor((size - drawSize) / 2);
+  if (offset > 0) lensContext.clearRect(0, 0, size, size);
   lensContext.drawImage(magnifierCrop, offset, offset, drawSize, drawSize);
-  return originalPixel;
+  return [r0, g0, b0, a0];
 }
 
 function updateMagnifierHUD(x, y, red, green, blue, alpha, announce) {
-  const hex = alpha ? `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("").toUpperCase()}` : "Transparent";
+  const els = getMagnifierEls();
+  const hex = alpha
+    ? `#${((1 << 24) | (red << 16) | (green << 8) | blue).toString(16).slice(1).toUpperCase()}`
+    : "Transparent";
   const luma = Math.round(pixelLuma(red, green, blue));
-  document.getElementById("hud-hex").textContent = hex;
-  document.getElementById("hud-coords").textContent = `X: ${x}, Y: ${y}`;
-  document.getElementById("hud-rgb").textContent = alpha ? `sRGB: ${red}, ${green}, ${blue} · Alpha: ${alpha}` : "Alpha: 0";
-  document.getElementById("hud-luma").textContent = alpha ? `Luma: ${luma} / 255` : "Luma: —";
+  const coords = `X: ${x}, Y: ${y}`;
+  const rgb = alpha ? `sRGB: ${red}, ${green}, ${blue} · Alpha: ${alpha}` : "Alpha: 0";
+  const lumaText = alpha ? `Luma: ${luma} / 255` : "Luma: —";
+  const zoomText = `${state.magnifierZoom}×`;
+
+  if (magnifierHudLast.hex !== hex) {
+    magnifierHudLast.hex = hex;
+    els.hex.textContent = hex;
+  }
+  if (magnifierHudLast.coords !== coords) {
+    magnifierHudLast.coords = coords;
+    els.coords.textContent = coords;
+  }
+  if (magnifierHudLast.rgb !== rgb) {
+    magnifierHudLast.rgb = rgb;
+    els.rgb.textContent = rgb;
+  }
+  if (magnifierHudLast.luma !== lumaText) {
+    magnifierHudLast.luma = lumaText;
+    els.luma.textContent = lumaText;
+  }
   const swatchColor = alpha ? `rgb(${red} ${green} ${blue} / ${alpha / 255})` : "transparent";
-  const swatch = document.getElementById("hud-color-swatch");
-  swatch.style.setProperty("--swatch-color", swatchColor);
-  swatch.style.backgroundColor = swatchColor;
-  document.getElementById("hud-zoom-tag").textContent = `${state.magnifierZoom}×`;
-  document.getElementById("magnifier-hud").classList.remove("hidden");
+  if (magnifierHudLast.swatch !== swatchColor) {
+    magnifierHudLast.swatch = swatchColor;
+    els.swatch.style.setProperty("--swatch-color", swatchColor);
+    els.swatch.style.backgroundColor = swatchColor;
+  }
+  if (magnifierHudLast.zoom !== zoomText) {
+    magnifierHudLast.zoom = zoomText;
+    els.zoomTag.textContent = zoomText;
+  }
+  if (!magnifierHudLast.visible) {
+    magnifierHudLast.visible = true;
+    els.hud.classList.remove("hidden");
+  }
   if (announce) {
-    document.getElementById("magnifier-announcement").textContent = `Pixel ${x}, ${y}. ${hex}. ${alpha ? `Luma ${luma}.` : ""}`;
+    els.announcement.textContent = `Pixel ${x}, ${y}. ${hex}. ${alpha ? `Luma ${luma}.` : ""}`;
   }
 }
 
@@ -2095,7 +2177,7 @@ function resetToneAdjustments() {
   }
 }
 
-function paintCanvasTool(tool, transform) {
+function paintCanvasTool(tool, transform, effectKey = null) {
   if (!canvasSource) return;
   const { pixels } = canvasSource;
   const canvas = document.getElementById(`${tool}-canvas`);
@@ -2103,35 +2185,58 @@ function paintCanvasTool(tool, transform) {
     canvas.width = pixels.width;
     canvas.height = pixels.height;
     canvas._outputImageData = null;
+    canvas._effectBuffer = null;
+    canvas._effectKey = null;
+    canvas._ctx = null;
   }
-  const context = canvas.getContext("2d");
+  const context = (canvas._ctx ??= canvas.getContext("2d"));
   const output = (canvas._outputImageData ||= context.createImageData(pixels.width, pixels.height));
-  transform(pixels, output);
-  blendPixels(output, pixels, layerOpacity(tool));
+  const opacity = layerOpacity(tool);
+  if (opacity <= 0) {
+    output.data.set(pixels.data);
+  } else if (effectKey && canvas._effectKey === effectKey && canvas._effectBuffer?.length === output.data.length) {
+    output.data.set(canvas._effectBuffer);
+    blendPixels(output, pixels, opacity);
+  } else {
+    transform(pixels, output);
+    if (effectKey) {
+      if (!canvas._effectBuffer || canvas._effectBuffer.length !== output.data.length) {
+        canvas._effectBuffer = new Uint8ClampedArray(output.data.length);
+      }
+      canvas._effectBuffer.set(output.data);
+      canvas._effectKey = effectKey;
+    } else {
+      canvas._effectKey = null;
+    }
+    blendPixels(output, pixels, opacity);
+  }
   context.putImageData(output, 0, 0);
   canvas.hidden = false;
   setCanvasComparable(tool, canvas, true);
 }
 
 function renderLevelSweep() {
-  paintCanvasTool("level-sweep", (pixels, output) => {
-    if (document.getElementById("sweep-tab-adjust").getAttribute("aria-selected") === "true") {
-      const adjustments = ["brightness", "contrast", "gamma"].map(
-        name => document.getElementById(`sweep-${name}-slider`).valueAsNumber
-      );
-      adjustTones(pixels, output, ...adjustments);
-      return;
-    }
+  if (!canvasSource) return;
+  const adjustMode = document.getElementById("sweep-tab-adjust").getAttribute("aria-selected") === "true";
+  let effectKey;
+  let adjustments;
+  let channels;
+  if (adjustMode) {
+    adjustments = ["brightness", "contrast", "gamma"].map(
+      name => document.getElementById(`sweep-${name}-slider`).valueAsNumber
+    );
+    effectKey = `adjust:${adjustments.join(":")}`;
+  } else {
     if (!canvasSource.histogram) {
-      canvasSource.histogram = forensicCanvas.computeLumaHistogram(pixels);
+      canvasSource.histogram = forensicCanvas.computeLumaHistogram(canvasSource.pixels);
       const slider = document.getElementById("sweep-pos-slider");
       slider.value = initialSweepPosition(canvasSource.histogram.bins, state.levelSweepWidth).toFixed(2);
       state.levelSweepPos = slider.valueAsNumber;
       document.getElementById("sweep-pos-val").textContent = slider.value;
       syncSliderTrack(slider);
     }
-    forensicCanvas.processLevelSweep(pixels, output, state.levelSweepPos, state.levelSweepWidth,
-      document.getElementById("sweep-channels").value);
+    channels = document.getElementById("sweep-channels").value;
+    effectKey = `slice:${state.levelSweepPos}:${state.levelSweepWidth}:${channels}`;
     forensicCanvas.drawSweepHistogram(
       document.getElementById("histogram-preview-canvas"),
       canvasSource.histogram,
@@ -2144,18 +2249,27 @@ function renderLevelSweep() {
       const upper = Math.min(255, lower + state.levelSweepWidth);
       sweepSummary.textContent = `Slice ${lower}–${upper} / 255 · Width ${state.levelSweepWidth}`;
     }
-  });
+  }
+  paintCanvasTool("level-sweep", (pixels, output) => {
+    if (adjustMode) adjustTones(pixels, output, ...adjustments);
+    else forensicCanvas.processLevelSweep(pixels, output, state.levelSweepPos, state.levelSweepWidth, channels);
+  }, effectKey);
 }
 
 function renderLuminanceGradient() {
+  if (!canvasSource) return;
   const gradient = subtabMode("color") === "gradient";
   const viewSelect = document.getElementById("color-view");
   const view = viewSelect.value;
   document.getElementById("color-statistics").hidden = gradient || !canvasSource;
+  const norm = document.getElementById("luminance-normalize").checked;
+  const eq = document.getElementById("luminance-equalize").checked;
+  const effectKey = gradient
+    ? `grad:${state.luminanceIntensity}:${norm ? 1 : 0}:${eq ? 1 : 0}`
+    : `chan:${view}`;
   paintCanvasTool("luminance", (pixels, output) => {
     if (gradient) {
-      forensicCanvas.processLuminanceGradient(pixels, output, state.luminanceIntensity,
-        document.getElementById("luminance-normalize").checked, document.getElementById("luminance-equalize").checked);
+      forensicCanvas.processLuminanceGradient(pixels, output, state.luminanceIntensity, norm, eq);
       return;
     }
     forensicCanvas.processNoiseAnalysis(pixels, output, 1, false, view);
@@ -2163,23 +2277,25 @@ function renderLuminanceGradient() {
     const context = histogram.getContext("2d");
     const bins = new Uint32Array(256);
     let sum = 0, squares = 0, count = 0;
-    for (let index = 0; index < output.data.length; index += 4) {
-      if (!output.data[index + 3]) continue;
-      const value = output.data[index];
+    const outData = output.data;
+    for (let index = 0; index < outData.length; index += 4) {
+      if (!outData[index + 3]) continue;
+      const value = outData[index];
       bins[value]++;
       sum += value;
-      squares += value ** 2;
+      squares += value * value;
       count++;
     }
-    const peak = Math.max(1, ...bins);
+    let peak = 1;
+    for (let i = 0; i < 256; i++) if (bins[i] > peak) peak = bins[i];
     context.clearRect(0, 0, histogram.width, histogram.height);
     context.fillStyle = "#a1a1aa";
-    bins.forEach((frequency, value) => {
-      const height = histogram.height * frequency / peak;
-      context.fillRect(value, histogram.height - height, 1, height);
-    });
+    for (let value = 0; value < 256; value++) {
+      const h = histogram.height * bins[value] / peak;
+      if (h > 0) context.fillRect(value, histogram.height - h, 1, h);
+    }
     const mean = count ? sum / count : 0;
-    const deviation = count ? Math.sqrt(Math.max(0, squares / count - mean ** 2)) : 0;
+    const deviation = count ? Math.sqrt(Math.max(0, squares / count - mean * mean)) : 0;
     const channelName = viewSelect.selectedOptions[0]?.textContent || view;
     const channelBadge = document.getElementById("color-channel-label");
     if (channelBadge) channelBadge.textContent = channelName;
@@ -2197,7 +2313,7 @@ function renderLuminanceGradient() {
         `<div class="result-metric"><dt class="result-metric-label">${escapeHtml(label)}</dt><dd class="result-metric-value">${escapeHtml(value)}</dd></div>`
       ).join("");
     }
-  });
+  }, effectKey);
 }
 
 function regionButton(media, region, label) {
@@ -2286,20 +2402,29 @@ function strongestRegions(rows) {
 }
 
 function renderNoiseAnalysis() {
-  const regions = [];
+  if (!canvasSource) return;
+  const kernel = Number(document.getElementById("noise-kernel").value);
+  const windowSize = Number(document.getElementById("noise-window").value);
+  const regionKey = `${state.currentImage?.id || ""}:${state.noiseMode}:${kernel}:${windowSize}`;
+  const collectRegions = state.noiseMode === "residual-variance" && lastNoiseRegionKey !== regionKey;
+  const regions = collectRegions ? [] : null;
+  const effectKey = `${state.noiseMode}:${kernel}:${windowSize}:${state.noiseAmplitude}:${state.noiseEqualize ? 1 : 0}`;
   paintCanvasTool("noise", (pixels, output) =>
     forensicCanvas.processNoiseAnalysis(pixels, output, state.noiseAmplitude, state.noiseEqualize, state.noiseMode, {
-      kernel: Number(document.getElementById("noise-kernel").value),
-      window: Number(document.getElementById("noise-window").value),
-      onRegion: region => regions.push(region),
-    }));
-  const measurements = strongestRegions(regions);
-  if (regions.length >= 4) {
-    const center = regions[Math.floor(regions.length / 2)].value;
-    const deviations = regions.map(region => Math.abs(region.value - center)).sort((a, b) => a - b);
-    measurements.threshold = center + 3 * 1.4826 * deviations[Math.floor(deviations.length / 2)];
+      kernel,
+      window: windowSize,
+      onRegion: regions ? region => regions.push(region) : undefined,
+    }), regions ? null : effectKey);
+  if (lastNoiseRegionKey !== regionKey) {
+    lastNoiseRegionKey = regionKey;
+    const measurements = strongestRegions(regions || []);
+    if (regions && regions.length >= 4) {
+      const center = regions[Math.floor(regions.length / 2)].value;
+      const deviations = regions.map(region => Math.abs(region.value - center)).sort((a, b) => a - b);
+      measurements.threshold = center + 3 * 1.4826 * deviations[Math.floor(deviations.length / 2)];
+    }
+    renderRegionMeasurements("noise-regions", measurements, "Variance (levels²)");
   }
-  renderRegionMeasurements("noise-regions", measurements, "Variance (levels²)");
 }
 
 function measureElaRegions(differences, width, height) {
@@ -2307,17 +2432,18 @@ function measureElaRegions(differences, width, height) {
   const size = 32;
   let total = 0, squares = 0, max = 0;
   for (let top = 0; top < height; top += size) {
+    const rowsInRegion = Math.min(size, height - top);
     for (let left = 0; left < width; left += size) {
-      const rowsInRegion = Math.min(size, height - top);
       const colsInRegion = Math.min(size, width - left);
       let sum = 0;
       for (let y = top; y < top + rowsInRegion; y++) {
+        const rowBase = y * width * 4;
         for (let x = left; x < left + colsInRegion; x++) {
-          const index = (y * width + x) * 4;
+          const index = rowBase + x * 4;
           const error = differences[index] + differences[index + 1] + differences[index + 2];
           sum += error;
-          squares += error ** 2;
-          max = Math.max(max, error);
+          squares += error * error;
+          if (error > max) max = error;
         }
       }
       total += sum;
@@ -2328,7 +2454,7 @@ function measureElaRegions(differences, width, height) {
   const count = width * height;
   const mean = total / (3 * count);
   return { ...strongestRegions(rows), mean, max: max / 3,
-    stddev: Math.sqrt(Math.max(0, squares / (9 * count) - mean ** 2)) };
+    stddev: Math.sqrt(Math.max(0, squares / (9 * count) - mean * mean)) };
 }
 
 function ensureElaQualityCurve() {
@@ -2400,18 +2526,21 @@ async function renderFastELA() {
     const opacity = layerOpacity("ela");
     if (state.elaDisplayMode === "ghost") {
       forensicCanvas.drawGhostHeatmap(context, differences, width, height, gain, source.pixels, opacity, output, palette);
+    } else if (opacity <= 0) {
+      out.set(source.pixels.data);
+      context.putImageData(output, 0, 0);
     } else if (opacity >= 1) {
       forensicCanvas.drawELAPreview(context, differences, width, height, gain, output);
     } else {
       const orig = source.pixels.data;
       const inv = 1 - opacity;
       for (let index = 0; index < out.length; index += 4) {
-        const d0 = Math.min(255, differences[index] * gain);
-        const d1 = Math.min(255, differences[index + 1] * gain);
-        const d2 = Math.min(255, differences[index + 2] * gain);
-        out[index] = orig[index] * inv + d0 * opacity;
-        out[index + 1] = orig[index + 1] * inv + d1 * opacity;
-        out[index + 2] = orig[index + 2] * inv + d2 * opacity;
+        const d0 = differences[index] * gain;
+        const d1 = differences[index + 1] * gain;
+        const d2 = differences[index + 2] * gain;
+        out[index] = orig[index] * inv + (d0 > 255 ? 255 : d0) * opacity;
+        out[index + 1] = orig[index + 1] * inv + (d1 > 255 ? 255 : d1) * opacity;
+        out[index + 2] = orig[index + 2] * inv + (d2 > 255 ? 255 : d2) * opacity;
         out[index + 3] = 255;
       }
       context.putImageData(output, 0, 0);
@@ -2480,10 +2609,19 @@ function initClientToolControls() {
   }
 
   const magnifier = document.getElementById("magnifier-canvas");
+  let pendingMagnifierMove = null;
+  let magnifierMoveFrame = 0;
   magnifier.addEventListener("pointermove", (event) => {
     if (!canvasSource || state.magnifierLocked || event.pointerType === "touch") return;
-    state.magnifierLockPos = magnifierPointFromEvent(event, magnifier);
-    schedule(renderMagnifierAtCurrentPoint);
+    pendingMagnifierMove = { clientX: event.clientX, clientY: event.clientY };
+    if (magnifierMoveFrame) return;
+    magnifierMoveFrame = requestAnimationFrame(() => {
+      magnifierMoveFrame = 0;
+      if (!pendingMagnifierMove || !canvasSource || state.magnifierLocked) return;
+      state.magnifierLockPos = magnifierPointFromEvent(pendingMagnifierMove, magnifier);
+      pendingMagnifierMove = null;
+      renderMagnifierAtCurrentPoint();
+    });
   });
   magnifier.addEventListener("click", (event) => {
     if (!canvasSource) return;
@@ -2899,14 +3037,50 @@ function executeAnalysis(keys, { skipGhost = false, outputName } = {}) {
   }
 }
 
+function isFindingsDrawerOpen() {
+  const drawer = document.getElementById("sidebar-findings");
+  return Boolean(drawer && (drawer.classList.contains("is-open") || drawer.classList.contains("is-mobile-open")));
+}
+
 function renderAnalysisViews(onlyTool) {
   const results = state.caseResults.get(state.currentImage?.id);
   state.analysisResults = (state.currentImage?.stego || (results && Object.keys(results).length)) ? buildReport(state.currentImage, results ?? {}) : null;
   const analyses = state.analysisResults?.analyses;
+  const activeTool = TAB_TOOL_MAP[state.activeTab] || null;
   updateLeftSidebarAlerts(analyses);
-  renderDeepDiveModules(analyses, onlyTool);
-  renderExecutiveTriage(state.analysisResults?.triage);
-  renderExportTab(state.analysisResults);
+
+  if (onlyTool) {
+    if (onlyTool === activeTool) {
+      dirtyViews.delete(onlyTool);
+      renderDeepDiveModules(analyses, onlyTool);
+    } else {
+      dirtyViews.add(onlyTool);
+    }
+  } else {
+    for (const tool of ALL_MODULE_TOOLS) {
+      if (tool !== activeTool) dirtyViews.add(tool);
+    }
+    if (activeTool) {
+      dirtyViews.delete(activeTool);
+      renderDeepDiveModules(analyses, activeTool);
+    }
+  }
+
+  syncExecutiveTriageToggle(state.analysisResults?.triage);
+  if (isFindingsDrawerOpen()) {
+    dirtyViews.delete("triage");
+    renderExecutiveTriage(state.analysisResults?.triage);
+  } else {
+    dirtyViews.add("triage");
+  }
+
+  if (state.activeTab === "tab-export") {
+    dirtyViews.delete("export");
+    renderExportTab(state.analysisResults);
+  } else {
+    dirtyViews.add("export");
+  }
+
   if (state.activeTab === "tab-case") renderCaseWorkspace();
   updateCaseControls();
 }
@@ -4448,16 +4622,21 @@ function initAppInfoDialog() {
   });
 }
 
-function renderExecutiveTriage(triage) {
-  const mount = document.getElementById("executive-triage-mount");
-  const badge = document.getElementById("findings-selected-badge");
-  if (!mount) return;
+function syncExecutiveTriageToggle(triage) {
   const count = triage?.observations.length ?? 0;
   const toggle = document.getElementById("btn-toggle-findings");
   document.getElementById("triage-toggle-label").textContent = count ? `Triage (${count})` : "Triage";
   toggle.classList.toggle("has-flags", count > 0);
   if (count) toggle.setAttribute("aria-description", `${count} review flag${count === 1 ? "" : "s"}`);
   else toggle.removeAttribute("aria-description");
+}
+
+function renderExecutiveTriage(triage) {
+  const mount = document.getElementById("executive-triage-mount");
+  const badge = document.getElementById("findings-selected-badge");
+  if (!mount) return;
+  const count = triage?.observations.length ?? 0;
+  syncExecutiveTriageToggle(triage);
   if (!triage) {
     if (badge) {
       badge.textContent = state.currentImage ? "Pending" : "No target";

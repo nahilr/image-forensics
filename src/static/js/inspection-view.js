@@ -206,6 +206,8 @@ class InspectionView {
     this.scale = zoom || this.fit;
     this.width = w*this.scale;
     this.height = h*this.scale;
+    this._portW = pw;
+    this._portH = ph;
     const origin = (size,space,center) => size <= space ? (space-size)/2 : clamp(space/2-center*size,space-size,0);
     this.x = origin(this.width,pw,this.cx);
     this.y = origin(this.height,ph,this.cy);
@@ -216,10 +218,16 @@ class InspectionView {
     frame.classList.toggle("pixelated",this.scale > 1);
     port.classList.toggle("can-pan",this.width > pw+0.01 || this.height > ph+0.01);
     this.scaleText.textContent = Number((this.scale*100).toFixed(1))+"%";
-    this.tools.querySelector('[data-view="actual"]').setAttribute("aria-pressed",String(zoom === 1));
-    this.tools.querySelector('[data-view="fit"]').setAttribute("aria-pressed",String(!zoom));
-    this.tools.querySelector('[data-view="in"]').disabled = this.scale >= 64;
-    this.tools.querySelector('[data-view="out"]').disabled = this.scale <= Math.min(this.fit,0.01);
+    const btns = (this._viewBtns ??= {
+      actual: this.tools.querySelector('[data-view="actual"]'),
+      fit: this.tools.querySelector('[data-view="fit"]'),
+      in: this.tools.querySelector('[data-view="in"]'),
+      out: this.tools.querySelector('[data-view="out"]'),
+    });
+    btns.actual.setAttribute("aria-pressed",String(zoom === 1));
+    btns.fit.setAttribute("aria-pressed",String(!zoom));
+    btns.in.disabled = this.scale >= 64;
+    btns.out.disabled = this.scale <= Math.min(this.fit,0.01);
     this.slider?.layout();
     this.lens.hidden = true;
   }
@@ -276,17 +284,22 @@ class InspectionView {
   bindPointer() {
     const {port} = this;
     let drag, moved = false;
+    let lensRaf = 0, pendingLensX = 0, pendingLensY = 0;
+    let hoverRect = null;
+    port.addEventListener("pointerenter", () => {
+      if (this.magnify) hoverRect = port.getBoundingClientRect();
+    });
     port.onpointerdown = event => {
       if (!event.isPrimary || event.button !== 0) return;
       moved = false;
       const split = this.slider && !this.slider.overlay && (this.slider.line.contains(event.target) || (!this.magnify && !port.classList.contains("can-pan")));
       if (!split && !port.classList.contains("can-pan") && !this.magnify) return;
-      drag = {x:event.clientX,y:event.clientY,split};
+      drag = {x:event.clientX,y:event.clientY,split,rect:port.getBoundingClientRect()};
       if (split || this.magnify) port.onpointermove(event);
     };
     port.onpointermove = event => {
       if (!event.isPrimary || !this.width) return;
-      const rect = port.getBoundingClientRect();
+      const rect = drag?.rect ?? hoverRect ?? (hoverRect = port.getBoundingClientRect());
       const x = event.clientX-rect.left, y = event.clientY-rect.top;
       if (drag && event.buttons) {
         const dx = drag.x-event.clientX, dy = drag.y-event.clientY;
@@ -300,10 +313,29 @@ class InspectionView {
         }
         if (moved || drag.split || this.magnify) port.setPointerCapture(event.pointerId);
       }
-      if (this.magnify) this.drawLens(x,y);
+      if (this.magnify) {
+        if (drag) {
+          this.drawLens(x,y);
+        } else {
+          pendingLensX = x;
+          pendingLensY = y;
+          if (!lensRaf) {
+            lensRaf = requestAnimationFrame(() => {
+              lensRaf = 0;
+              hoverRect = null;
+              if (this.magnify) this.drawLens(pendingLensX, pendingLensY);
+            });
+          }
+        }
+      }
     };
     port.onpointerup = port.onpointercancel = () => { drag = null; };
-    port.onpointerleave = () => { this.lens.hidden = true; drag = null; };
+    port.onpointerleave = () => {
+      if (lensRaf) { cancelAnimationFrame(lensRaf); lensRaf = 0; }
+      hoverRect = null;
+      this.lens.hidden = true;
+      drag = null;
+    };
     port.addEventListener("click",event => {
       if (event.detail && (moved || this.magnify || this.slider)) {
         event.preventDefault();
@@ -313,14 +345,14 @@ class InspectionView {
   }
 
   drawLens(px,py) {
-    const {lens,port,slider} = this;
+    const {lens,slider} = this;
     this.lensX = px;
     this.lensY = py;
     const x = px-this.x, y = py-this.y;
     if (x<0 || x>=this.width || y<0 || y>=this.height) { lens.hidden = true; return; }
     const source = slider && !slider.overlay && px<slider.edge ? slider.original : this.media;
     if (source instanceof HTMLImageElement && !source.naturalWidth) { lens.hidden = true; return; }
-    const ctx = lens.getContext("2d");
+    const ctx = (this.lensCtx ??= lens.getContext("2d"));
     const sx = (source.naturalWidth ?? source.width)/this.width;
     const sy = (source.naturalHeight ?? source.height)/this.height;
     const size = lens.width, span = size/this.lensLevel;
@@ -340,7 +372,10 @@ class InspectionView {
     ctx.strokeStyle = "#111";
     ctx.strokeRect(size/2-4.5,size/2-4.5,9,9);
     lens.hidden = false;
-    lens.style.left = clamp(px-size/2,0,Math.max(0,port.clientWidth-size))+"px";
-    lens.style.top = clamp(py-size/2,0,Math.max(0,port.clientHeight-size))+"px";
+    const pw = this._portW || this.port.clientWidth;
+    const ph = this._portH || this.port.clientHeight;
+    const lx = clamp(px-size/2,0,Math.max(0,pw-size));
+    const ly = clamp(py-size/2,0,Math.max(0,ph-size));
+    lens.style.transform = `translate3d(${lx}px,${ly}px,0)`;
   }
 }

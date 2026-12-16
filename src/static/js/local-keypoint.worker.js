@@ -243,6 +243,7 @@ async function analyzeRepeatedRegions(file) {
     const pairs = [];
     if (descriptors.rows >= 2) {
       const seen = new Set();
+      const kpCount = keypoints.size();
       matcher = new cv.BFMatcher(cv.NORM_HAMMING, false);
       neighbors = new cv.DMatchVectorVector();
       matcher.knnMatch(descriptors, descriptors, neighbors, Math.min(3, descriptors.rows));
@@ -259,7 +260,9 @@ async function analyzeRepeatedRegions(file) {
             }
           }
           if (!best) continue;
-          const key = `${Math.min(best.queryIdx, best.trainIdx)},${Math.max(best.queryIdx, best.trainIdx)}`;
+          const a = best.queryIdx < best.trainIdx ? best.queryIdx : best.trainIdx;
+          const b = best.queryIdx < best.trainIdx ? best.trainIdx : best.queryIdx;
+          const key = a * kpCount + b;
           if (seen.has(key)) continue;
           seen.add(key);
           const query = keypoints.get(best.queryIdx), train = keypoints.get(best.trainIdx);
@@ -315,20 +318,35 @@ async function analyzeRepeatedRegions(file) {
       overlay_drawn_matches: shownPairs.length,
     } };
     const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#ffe7bf";
+    ctx.strokeStyle = "rgba(180, 190, 205, .28)";
+    ctx.beginPath();
     for (const pair of shownPairs) {
-      const { target, reference } = pair;
-      ctx.strokeStyle = fitted.has(pair) ? "rgba(255, 172, 69, .74)" : "rgba(180, 190, 205, .28)";
-      ctx.beginPath();
-      ctx.moveTo(target.x, target.y);
-      ctx.lineTo(reference.x, reference.y);
-      ctx.stroke();
-      for (const point of [target, reference]) {
-        ctx.beginPath();
-        ctx.arc(point.x, point.y, 2, 0, Math.PI * 2);
-        ctx.fill();
+      if (!fitted.has(pair)) {
+        ctx.moveTo(pair.target.x, pair.target.y);
+        ctx.lineTo(pair.reference.x, pair.reference.y);
       }
     }
+    ctx.stroke();
+    if (inliers.length) {
+      ctx.strokeStyle = "rgba(255, 172, 69, .74)";
+      ctx.beginPath();
+      for (const pair of shownPairs) {
+        if (fitted.has(pair)) {
+          ctx.moveTo(pair.target.x, pair.target.y);
+          ctx.lineTo(pair.reference.x, pair.reference.y);
+        }
+      }
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#ffe7bf";
+    ctx.beginPath();
+    for (const { target, reference } of shownPairs) {
+      ctx.moveTo(target.x + 2, target.y);
+      ctx.arc(target.x, target.y, 2, 0, Math.PI * 2);
+      ctx.moveTo(reference.x + 2, reference.y);
+      ctx.arc(reference.x, reference.y, 2, 0, Math.PI * 2);
+    }
+    ctx.fill();
     return { metrics, evidence: await canvas.convertToBlob({ type: "image/png" }) };
   } finally {
     gray.delete();

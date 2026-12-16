@@ -91,24 +91,51 @@ async function ghostPhase({ shifted, readback, data, width, x, y, columns, rows,
     const { pixels, red } = sample;
     const blue = 2 - red;
     const current = errors[li % 3];
-    for (let by = 0; by < rows; by++) {
-      rowBlockErr.fill(0);
-      for (let dy = 0; dy < size; dy++) {
-        const row = by * size + dy;
-        let original = ((row + y) * width + x) * 4;
-        let encoded = row * columns * size * 4;
-        for (let bx = 0; bx < columns; bx++) {
-          let error = 0;
-          for (let dx = 0; dx < size; dx++, original += 4, encoded += 4) {
-            const dr = data[original] - pixels[encoded + red];
-            const dg = data[original + 1] - pixels[encoded + 1];
-            const db = data[original + 2] - pixels[encoded + blue];
-            error += dr * dr + dg * dg + db * db;
+    const rowStep = columns * size * 4;
+    if (red === 0 && blue === 2) {
+      for (let by = 0; by < rows; by++) {
+        rowBlockErr.fill(0);
+        const byBase = by * size;
+        for (let dy = 0; dy < size; dy++) {
+          const row = byBase + dy;
+          let original = ((row + y) * width + x) * 4;
+          let encoded = row * rowStep;
+          for (let bx = 0; bx < columns; bx++) {
+            let error = 0;
+            for (let dx = 0; dx < size; dx++, original += 4, encoded += 4) {
+              const dr = data[original] - pixels[encoded];
+              const dg = data[original + 1] - pixels[encoded + 1];
+              const db = data[original + 2] - pixels[encoded + 2];
+              error += dr * dr + dg * dg + db * db;
+            }
+            rowBlockErr[bx] += error;
           }
-          rowBlockErr[bx] += error;
         }
+        const blockBase = by * columns;
+        for (let bx = 0; bx < columns; bx++) current[blockBase + bx] = rowBlockErr[bx] * invBlockDenom;
       }
-      for (let bx = 0; bx < columns; bx++) current[by * columns + bx] = rowBlockErr[bx] * invBlockDenom;
+    } else {
+      for (let by = 0; by < rows; by++) {
+        rowBlockErr.fill(0);
+        const byBase = by * size;
+        for (let dy = 0; dy < size; dy++) {
+          const row = byBase + dy;
+          let original = ((row + y) * width + x) * 4;
+          let encoded = row * rowStep;
+          for (let bx = 0; bx < columns; bx++) {
+            let error = 0;
+            for (let dx = 0; dx < size; dx++, original += 4, encoded += 4) {
+              const dr = data[original] - pixels[encoded + red];
+              const dg = data[original + 1] - pixels[encoded + 1];
+              const db = data[original + 2] - pixels[encoded + blue];
+              error += dr * dr + dg * dg + db * db;
+            }
+            rowBlockErr[bx] += error;
+          }
+        }
+        const blockBase = by * columns;
+        for (let bx = 0; bx < columns; bx++) current[blockBase + bx] = rowBlockErr[bx] * invBlockDenom;
+      }
     }
     onProgress();
 
@@ -142,12 +169,21 @@ async function ghostPhase({ shifted, readback, data, width, x, y, columns, rows,
     let tail = 1;
     for (let head = 0; head < tail; head++) {
       const at = queue[head], col = at % columns;
-      const neighbors = [col ? at - 1 : -1, col + 1 < columns ? at + 1 : -1,
-        at >= columns ? at - columns : -1, at + columns < blocks ? at + columns : -1];
-      for (const index of neighbors) {
-        if (index < 0 || visited[index] || dips[index] !== quality) continue;
-        visited[index] = 1;
-        queue[tail++] = index;
+      if (col > 0) {
+        const left = at - 1;
+        if (!visited[left] && dips[left] === quality) { visited[left] = 1; queue[tail++] = left; }
+      }
+      if (col + 1 < columns) {
+        const right = at + 1;
+        if (!visited[right] && dips[right] === quality) { visited[right] = 1; queue[tail++] = right; }
+      }
+      if (at >= columns) {
+        const up = at - columns;
+        if (!visited[up] && dips[up] === quality) { visited[up] = 1; queue[tail++] = up; }
+      }
+      const down = at + columns;
+      if (down < blocks && !visited[down] && dips[down] === quality) {
+        visited[down] = 1; queue[tail++] = down;
       }
     }
     if (!largest || tail > largest.region.length) {

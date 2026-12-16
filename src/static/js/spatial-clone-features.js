@@ -1,43 +1,44 @@
-// Integral-image sums keep the Haar averages cheap enough to compare overlapping blocks.
-function describeBlock(sums, stride, x, y, size, coefficients) {
-  let index = 0;
-  const area = size * size;
-  function writeBand(left, top, width) {
-    const half = width / 2;
-    const mid = left + half;
-    const right = left + width;
-    const a = top * stride;
-    const b = (top + half) * stride;
-    const c = (top + width) * stride;
-    const topLeft = sums[b + mid] - sums[b + left] - sums[a + mid] + sums[a + left];
-    const topRight = sums[b + right] - sums[b + mid] - sums[a + right] + sums[a + mid];
-    const bottomLeft = sums[c + mid] - sums[c + left] - sums[b + mid] + sums[b + left];
-    const bottomRight = sums[c + right] - sums[c + mid] - sums[b + right] + sums[b + mid];
-    if (index === 0) {
-      coefficients[index++] = (topLeft + topRight + bottomLeft + bottomRight) / area;
-    }
-    const scale = 1 / (width * width);
-    coefficients[index++] = (topLeft - topRight + bottomLeft - bottomRight) * scale;
-    coefficients[index++] = (topLeft + topRight - bottomLeft - bottomRight) * scale;
-    coefficients[index++] = (topLeft - topRight - bottomLeft + bottomRight) * scale;
-  }
+const QUANTIZATION = 7;
+const INV_QUANTIZATION = 1 / QUANTIZATION;
 
-  writeBand(x, y, size);
-  if (size > 2) {
-    const half = size / 2;
-    writeBand(x, y, half);
-    writeBand(x + half, y, half);
-    writeBand(x, y + half, half);
-    writeBand(x + half, y + half, half);
+// Integral-image sums keep the Haar averages cheap enough to compare overlapping blocks.
+function writeHaarBand(sums, stride, left, top, width, coefficients, index, includeMean, area) {
+  const half = width >> 1;
+  const mid = left + half;
+  const right = left + width;
+  const a = top * stride;
+  const b = (top + half) * stride;
+  const c = (top + width) * stride;
+  const saLeft = sums[a + left], saMid = sums[a + mid], saRight = sums[a + right];
+  const sbLeft = sums[b + left], sbMid = sums[b + mid], sbRight = sums[b + right];
+  const scLeft = sums[c + left], scMid = sums[c + mid], scRight = sums[c + right];
+  const topLeft = sbMid - sbLeft - saMid + saLeft;
+  const topRight = sbRight - sbMid - saRight + saMid;
+  const bottomLeft = scMid - scLeft - sbMid + sbLeft;
+  const bottomRight = scRight - scMid - sbRight + sbMid;
+  if (includeMean) {
+    coefficients[index++] = (topLeft + topRight + bottomLeft + bottomRight) / area;
   }
+  const scale = 1 / (width * width);
+  coefficients[index++] = (topLeft - topRight + bottomLeft - bottomRight) * scale;
+  coefficients[index++] = (topLeft + topRight - bottomLeft - bottomRight) * scale;
+  coefficients[index++] = (topLeft - topRight - bottomLeft + bottomRight) * scale;
+  return index;
 }
 
-const QUANTIZATION = 7;
-
 function quantizeBlock(sums, stride, x, y, size, coefficients) {
-  describeBlock(sums, stride, x, y, size, coefficients);
-  for (let i = 0; i < coefficients.length; i++) {
-    coefficients[i] = Math.round(coefficients[i] / QUANTIZATION);
+  const area = size * size;
+  let index = writeHaarBand(sums, stride, x, y, size, coefficients, 0, true, area);
+  if (size > 2) {
+    const half = size >> 1;
+    index = writeHaarBand(sums, stride, x, y, half, coefficients, index, false, area);
+    index = writeHaarBand(sums, stride, x + half, y, half, coefficients, index, false, area);
+    index = writeHaarBand(sums, stride, x, y + half, half, coefficients, index, false, area);
+    writeHaarBand(sums, stride, x + half, y + half, half, coefficients, index, false, area);
+  }
+  const n = coefficients.length;
+  for (let i = 0; i < n; i++) {
+    coefficients[i] = Math.round(coefficients[i] * INV_QUANTIZATION);
   }
 }
 
@@ -76,51 +77,94 @@ export function findApproximateClonePairs({ sums, width, height, size }, match) 
 
   const stride = width + 1;
   const step = Math.ceil(Math.sqrt(width * height / 1600000));
-  const columns = Math.ceil(width / step);
-  const count = columns * Math.ceil(height / step);
-  const hash = new Int32Array(count);
-  const checksum = new Int32Array(count);
-  const positions = new Int32Array(count);
-  const coefficients = new Float64Array(size > 2 ? 16 : 4);
+  const coeffLen = size > 2 ? 16 : 4;
+  const coefficients = new Float64Array(coeffLen);
+
+  const gridCols = Math.floor((width - size) / step) + 1;
+  const gridRows = Math.floor((height - size) / step) + 1;
+  const totalBlocks = gridCols > 0 && gridRows > 0 ? gridCols * gridRows : 0;
+  if (!totalBlocks) return 0;
+
+  let cap = 1024;
+  while (cap < totalBlocks * 2) cap <<= 1;
+  const mask = cap - 1;
+  const bHash = new Int32Array(cap);
+  const bCheck = new Int32Array(cap);
+  const bHead = new Int32Array(cap).fill(-1);
+  const bTail = new Int32Array(cap).fill(-1);
+  const bCount = new Int32Array(cap);
+  const bPix = new Int32Array(totalBlocks);
+  const bNext = new Int32Array(totalBlocks).fill(-1);
+  const duplicateSlots = [];
   let end = 0;
 
   for (let y = 0; y + size <= height; y += step) {
-    const row = y / step * columns;
+    const rowPixel = y * width;
     for (let x = 0; x + size <= width; x += step) {
       quantizeBlock(sums, stride, x, y, size, coefficients);
       let primary = 0;
       let secondary = 0;
-      for (const value of coefficients) {
+      for (let c = 0; c < coeffLen; c++) {
+        const value = coefficients[c];
         primary = Math.imul(primary ^ value, 16777619);
         secondary = (Math.imul(secondary, 31) + value) | 0;
       }
-      const position = row + x / step;
-      hash[position] = primary;
-      checksum[position] = secondary;
-      positions[end++] = position;
+      let slot = ((primary ^ secondary) ^ ((primary ^ secondary) >>> 16)) & mask;
+      while (bCount[slot] && (bHash[slot] !== primary || bCheck[slot] !== secondary)) {
+        slot = (slot + 1) & mask;
+      }
+      const idx = end;
+      bPix[idx] = rowPixel + x;
+      if (!bCount[slot]) {
+        bHash[slot] = primary;
+        bCheck[slot] = secondary;
+        bHead[slot] = idx;
+        bTail[slot] = idx;
+        bCount[slot] = 1;
+      } else {
+        if (bCount[slot] === 1) duplicateSlots.push(slot);
+        bNext[bTail[slot]] = idx;
+        bTail[slot] = idx;
+        bCount[slot]++;
+      }
+      end++;
     }
   }
 
-  const sorted = positions.subarray(0, end);
-  sorted.sort((a, b) => hash[a] - hash[b] || checksum[a] - checksum[b]);
-  const pixelIndex = position => Math.floor(position / columns) * step * width + position % columns * step;
-  let first = 0;
-  while (first < end) {
-    const position = sorted[first];
-    let next = first + 1;
-    while (next < end && hash[sorted[next]] === hash[position] && checksum[sorted[next]] === checksum[position]) next++;
-    // Sample large buckets across the raster so repeated descriptors stay
-    // inspectable without enumerating a quadratic number of pairs.
-    const occurrences = next - first;
-    const samples = Math.min(6, occurrences);
-    for (let a = 0; a + 1 < samples; a++) {
-      const pa = sorted[first + Math.round(a * (occurrences - 1) / (samples - 1))];
-      for (let b = a + 1; b < samples; b++) {
-        const pb = sorted[first + Math.round(b * (occurrences - 1) / (samples - 1))];
-        match(pixelIndex(pa), pixelIndex(pb), occurrences);
+  for (let s = 0; s < duplicateSlots.length; s++) {
+    const slot = duplicateSlots[s];
+    const occurrences = bCount[slot];
+    const samples = occurrences < 6 ? occurrences : 6;
+    if (occurrences <= 6) {
+      const pts = [];
+      for (let cur = bHead[slot]; cur !== -1; cur = bNext[cur]) pts.push(bPix[cur]);
+      for (let a = 0; a + 1 < samples; a++) {
+        const pa = pts[a];
+        for (let b = a + 1; b < samples; b++) {
+          match(pa, pts[b], occurrences);
+        }
+      }
+    } else {
+      // Collect only the up to 6 spread sample indices in a single pass along the chain.
+      const targets = new Int32Array(samples);
+      for (let k = 0; k < samples; k++) targets[k] = Math.round(k * (occurrences - 1) / (samples - 1));
+      const pts = new Int32Array(samples);
+      let rank = 0;
+      let nextTarget = 0;
+      for (let cur = bHead[slot]; cur !== -1; cur = bNext[cur]) {
+        while (nextTarget < samples && rank === targets[nextTarget]) {
+          pts[nextTarget++] = bPix[cur];
+        }
+        if (nextTarget === samples) break;
+        rank++;
+      }
+      for (let a = 0; a + 1 < samples; a++) {
+        const pa = pts[a];
+        for (let b = a + 1; b < samples; b++) {
+          match(pa, pts[b], occurrences);
+        }
       }
     }
-    first = next;
   }
   return end;
 }

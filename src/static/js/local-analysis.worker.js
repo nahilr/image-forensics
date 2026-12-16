@@ -14,6 +14,7 @@ const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, value) => {
   const v = value / 255;
   return 255 * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 });
+let sharedCanvasEngine = null;
 
 async function loadPixels(file, native = false, maxSide = Infinity) {
   const bitmap = await createImageBitmap(file, native ? {
@@ -45,19 +46,37 @@ function statistics({ data, width, height }) {
   const len = data.length;
   const pixels = len >>> 2;
 
-  for (let i = 0; i < len; i += 4) {
-    const r = data[i];
-    const g = data[i + 1];
-    const b = data[i + 2];
-    if (data[i + 3] !== 255) transparent = true;
-    hist0[r]++;
-    hist1[g]++;
-    hist2[b]++;
-    const y = (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.5) | 0;
-    hist3[y > 255 ? 255 : y]++;
-    sum0 += r; sum1 += g; sum2 += b;
-    sq0 += r * r; sq1 += g * g; sq2 += b * b;
-    pair0 += r * g; pair1 += r * b; pair2 += g * b;
+  let edgeDifference = 0, edgeSamples = 0;
+  const prevRowLuma = new Float64Array(width);
+  for (let y = 0; y < height; y++) {
+    const rowBase = y * width * 4;
+    let prevLuma = 0;
+    for (let x = 0; x < width; x++) {
+      const index = rowBase + x * 4;
+      const r = data[index];
+      const g = data[index + 1];
+      const b = data[index + 2];
+      if (data[index + 3] !== 255) transparent = true;
+      hist0[r]++;
+      hist1[g]++;
+      hist2[b]++;
+      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const yBin = (luma + 0.5) | 0;
+      hist3[yBin > 255 ? 255 : yBin]++;
+      sum0 += r; sum1 += g; sum2 += b;
+      sq0 += r * r; sq1 += g * g; sq2 += b * b;
+      pair0 += r * g; pair1 += r * b; pair2 += g * b;
+      if (x > 0) {
+        edgeDifference += Math.abs(luma - prevLuma);
+        edgeSamples++;
+      }
+      if (y > 0) {
+        edgeDifference += Math.abs(luma - prevRowLuma[x]);
+        edgeSamples++;
+      }
+      prevLuma = luma;
+      prevRowLuma[x] = luma;
+    }
   }
 
   const invPixels = 1 / pixels;
@@ -91,26 +110,6 @@ function statistics({ data, width, height }) {
     if (cumulative >= p95Rank) { p95 = i; break; }
   }
 
-  let edgeDifference = 0, edgeSamples = 0;
-  const rowStepBytes = width * 4;
-  const colStepBytes = 4;
-  for (let y = 0; y < height; y ++) {
-    const rowBase = y * width * 4;
-    for (let x = 0; x < width; x ++) {
-      const index = rowBase + x * 4;
-      const current = 0.2126 * data[index] + 0.7152 * data[index + 1] + 0.0722 * data[index + 2];
-      if (x > 0) {
-        const prev = index - colStepBytes;
-        edgeDifference += Math.abs(current - (0.2126 * data[prev] + 0.7152 * data[prev + 1] + 0.0722 * data[prev + 2]));
-        edgeSamples++;
-      }
-      if (y > 0) {
-        const up = index - rowStepBytes;
-        edgeDifference += Math.abs(current - (0.2126 * data[up] + 0.7152 * data[up + 1] + 0.0722 * data[up + 2]));
-        edgeSamples++;
-      }
-    }
-  }
   return {
     analyzed_width: width,
     analyzed_height: height,
@@ -167,8 +166,8 @@ async function ela(file, metadata = {}, renderPreview = false) {
     const sum = Math.abs(original[i] - changed[i]) + Math.abs(original[i + 1] - changed[i + 1]) + Math.abs(original[i + 2] - changed[i + 2]);
     histogram[sum]++;
     total += sum;
-    squares += sum ** 2;
-    maximum = Math.max(maximum, sum);
+    squares += sum * sum;
+    if (sum > maximum) maximum = sum;
   }
   let cumulative = 0, p95 = 0;
   const p95Rank = Math.ceil(count * 0.95);
@@ -564,11 +563,22 @@ function selectKth(arr, k, left = 0, right = arr.length - 1) {
   return arr[k];
 }
 
+const fftWindowCache = new Map();
+const FFT_TILE_LUMA = new Float64Array(FFT_N * FFT_N);
+
 function fftWindowWeights(length, windowType) {
-  if (length < 3 || windowType === "none") return new Float32Array(length).fill(1);
-  const offset = windowType === "hamming" ? 0.54 : 0.5;
-  const frequency = 2 * Math.PI / (length - 1);
-  return Float32Array.from({ length }, (_, index) => offset - (1 - offset) * Math.cos(frequency * index));
+  const key = `${windowType}:${length}`;
+  let table = fftWindowCache.get(key);
+  if (table) return table;
+  if (length < 3 || windowType === "none") {
+    table = new Float32Array(length).fill(1);
+  } else {
+    const offset = windowType === "hamming" ? 0.54 : 0.5;
+    const frequency = 2 * Math.PI / (length - 1);
+    table = Float32Array.from({ length }, (_, index) => offset - (1 - offset) * Math.cos(frequency * index));
+  }
+  fftWindowCache.set(key, table);
+  return table;
 }
 
 function fftTile(image, srcX, srcY, cropW, cropH, re, im, windowType = "hann") {
@@ -579,11 +589,15 @@ function fftTile(image, srcX, srcY, cropW, cropH, re, im, windowType = "hann") {
 
   let lumaSum = 0;
   const sampleCount = cropW * cropH;
+  const tileLuma = FFT_TILE_LUMA;
   for (let y = 0; y < cropH; y++) {
     const rowOff = ((srcY + y) * width + srcX) * 4;
+    const lRow = y * cropW;
     for (let x = 0; x < cropW; x++) {
       const idx = rowOff + x * 4;
-      lumaSum += 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      const g = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      tileLuma[lRow + x] = g;
+      lumaSum += g;
     }
   }
   const meanLuma = sampleCount ? lumaSum / sampleCount : 128;
@@ -595,16 +609,14 @@ function fftTile(image, srcX, srcY, cropW, cropH, re, im, windowType = "hann") {
   for (; y + 1 < cropH; y += 2) {
     const wy0 = wyTable[y];
     const wy1 = wyTable[y + 1];
-    const rowOff0 = ((srcY + y) * width + srcX) * 4;
-    const rowOff1 = ((srcY + y + 1) * width + srcX) * 4;
+    const lRow0 = y * cropW;
+    const lRow1 = (y + 1) * cropW;
     const r0 = y * N;
     const r1 = (y + 1) * N;
     for (let x = 0; x < cropW; x++) {
-      const i0 = rowOff0 + x * 4;
-      const i1 = rowOff1 + x * 4;
       const wx = wxTable[x];
-      re[r0 + x] = (0.299 * data[i0] + 0.587 * data[i0 + 1] + 0.114 * data[i0 + 2] - meanLuma) * wx * wy0;
-      im[r0 + x] = (0.299 * data[i1] + 0.587 * data[i1 + 1] + 0.114 * data[i1 + 2] - meanLuma) * wx * wy1;
+      re[r0 + x] = (tileLuma[lRow0 + x] - meanLuma) * wx * wy0;
+      im[r0 + x] = (tileLuma[lRow1 + x] - meanLuma) * wx * wy1;
     }
     fft1dContiguous(re, im, r0);
     re[r1] = im[r0];
@@ -627,11 +639,10 @@ function fftTile(image, srcX, srcY, cropW, cropH, re, im, windowType = "hann") {
   }
   if (y < cropH) {
     const wy = wyTable[y];
-    const rowOff = ((srcY + y) * width + srcX) * 4;
+    const lRow = y * cropW;
     const r0 = y * N;
     for (let x = 0; x < cropW; x++) {
-      const idx = rowOff + x * 4;
-      re[r0 + x] = (0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2] - meanLuma) * wxTable[x] * wy;
+      re[r0 + x] = (tileLuma[lRow + x] - meanLuma) * wxTable[x] * wy;
     }
     fft1dContiguous(re, im, r0);
   }
@@ -798,7 +809,10 @@ async function generate2DFftSpectrum(image, includeViews = false, windowType = "
       const x = Math.min(col * N, width - cropW);
       const y = Math.min(row * N, height - cropH);
       fftTile(image, x, y, cropW, cropH, re, im, windowType);
-      for (let i = 0; i < power.length; i++) power[i] += re[i] ** 2 + im[i] ** 2;
+      for (let i = 0; i < power.length; i++) {
+        const rv = re[i], iv = im[i];
+        power[i] += rv * rv + iv * iv;
+      }
       if (includeViews && (!selectedStage || selectedStage === "fft" || selectedStage === "local") &&
           sampleRows.has(row) && sampleColumns.has(col)) {
         samples.push({ x, y, power: sampleLocalPower(re, im) });
@@ -1215,10 +1229,9 @@ function generatePcaNoise(image, options = {}, cachedStats = null) {
     px[o + 2] = c2;
     px[o + 3] = srcAlpha[o + 3];
   }
-  let engine;
-  if (equalize || invert) engine = new ForensicCanvasEngine();
-  if (equalize) engine.equalizeRGB(imgData);
-  if (invert) engine.invertColors(imgData);
+  if (equalize || invert) sharedCanvasEngine ??= new ForensicCanvasEngine();
+  if (equalize) sharedCanvasEngine.equalizeRGB(imgData);
+  if (invert) sharedCanvasEngine.invertColors(imgData);
   if (options.opacity < 100) {
     blendPixels(imgData, { data: options.originalData ?? image.data }, options.opacity / 100);
   }
@@ -1264,22 +1277,34 @@ function strongestPhase(sums, counts, period) {
 function blockGridPhases(gray, width, x0, y0, x1, y1, period) {
   bagSumsX.fill(0); bagCountsX.fill(0);
   bagSumsY.fill(0); bagCountsY.fill(0);
-  for (let y = y0; y < y1; y++) {
-    const row = y * width;
-    const py = y % period;
-    const hasY = y > y0;
-    for (let x = x0; x < x1; x++) {
-      const index = row + x;
-      const g = gray[index];
-      if (x > x0) {
-        const px = x % period;
-        bagSumsX[px] += Math.abs(g - gray[index - 1]);
-        bagCountsX[px]++;
+  const pMask = period - 1;
+  const cols = x1 - x0;
+  const rows = y1 - y0;
+  if (cols > 1) {
+    const xCount = cols - 1;
+    for (let y = y0; y < y1; y++) {
+      const row = y * width;
+      let prev = gray[row + x0];
+      for (let x = x0 + 1; x < x1; x++) {
+        const g = gray[row + x];
+        bagSumsX[x & pMask] += g >= prev ? g - prev : prev - g;
+        bagCountsX[x & pMask]++;
+        prev = g;
       }
-      if (hasY) {
-        bagSumsY[py] += Math.abs(g - gray[index - width]);
-        bagCountsY[py]++;
+    }
+  }
+  if (rows > 1) {
+    for (let y = y0 + 1; y < y1; y++) {
+      const row = y * width;
+      const prevRow = row - width;
+      let rowSum = 0;
+      for (let x = x0; x < x1; x++) {
+        const d = gray[row + x] - gray[prevRow + x];
+        rowSum += d >= 0 ? d : -d;
       }
+      const py = y & pMask;
+      bagSumsY[py] += rowSum;
+      bagCountsY[py] += cols;
     }
   }
   return [strongestPhase(bagSumsX, bagCountsX, period), strongestPhase(bagSumsY, bagCountsY, period)];
@@ -1724,23 +1749,37 @@ async function generateSpatialCopyMove(image, options) {
 
     const sBase = sy * width + sx;
     const tBase = ty * width + tx;
-    let bias = 0;
-    if (!exact) {
+    let distance = 0;
+    if (exact) {
+      const cornerOff = (size - 1) * width + size - 1;
+      const midOff = (size >> 1) * width + (size >> 1);
+      if (grayInt[sBase] !== grayInt[tBase]
+          || grayInt[sBase + cornerOff] !== grayInt[tBase + cornerOff]
+          || grayInt[sBase + midOff] !== grayInt[tBase + midOff]) {
+        return;
+      }
+      for (let y = 0; y < size; y++) {
+        const rowOff = y * width;
+        const sr = sBase + rowOff, tr = tBase + rowOff;
+        for (let x = 0; x < size; x++) {
+          if (grayInt[sr + x] !== grayInt[tr + x]) return;
+          distance += Math.abs(gray[sr + x] - gray[tr + x]);
+        }
+      }
+    } else {
+      let bias = 0;
       for (let y = 0; y < size; y++) {
         const rowOff = y * width;
         const sr = sBase + rowOff, tr = tBase + rowOff;
         for (let x = 0; x < size; x++) bias += gray[sr + x] - gray[tr + x];
       }
       bias *= invBlock;
-    }
-
-    let distance = 0;
-    for (let y = 0; y < size; y++) {
-      const rowOff = y * width;
-      const sr = sBase + rowOff, tr = tBase + rowOff;
-      for (let x = 0; x < size; x++) {
-        if (exact && grayInt[sr + x] !== grayInt[tr + x]) return;
-        distance += Math.abs(gray[sr + x] - gray[tr + x] - bias);
+      for (let y = 0; y < size; y++) {
+        const rowOff = y * width;
+        const sr = sBase + rowOff, tr = tBase + rowOff;
+        for (let x = 0; x < size; x++) {
+          distance += Math.abs(gray[sr + x] - gray[tr + x] - bias);
+        }
       }
     }
 

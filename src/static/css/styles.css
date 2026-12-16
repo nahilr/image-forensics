@@ -1787,6 +1787,8 @@ body.no-target #workspace-empty-state:not(.hidden) { display: flex; }
 
 .magnifier-lens {
   position: absolute;
+  top: 0;
+  left: 0;
   pointer-events: none;
   border: 1.5px solid #ffffff;
   border-radius: 50%;
@@ -1795,6 +1797,8 @@ body.no-target #workspace-empty-state:not(.hidden) { display: flex; }
   display: none;
   background: var(--checkerboard);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.85);
+  will-change: transform;
+  contain: layout style;
 }
 .magnifier-lens.active { display: block; }
 .magnifier-lens canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
@@ -2256,8 +2260,13 @@ input[type="range"]:not(.slider-range):disabled {
 .inspection-port:is(.can-pan,.with-lens) .inspection-frame * { cursor: inherit; }
 .original-loaded .inspection-frame :is(canvas,.evidence-card-img) { clip-path: inset(0 0 0 var(--analysis-cut)); }
 .inspection-original { position: absolute; inset: 0; pointer-events: none; }
+.inspection-port {
+  contain: layout style;
+}
 .inspection-divider {
   position: absolute;
+  top: 0;
+  left: 0;
   z-index: 1;
   transform: translateX(-50%);
   width: 32px;
@@ -2280,12 +2289,16 @@ input[type="range"]:not(.slider-range):disabled {
 .inspection-handle:focus-visible { outline: 3px solid var(--accent-primary); }
 .inspection-lens {
   position: absolute;
+  top: 0;
+  left: 0;
   pointer-events: none;
   z-index: 2;
   border-radius: 50%;
   border: 2px solid white;
   box-shadow: 0 3px 16px #0009;
   background: var(--checkerboard);
+  will-change: transform;
+  contain: layout style;
 }
 @media (max-width: 720px) {
   .inspection-actions { gap: 6px; }
@@ -2508,6 +2521,12 @@ input[type="range"]:not(.slider-range):disabled {
   flex-direction: column;
   gap: 10px;
   scroll-margin-top: 12px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+#metadata-sources > * {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
 }
 .evidence-group-heading {
   display: flex;
@@ -2735,6 +2754,7 @@ input[type="range"]:not(.slider-range):disabled {
   overflow-wrap: anywhere;
   max-height: 540px;
   overflow-y: auto;
+  contain: content;
 }
 
 /* ==========================================================================

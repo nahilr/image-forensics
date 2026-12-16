@@ -37,6 +37,10 @@ export function blendPixels(output, original, opacity) {
   if (opacity >= 1) return;
   const out = output.data;
   const src = original.data;
+  if (opacity <= 0) {
+    out.set(src);
+    return;
+  }
   const inv = 1 - opacity;
   const len = out.length;
   for (let i = 0; i < len; i += 4) {
@@ -57,6 +61,8 @@ export function hasTransparency({ data }) {
   return false;
 }
 
+const IDENTITY_LUT = Uint8ClampedArray.from({ length: 256 }, (_, i) => i);
+
 function buildEqLookup(histogram, visiblePixels) {
   let first = 0;
   for (let i = 0; i < 256; i++) {
@@ -71,6 +77,34 @@ function buildEqLookup(histogram, visiblePixels) {
     lookup[i] = (cumulative - first) * scale;
   }
   return lookup;
+}
+
+function median5(p0, p1, p2, p3, p4) {
+  let t;
+  if (p0 > p1) { t = p0; p0 = p1; p1 = t; }
+  if (p2 > p3) { t = p2; p2 = p3; p3 = t; }
+  if (p0 > p2) { t = p0; p0 = p2; p2 = t; t = p1; p1 = p3; p3 = t; }
+  if (p1 > p4) { t = p1; p1 = p4; p4 = t; }
+  if (p1 > p2) return p1 < p3 ? p1 : p3;
+  return p2 < p4 ? p2 : p4;
+}
+
+function median7(p0, p1, p2, p3, p4, p5, p6) {
+  let t;
+  if (p0 > p5) { t = p0; p0 = p5; p5 = t; }
+  if (p0 > p3) { t = p0; p0 = p3; p3 = t; }
+  if (p1 > p6) { t = p1; p1 = p6; p6 = t; }
+  if (p2 > p4) { t = p2; p2 = p4; p4 = t; }
+  if (p0 > p1) { t = p0; p0 = p1; p1 = t; }
+  if (p3 > p5) { t = p3; p3 = p5; p5 = t; }
+  if (p2 > p6) { t = p2; p2 = p6; p6 = t; }
+  if (p2 > p3) { t = p2; p2 = p3; p3 = t; }
+  if (p3 > p6) { t = p3; p3 = p6; p6 = t; }
+  if (p4 > p5) { t = p4; p4 = p5; p5 = t; }
+  if (p1 > p4) { t = p1; p1 = p4; p4 = t; }
+  if (p1 > p3) { t = p1; p1 = p3; p3 = t; }
+  if (p3 > p4) { t = p3; p3 = p4; p4 = t; }
+  return p3;
 }
 
 // Center the first sweep on the brighter tones actually present in this image.
@@ -142,10 +176,23 @@ export class ForensicCanvasEngine {
   constructor() {
     this._lapBuf = null;
     this._noiseHoriz = null;
+    this._elaStoredCanvas = null;
+    this._elaDecodeCanvas = null;
+    this._elaDecodeCtx = null;
+    this._ghostLut = new Float32Array(766 * 3);
+  }
+
+  _hasAlpha(source) {
+    const { data } = source;
+    if (source._hasAlphaData === data) return source._hasAlphaFlag;
+    const flag = hasTransparency(source);
+    source._hasAlphaData = data;
+    source._hasAlphaFlag = flag;
+    return flag;
   }
 
   _getLuma(source) {
-    const { data, width, height } = source;
+    const { data } = source;
     const count = data.length >>> 2;
     if (source._luma && source._lumaData === data && source._luma.length === count) {
       return source._luma;
@@ -165,6 +212,7 @@ export class ForensicCanvasEngine {
     const h2 = new Uint32Array(256);
     let visiblePixels = 0;
     const len = data.length;
+    const totalPixels = len >>> 2;
     for (let i = 0; i < len; i += 4) {
       if (!data[i + 3]) continue;
       h0[data[i]]++;
@@ -178,11 +226,22 @@ export class ForensicCanvasEngine {
     const l2 = buildEqLookup(h2, visiblePixels);
     if (!l0 && !l1 && !l2) return;
 
+    const rMap = l0 || IDENTITY_LUT;
+    const gMap = l1 || IDENTITY_LUT;
+    const bMap = l2 || IDENTITY_LUT;
+    if (visiblePixels === totalPixels) {
+      for (let i = 0; i < len; i += 4) {
+        data[i] = rMap[data[i]];
+        data[i + 1] = gMap[data[i + 1]];
+        data[i + 2] = bMap[data[i + 2]];
+      }
+      return;
+    }
     for (let i = 0; i < len; i += 4) {
       if (!data[i + 3]) continue;
-      if (l0) data[i] = l0[data[i]];
-      if (l1) data[i + 1] = l1[data[i + 1]];
-      if (l2) data[i + 2] = l2[data[i + 2]];
+      data[i] = rMap[data[i]];
+      data[i + 1] = gMap[data[i + 1]];
+      data[i + 2] = bMap[data[i + 2]];
     }
   }
 
@@ -313,14 +372,26 @@ export class ForensicCanvasEngine {
 
   processLevelSweep(sourceObj, { data: output }, position, width, channels = "luma") {
     const source = sourceObj.data;
-    const luma = channels === "luma" ? this._getLuma(sourceObj) : null;
     const lower = position * (255 - width);
     const gain = 255 / width;
     const len = source.length;
-    for (let p = 0, index = 0; index < len; p++, index += 4) {
-      output[index] = ((luma?.[p] ?? source[index]) - lower) * gain;
-      output[index + 1] = ((luma?.[p] ?? source[index + 1]) - lower) * gain;
-      output[index + 2] = ((luma?.[p] ?? source[index + 2]) - lower) * gain;
+    if (channels === "luma") {
+      const luma = this._getLuma(sourceObj);
+      for (let p = 0, index = 0; index < len; p++, index += 4) {
+        const v = (luma[p] - lower) * gain;
+        output[index] = v;
+        output[index + 1] = v;
+        output[index + 2] = v;
+        output[index + 3] = source[index + 3];
+      }
+      return;
+    }
+    const lut = new Uint8ClampedArray(256);
+    for (let v = 0; v < 256; v++) lut[v] = (v - lower) * gain;
+    for (let index = 0; index < len; index += 4) {
+      output[index] = lut[source[index]];
+      output[index + 1] = lut[source[index + 1]];
+      output[index + 2] = lut[source[index + 2]];
       output[index + 3] = source[index + 3];
     }
   }
@@ -330,6 +401,57 @@ export class ForensicCanvasEngine {
     const { data: source, width, height } = sourceObj;
     const luma = this._getLuma(sourceObj);
     const inv255Gain = gain / 255;
+    const hasAlpha = this._hasAlpha(sourceObj);
+
+    if (!hasAlpha && width > 2 && height > 2) {
+      for (let y = 1; y < height - 1; y++) {
+        const row = y * width;
+        if (normalize) {
+          for (let x = 1; x < width - 1; x++) {
+            const p = row + x;
+            const dx = (luma[p + 1] - luma[p - 1]) * inv255Gain;
+            const dy = (luma[p + width] - luma[p - width]) * inv255Gain;
+            const invNormal = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+            const index = p * 4;
+            output[index] = 128 - 127 * dx * invNormal;
+            output[index + 1] = 128 - 127 * dy * invNormal;
+            output[index + 2] = 128 + 127 * invNormal;
+            output[index + 3] = source[index + 3];
+          }
+        } else {
+          for (let x = 1; x < width - 1; x++) {
+            const p = row + x;
+            const dx = (luma[p + 1] - luma[p - 1]) * inv255Gain;
+            const dy = (luma[p + width] - luma[p - width]) * inv255Gain;
+            const index = p * 4;
+            output[index] = 128 - 127 * dx;
+            output[index + 1] = 128 - 127 * dy;
+            output[index + 2] = 128;
+            output[index + 3] = source[index + 3];
+          }
+        }
+      }
+      // Borders only
+      for (let y = 0; y < height; y++) {
+        const xStep = y === 0 || y === height - 1 ? 1 : width - 1;
+        const row = y * width;
+        const aboveRow = y > 0 ? row - width : row;
+        const belowRow = y + 1 < height ? row + width : row;
+        for (let x = 0; x < width; x += xStep) {
+          const p = row + x;
+          const dx = (luma[x + 1 < width ? p + 1 : p] - luma[x > 0 ? p - 1 : p]) * inv255Gain;
+          const dy = (luma[belowRow + x] - luma[aboveRow + x]) * inv255Gain;
+          const invNormal = normalize ? 1 / Math.sqrt(dx * dx + dy * dy + 1) : 1;
+          const index = p * 4;
+          output[index] = 128 - 127 * dx * invNormal;
+          output[index + 1] = 128 - 127 * dy * invNormal;
+          output[index + 2] = normalize ? 128 + 127 * invNormal : 128;
+          output[index + 3] = source[index + 3];
+        }
+      }
+      if (equalize) this.equalizeRGB(destination);
+      return;
+    }
 
     for (let y = 0; y < height; y++) {
       const row = y * width;
@@ -359,13 +481,112 @@ export class ForensicCanvasEngine {
     if (equalize) this.equalizeRGB(destination);
   }
 
-  _wideMedianResidual({ data: source, width, height }, { data: output }, kernel, amplitude) {
+  _wideMedianResidual(sourceObj, { data: output }, kernel, amplitude) {
+    const { data: source, width, height } = sourceObj;
     if (!this._noiseHoriz || this._noiseHoriz.length < source.length) {
       this._noiseHoriz = new Uint8ClampedArray(source.length);
     }
     const horizontal = this._noiseHoriz;
-    const samples = new Uint8Array(kernel);
     const radius = kernel >> 1;
+    const stride = width * 4;
+    const hasAlpha = this._hasAlpha(sourceObj);
+
+    if (!hasAlpha && (kernel === 5 || kernel === 7)) {
+      const maxX = width - 1;
+      const maxY = height - 1;
+      if (kernel === 5) {
+        // Horizontal pass
+        for (let y = 0; y < height; y++) {
+          const row = y * stride;
+          for (let x = 0; x < width; x++) {
+            const index = row + x * 4;
+            horizontal[index + 3] = 255;
+            const i0 = row + (x < 2 ? 0 : x - 2) * 4;
+            const i1 = row + (x < 1 ? 0 : x - 1) * 4;
+            const i3 = row + (x + 1 > maxX ? maxX : x + 1) * 4;
+            const i4 = row + (x + 2 > maxX ? maxX : x + 2) * 4;
+            horizontal[index] = median5(source[i0], source[i1], source[index], source[i3], source[i4]);
+            horizontal[index + 1] = median5(source[i0 + 1], source[i1 + 1], source[index + 1], source[i3 + 1], source[i4 + 1]);
+            horizontal[index + 2] = median5(source[i0 + 2], source[i1 + 2], source[index + 2], source[i3 + 2], source[i4 + 2]);
+          }
+        }
+        // Vertical pass
+        const s2 = stride * 2;
+        for (let y = 0; y < height; y++) {
+          const row = y * stride;
+          const off0 = (y >= 2 ? y - 2 : 0) * stride;
+          const off1 = (y >= 1 ? y - 1 : 0) * stride;
+          const off3 = (y + 1 <= maxY ? y + 1 : maxY) * stride;
+          const off4 = (y + 2 <= maxY ? y + 2 : maxY) * stride;
+          if (y >= 2 && y + 2 <= maxY) {
+            for (let x = 0, index = row; x < width; x++, index += 4) {
+              output[index] = Math.abs(source[index] - median5(horizontal[index - s2], horizontal[index - stride], horizontal[index], horizontal[index + stride], horizontal[index + s2])) * amplitude;
+              output[index + 1] = Math.abs(source[index + 1] - median5(horizontal[index - s2 + 1], horizontal[index - stride + 1], horizontal[index + 1], horizontal[index + stride + 1], horizontal[index + s2 + 1])) * amplitude;
+              output[index + 2] = Math.abs(source[index + 2] - median5(horizontal[index - s2 + 2], horizontal[index - stride + 2], horizontal[index + 2], horizontal[index + stride + 2], horizontal[index + s2 + 2])) * amplitude;
+              output[index + 3] = 255;
+            }
+          } else {
+            for (let x = 0; x < width; x++) {
+              const xOff = x * 4;
+              const index = row + xOff;
+              output[index] = Math.abs(source[index] - median5(horizontal[off0 + xOff], horizontal[off1 + xOff], horizontal[index], horizontal[off3 + xOff], horizontal[off4 + xOff])) * amplitude;
+              output[index + 1] = Math.abs(source[index + 1] - median5(horizontal[off0 + xOff + 1], horizontal[off1 + xOff + 1], horizontal[index + 1], horizontal[off3 + xOff + 1], horizontal[off4 + xOff + 1])) * amplitude;
+              output[index + 2] = Math.abs(source[index + 2] - median5(horizontal[off0 + xOff + 2], horizontal[off1 + xOff + 2], horizontal[index + 2], horizontal[off3 + xOff + 2], horizontal[off4 + xOff + 2])) * amplitude;
+              output[index + 3] = 255;
+            }
+          }
+        }
+        return;
+      }
+      // kernel === 7
+      for (let y = 0; y < height; y++) {
+        const row = y * stride;
+        for (let x = 0; x < width; x++) {
+          const index = row + x * 4;
+          horizontal[index + 3] = 255;
+          const i0 = row + (x < 3 ? 0 : x - 3) * 4;
+          const i1 = row + (x < 2 ? 0 : x - 2) * 4;
+          const i2 = row + (x < 1 ? 0 : x - 1) * 4;
+          const i4 = row + (x + 1 > maxX ? maxX : x + 1) * 4;
+          const i5 = row + (x + 2 > maxX ? maxX : x + 2) * 4;
+          const i6 = row + (x + 3 > maxX ? maxX : x + 3) * 4;
+          horizontal[index] = median7(source[i0], source[i1], source[i2], source[index], source[i4], source[i5], source[i6]);
+          horizontal[index + 1] = median7(source[i0 + 1], source[i1 + 1], source[i2 + 1], source[index + 1], source[i4 + 1], source[i5 + 1], source[i6 + 1]);
+          horizontal[index + 2] = median7(source[i0 + 2], source[i1 + 2], source[i2 + 2], source[index + 2], source[i4 + 2], source[i5 + 2], source[i6 + 2]);
+        }
+      }
+      const s2 = stride * 2;
+      const s3 = stride * 3;
+      for (let y = 0; y < height; y++) {
+        const row = y * stride;
+        const off0 = (y >= 3 ? y - 3 : 0) * stride;
+        const off1 = (y >= 2 ? y - 2 : 0) * stride;
+        const off2 = (y >= 1 ? y - 1 : 0) * stride;
+        const off4 = (y + 1 <= maxY ? y + 1 : maxY) * stride;
+        const off5 = (y + 2 <= maxY ? y + 2 : maxY) * stride;
+        const off6 = (y + 3 <= maxY ? y + 3 : maxY) * stride;
+        if (y >= 3 && y + 3 <= maxY) {
+          for (let x = 0, index = row; x < width; x++, index += 4) {
+            output[index] = Math.abs(source[index] - median7(horizontal[index - s3], horizontal[index - s2], horizontal[index - stride], horizontal[index], horizontal[index + stride], horizontal[index + s2], horizontal[index + s3])) * amplitude;
+            output[index + 1] = Math.abs(source[index + 1] - median7(horizontal[index - s3 + 1], horizontal[index - s2 + 1], horizontal[index - stride + 1], horizontal[index + 1], horizontal[index + stride + 1], horizontal[index + s2 + 1], horizontal[index + s3 + 1])) * amplitude;
+            output[index + 2] = Math.abs(source[index + 2] - median7(horizontal[index - s3 + 2], horizontal[index - s2 + 2], horizontal[index - stride + 2], horizontal[index + 2], horizontal[index + stride + 2], horizontal[index + s2 + 2], horizontal[index + s3 + 2])) * amplitude;
+            output[index + 3] = 255;
+          }
+        } else {
+          for (let x = 0; x < width; x++) {
+            const xOff = x * 4;
+            const index = row + xOff;
+            output[index] = Math.abs(source[index] - median7(horizontal[off0 + xOff], horizontal[off1 + xOff], horizontal[off2 + xOff], horizontal[index], horizontal[off4 + xOff], horizontal[off5 + xOff], horizontal[off6 + xOff])) * amplitude;
+            output[index + 1] = Math.abs(source[index + 1] - median7(horizontal[off0 + xOff + 1], horizontal[off1 + xOff + 1], horizontal[off2 + xOff + 1], horizontal[index + 1], horizontal[off4 + xOff + 1], horizontal[off5 + xOff + 1], horizontal[off6 + xOff + 1])) * amplitude;
+            output[index + 2] = Math.abs(source[index + 2] - median7(horizontal[off0 + xOff + 2], horizontal[off1 + xOff + 2], horizontal[off2 + xOff + 2], horizontal[index + 2], horizontal[off4 + xOff + 2], horizontal[off5 + xOff + 2], horizontal[off6 + xOff + 2])) * amplitude;
+            output[index + 3] = 255;
+          }
+        }
+      }
+      return;
+    }
+
+    const samples = new Uint8Array(kernel);
     for (const vertical of [false, true]) {
       const input = vertical ? horizontal : source;
       const target = vertical ? output : horizontal;
@@ -381,8 +602,11 @@ export class ForensicCanvasEngine {
               const position = (sy * width + sx) * 4;
               samples[sample] = input[(source[position + 3] ? position : index) + channel];
             }
-            samples.sort();
-            const median = samples[radius];
+            const median = kernel === 5
+              ? median5(samples[0], samples[1], samples[2], samples[3], samples[4])
+              : kernel === 7
+                ? median7(samples[0], samples[1], samples[2], samples[3], samples[4], samples[5], samples[6])
+                : (samples.sort(), samples[radius]);
             target[index + channel] = vertical ? Math.abs(source[index + channel] - median) * amplitude : median;
           }
         }
@@ -406,13 +630,13 @@ export class ForensicCanvasEngine {
               if (!data[index + 3]) continue;
               const value = pixelLuma(data[index], data[index + 1], data[index + 2]);
               sum += value;
-              squares += value ** 2;
+              squares += value * value;
               count++;
             }
           }
           if (!count) continue;
           const mean = sum / count;
-          const variance = Math.max(0, squares / count - mean ** 2);
+          const variance = Math.max(0, squares / count - mean * mean);
           onRegion?.({ x: left, y: top, width: right - left, height: bottom - top, value: variance });
           const spread = Math.sqrt(variance) * amplitude;
           for (let y = top; y < bottom; y++) {
@@ -441,74 +665,214 @@ export class ForensicCanvasEngine {
         this._noiseHoriz = new Uint8ClampedArray(len);
       }
       const horizontal = this._noiseHoriz;
+      const hasAlpha = this._hasAlpha(image);
 
-      for (let y = 0; y < height; y++) {
-        const row = y * stride;
-        for (let x = 0; x < width; x++) {
-          const index = row + x * 4;
-          if (!source[index + 3]) continue;
-          const left = x > 0 && source[index - 1] ? index - 4 : index;
-          const right = x + 1 < width && source[index + 7] ? index + 4 : index;
+      if (!hasAlpha && width > 2 && height > 2) {
+        for (let y = 0; y < height; y++) {
+          const row = y * stride;
+          // Left border x = 0
+          for (let c = 0; c < 3; c++) {
+            const a = source[row + c], b = source[row + 4 + c];
+            horizontal[row + c] = a; // median(a, a, b) is always a!
+          }
+          // Interior 1 <= x < width - 1
+          const rowEnd = row + (width - 1) * 4;
+          for (let index = row + 4; index < rowEnd; index += 4) {
+            let a = source[index - 4], b = source[index], c = source[index + 4];
+            let mn = a < b ? a : b, mx = a > b ? a : b;
+            horizontal[index] = c < mn ? mn : c > mx ? mx : c;
 
-          let a = source[left], b = source[index], c = source[right];
-          horizontal[index] = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+            a = source[index - 3]; b = source[index + 1]; c = source[index + 5];
+            mn = a < b ? a : b; mx = a > b ? a : b;
+            horizontal[index + 1] = c < mn ? mn : c > mx ? mx : c;
 
-          a = source[left + 1]; b = source[index + 1]; c = source[right + 1];
-          horizontal[index + 1] = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
-
-          a = source[left + 2]; b = source[index + 2]; c = source[right + 2];
-          horizontal[index + 2] = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+            a = source[index - 2]; b = source[index + 2]; c = source[index + 6];
+            mn = a < b ? a : b; mx = a > b ? a : b;
+            horizontal[index + 2] = c < mn ? mn : c > mx ? mx : c;
+          }
+          // Right border x = width - 1
+          for (let c = 0; c < 3; c++) {
+            horizontal[rowEnd + c] = source[rowEnd + c]; // median(left, cur, cur) === cur!
+          }
         }
-      }
 
-      for (let y = 0; y < height; y++) {
-        const row = y * stride;
-        const hasAbove = y > 0;
-        const hasBelow = y + 1 < height;
-        for (let x = 0; x < width; x++) {
-          const index = row + x * 4;
-          const alpha = source[index + 3];
-          output[index + 3] = alpha;
-          if (!alpha) continue;
-          const above = hasAbove && source[index - stride + 3] ? index - stride : index;
-          const below = hasBelow && source[index + stride + 3] ? index + stride : index;
+        // Top row y = 0 & bottom row y = height - 1: median(cur, cur, neighbor) === cur!
+        for (let index = 0; index < stride; index += 4) {
+          output[index] = Math.abs(source[index] - horizontal[index]) * amplitude;
+          output[index + 1] = Math.abs(source[index + 1] - horizontal[index + 1]) * amplitude;
+          output[index + 2] = Math.abs(source[index + 2] - horizontal[index + 2]) * amplitude;
+          output[index + 3] = 255;
+        }
+        const lastRow = (height - 1) * stride;
+        for (let y = 1; y < height - 1; y++) {
+          const row = y * stride;
+          const rowEnd = row + stride;
+          for (let index = row; index < rowEnd; index += 4) {
+            let a = horizontal[index - stride], b = horizontal[index], c = horizontal[index + stride];
+            let mn = a < b ? a : b, mx = a > b ? a : b;
+            let smooth = c < mn ? mn : c > mx ? mx : c;
+            output[index] = Math.abs(source[index] - smooth) * amplitude;
 
-          let a = horizontal[above], b = horizontal[index], c = horizontal[below];
-          let smooth = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
-          output[index] = Math.abs(source[index] - smooth) * amplitude;
+            a = horizontal[index - stride + 1]; b = horizontal[index + 1]; c = horizontal[index + stride + 1];
+            mn = a < b ? a : b; mx = a > b ? a : b;
+            smooth = c < mn ? mn : c > mx ? mx : c;
+            output[index + 1] = Math.abs(source[index + 1] - smooth) * amplitude;
 
-          a = horizontal[above + 1]; b = horizontal[index + 1]; c = horizontal[below + 1];
-          smooth = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
-          output[index + 1] = Math.abs(source[index + 1] - smooth) * amplitude;
+            a = horizontal[index - stride + 2]; b = horizontal[index + 2]; c = horizontal[index + stride + 2];
+            mn = a < b ? a : b; mx = a > b ? a : b;
+            smooth = c < mn ? mn : c > mx ? mx : c;
+            output[index + 2] = Math.abs(source[index + 2] - smooth) * amplitude;
+            output[index + 3] = 255;
+          }
+        }
+        for (let index = lastRow; index < len; index += 4) {
+          output[index] = Math.abs(source[index] - horizontal[index]) * amplitude;
+          output[index + 1] = Math.abs(source[index + 1] - horizontal[index + 1]) * amplitude;
+          output[index + 2] = Math.abs(source[index + 2] - horizontal[index + 2]) * amplitude;
+          output[index + 3] = 255;
+        }
+      } else {
+        for (let y = 0; y < height; y++) {
+          const row = y * stride;
+          for (let x = 0; x < width; x++) {
+            const index = row + x * 4;
+            if (!source[index + 3]) continue;
+            const left = x > 0 && source[index - 1] ? index - 4 : index;
+            const right = x + 1 < width && source[index + 7] ? index + 4 : index;
 
-          a = horizontal[above + 2]; b = horizontal[index + 2]; c = horizontal[below + 2];
-          smooth = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
-          output[index + 2] = Math.abs(source[index + 2] - smooth) * amplitude;
+            let a = source[left], b = source[index], c = source[right];
+            horizontal[index] = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+
+            a = source[left + 1]; b = source[index + 1]; c = source[right + 1];
+            horizontal[index + 1] = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+
+            a = source[left + 2]; b = source[index + 2]; c = source[right + 2];
+            horizontal[index + 2] = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+          }
+        }
+
+        for (let y = 0; y < height; y++) {
+          const row = y * stride;
+          const hasAbove = y > 0;
+          const hasBelow = y + 1 < height;
+          for (let x = 0; x < width; x++) {
+            const index = row + x * 4;
+            const alpha = source[index + 3];
+            output[index + 3] = alpha;
+            if (!alpha) continue;
+            const above = hasAbove && source[index - stride + 3] ? index - stride : index;
+            const below = hasBelow && source[index + stride + 3] ? index + stride : index;
+
+            let a = horizontal[above], b = horizontal[index], c = horizontal[below];
+            let smooth = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+            output[index] = Math.abs(source[index] - smooth) * amplitude;
+
+            a = horizontal[above + 1]; b = horizontal[index + 1]; c = horizontal[below + 1];
+            smooth = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+            output[index + 1] = Math.abs(source[index + 1] - smooth) * amplitude;
+
+            a = horizontal[above + 2]; b = horizontal[index + 2]; c = horizontal[below + 2];
+            smooth = a > b ? (b > c ? b : a > c ? c : a) : (a > c ? a : b > c ? c : b);
+            output[index + 2] = Math.abs(source[index + 2] - smooth) * amplitude;
+          }
         }
       }
     } else if (mode === "laplacian") {
-      for (let y = 0; y < height; y++) {
-        const row = y * stride;
-        const aboveOff = y > 0 ? -stride : 0;
-        const belowOff = y + 1 < height ? stride : 0;
-        for (let x = 0; x < width; x++) {
-          const index = row + x * 4;
-          const alpha = source[index + 3];
-          output[index + 3] = alpha;
-          if (!alpha) continue;
-          const left = x > 0 && source[index - 1] ? index - 4 : index;
-          const right = x + 1 < width && source[index + 7] ? index + 4 : index;
-          const above = source[index + aboveOff + 3] ? index + aboveOff : index;
-          const below = source[index + belowOff + 3] ? index + belowOff : index;
-          const factor = amplitude * 0.5;
-          output[index] = Math.abs(4 * source[index] - (source[left] + source[right] + source[above] + source[below])) * factor;
-          output[index + 1] = Math.abs(4 * source[index + 1] - (source[left + 1] + source[right + 1] + source[above + 1] + source[below + 1])) * factor;
-          output[index + 2] = Math.abs(4 * source[index + 2] - (source[left + 2] + source[right + 2] + source[above + 2] + source[below + 2])) * factor;
+      const hasAlpha = this._hasAlpha(image);
+      const factor = amplitude * 0.5;
+      if (!hasAlpha && width > 2 && height > 2) {
+        for (let y = 1; y < height - 1; y++) {
+          const row = y * stride;
+          const rowEnd = row + (width - 1) * 4;
+          for (let index = row + 4; index < rowEnd; index += 4) {
+            output[index] = Math.abs(4 * source[index] - (source[index - 4] + source[index + 4] + source[index - stride] + source[index + stride])) * factor;
+            output[index + 1] = Math.abs(4 * source[index + 1] - (source[index - 3] + source[index + 5] + source[index - stride + 1] + source[index + stride + 1])) * factor;
+            output[index + 2] = Math.abs(4 * source[index + 2] - (source[index - 2] + source[index + 6] + source[index - stride + 2] + source[index + stride + 2])) * factor;
+            output[index + 3] = 255;
+          }
+        }
+        for (let y = 0; y < height; y++) {
+          const xStep = y === 0 || y === height - 1 ? 1 : width - 1;
+          const row = y * stride;
+          const aboveOff = y > 0 ? -stride : 0;
+          const belowOff = y + 1 < height ? stride : 0;
+          for (let x = 0; x < width; x += xStep) {
+            const index = row + x * 4;
+            const left = x > 0 ? index - 4 : index;
+            const right = x + 1 < width ? index + 4 : index;
+            const above = index + aboveOff;
+            const below = index + belowOff;
+            output[index] = Math.abs(4 * source[index] - (source[left] + source[right] + source[above] + source[below])) * factor;
+            output[index + 1] = Math.abs(4 * source[index + 1] - (source[left + 1] + source[right + 1] + source[above + 1] + source[below + 1])) * factor;
+            output[index + 2] = Math.abs(4 * source[index + 2] - (source[left + 2] + source[right + 2] + source[above + 2] + source[below + 2])) * factor;
+            output[index + 3] = 255;
+          }
+        }
+      } else {
+        for (let y = 0; y < height; y++) {
+          const row = y * stride;
+          const aboveOff = y > 0 ? -stride : 0;
+          const belowOff = y + 1 < height ? stride : 0;
+          for (let x = 0; x < width; x++) {
+            const index = row + x * 4;
+            const alpha = source[index + 3];
+            output[index + 3] = alpha;
+            if (!alpha) continue;
+            const left = x > 0 && source[index - 1] ? index - 4 : index;
+            const right = x + 1 < width && source[index + 7] ? index + 4 : index;
+            const above = source[index + aboveOff + 3] ? index + aboveOff : index;
+            const below = source[index + belowOff + 3] ? index + belowOff : index;
+            output[index] = Math.abs(4 * source[index] - (source[left] + source[right] + source[above] + source[below])) * factor;
+            output[index + 1] = Math.abs(4 * source[index + 1] - (source[left + 1] + source[right + 1] + source[above + 1] + source[below + 1])) * factor;
+            output[index + 2] = Math.abs(4 * source[index + 2] - (source[left + 2] + source[right + 2] + source[above + 2] + source[below + 2])) * factor;
+          }
         }
       }
     } else if (mode === "variance") {
       const luma = this._getLuma({ data: source, width, height });
+      const inv9 = 1 / 9;
       for (let y = 0; y < height; y++) {
+        if (y > 0 && y + 1 < height && width > 2) {
+          const r0 = (y - 1) * width;
+          const r1 = y * width;
+          const r2 = (y + 1) * width;
+          // Border columns x = 0 and x = width - 1
+          for (const bx of [0, width - 1]) {
+            const x0 = bx > 0 ? bx - 1 : 0;
+            const x1 = bx + 1 < width ? bx + 1 : width - 1;
+            const index = (r1 + bx) * 4;
+            const alpha = source[index + 3];
+            output[index + 3] = alpha;
+            if (!alpha) continue;
+            let sum = 0, sq = 0, cnt = 0;
+            for (let ny = y - 1; ny <= y + 1; ny++) {
+              const nRow = ny * width;
+              for (let nx = x0; nx <= x1; nx++) {
+                const v = luma[nRow + nx];
+                sum += v; sq += v * v; cnt++;
+              }
+            }
+            const mean = sum / cnt;
+            const std = Math.sqrt(Math.max(0, sq / cnt - mean * mean)) * amplitude;
+            output[index] = output[index + 1] = output[index + 2] = std;
+          }
+          // Fast unrolled 3x3 interior without bounds checks or nested loops
+          for (let x = 1; x < width - 1; x++) {
+            const index = (r1 + x) * 4;
+            const alpha = source[index + 3];
+            output[index + 3] = alpha;
+            if (!alpha) continue;
+            const p00 = luma[r0 + x - 1], p01 = luma[r0 + x], p02 = luma[r0 + x + 1];
+            const p10 = luma[r1 + x - 1], p11 = luma[r1 + x], p12 = luma[r1 + x + 1];
+            const p20 = luma[r2 + x - 1], p21 = luma[r2 + x], p22 = luma[r2 + x + 1];
+            const sum = p00 + p01 + p02 + p10 + p11 + p12 + p20 + p21 + p22;
+            const sq = p00 * p00 + p01 * p01 + p02 * p02 + p10 * p10 + p11 * p11 + p12 * p12 + p20 * p20 + p21 * p21 + p22 * p22;
+            const mean = sum * inv9;
+            const std = Math.sqrt(Math.max(0, sq * inv9 - mean * mean)) * amplitude;
+            output[index] = output[index + 1] = output[index + 2] = std;
+          }
+          continue;
+        }
         const y0 = y > 0 ? y - 1 : 0;
         const y1 = y + 1 < height ? y + 1 : height - 1;
         for (let x = 0; x < width; x++) {
@@ -564,9 +928,11 @@ export class ForensicCanvasEngine {
   async processFastELA(sourceCanvas, original, quality, orientation) {
     const { width, height } = sourceCanvas;
     const frame = jpegRecompressionFrame(sourceCanvas, orientation, (w, h) => {
-      const canvas = document.createElement("canvas");
-      canvas.width = w;
-      canvas.height = h;
+      const canvas = typeof document !== "undefined"
+        ? (this._elaStoredCanvas ??= document.createElement("canvas"))
+        : new OffscreenCanvas(w, h);
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
       return canvas;
     });
     const blob = await new Promise((resolve) => frame.canvas.toBlob(resolve, "image/jpeg", quality / 100));
@@ -574,10 +940,15 @@ export class ForensicCanvasEngine {
 
     const recompressed = await createImageBitmap(blob);
     try {
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const context = canvas.getContext("2d", { willReadFrequently: true });
+      const canvas = typeof document !== "undefined"
+        ? (this._elaDecodeCanvas ??= document.createElement("canvas"))
+        : new OffscreenCanvas(width, height);
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+        this._elaDecodeCtx = null;
+      }
+      const context = (this._elaDecodeCtx ??= canvas.getContext("2d", { willReadFrequently: true }));
       frame.draw(context, recompressed);
       const { data } = context.getImageData(0, 0, width, height);
       const orig = original.data;
@@ -611,35 +982,60 @@ export class ForensicCanvasEngine {
     const result = targetImageData || context.createImageData(width, height);
     const out = result.data;
     const orig = original.data;
-    const inv = 1 - opacity;
     const len = out.length;
-    const scale = gain / 3;
+    const scale = gain / 765;
     const colors = palette === "default" ? null : heatmapColors(palette);
-    for (let i = 0; i < len; i += 4) {
-      let t = (differences[i] + differences[i + 1] + differences[i + 2]) * scale / 255;
+    const lut = this._ghostLut;
+    for (let sum = 0; sum < 766; sum++) {
+      let t = sum * scale;
       if (t > 1) t = 1;
-      // Low error = cool cyan/blue (potential local minimum), high error = warm amber/red
-      let r, g, b;
+      const off = sum * 3;
       if (colors) {
-        [r, g, b] = colors[Math.round(t * 255)];
+        const entry = colors[Math.round(t * 255)];
+        lut[off] = entry[0];
+        lut[off + 1] = entry[1];
+        lut[off + 2] = entry[2];
       } else if (t < 0.25) {
         const k = t * 4;
-        r = 12; g = 28 + k * 140; b = 70 + k * 185;
+        lut[off] = 12;
+        lut[off + 1] = 28 + k * 140;
+        lut[off + 2] = 70 + k * 185;
       } else if (t < 0.6) {
         const k = (t - 0.25) / 0.35;
-        r = 12 + k * 238; g = 168 + k * 60; b = 255 - k * 200;
+        lut[off] = 12 + k * 238;
+        lut[off + 1] = 168 + k * 60;
+        lut[off + 2] = 255 - k * 200;
       } else {
         const k = (t - 0.6) / 0.4;
-        r = 250 + k * 5; g = 228 - k * 165; b = 55 - k * 35;
+        lut[off] = 250 + k * 5;
+        lut[off + 1] = 228 - k * 165;
+        lut[off + 2] = 55 - k * 35;
       }
-      if (opacity >= 1) {
-        out[i] = r; out[i + 1] = g; out[i + 2] = b;
-      } else {
-        out[i] = orig[i] * inv + r * opacity;
-        out[i + 1] = orig[i + 1] * inv + g * opacity;
-        out[i + 2] = orig[i + 2] * inv + b * opacity;
+    }
+    if (opacity >= 1) {
+      for (let i = 0; i < len; i += 4) {
+        const idx = (differences[i] + differences[i + 1] + differences[i + 2]) * 3;
+        out[i] = lut[idx];
+        out[i + 1] = lut[idx + 1];
+        out[i + 2] = lut[idx + 2];
+        out[i + 3] = 255;
       }
-      out[i + 3] = 255;
+    } else if (opacity <= 0) {
+      for (let i = 0; i < len; i += 4) {
+        out[i] = orig[i];
+        out[i + 1] = orig[i + 1];
+        out[i + 2] = orig[i + 2];
+        out[i + 3] = 255;
+      }
+    } else {
+      const inv = 1 - opacity;
+      for (let i = 0; i < len; i += 4) {
+        const idx = (differences[i] + differences[i + 1] + differences[i + 2]) * 3;
+        out[i] = orig[i] * inv + lut[idx] * opacity;
+        out[i + 1] = orig[i + 1] * inv + lut[idx + 1] * opacity;
+        out[i + 2] = orig[i + 2] * inv + lut[idx + 2] * opacity;
+        out[i + 3] = 255;
+      }
     }
     context.putImageData(result, 0, 0);
     return result;

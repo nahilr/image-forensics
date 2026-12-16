@@ -52,24 +52,39 @@ export class ComparisonSlider {
 
   layout() {
     const {x,y,width,height,port,media} = this.view;
-    if (!width || !port.clientWidth) return;
+    const pw = this.view._portW || port.clientWidth;
+    const ph = this.view._portH || port.clientHeight;
+    if (!width || !pw) return;
     // Keep the handle reachable even when the image is larger than the viewport.
     this.start = Math.max(0,x);
-    this.span = Math.min(width,port.clientWidth);
+    this.span = Math.min(width,pw);
     this.edge = this.start + this.span * this.split / 100;
     const cut = this.edge - x;
-    this.view.root.classList.toggle("original-loaded", !this.overlay && this.original.complete && this.original.naturalWidth > 0);
+    const loaded = !this.overlay && this.original.complete && this.original.naturalWidth > 0;
+    if (this._lastLoaded !== loaded) {
+      this._lastLoaded = loaded;
+      this.view.root.classList.toggle("original-loaded", loaded);
+    }
     if (this.overlay) {
       this.original.style.clipPath = "";
       this.original.style.opacity = (100 - this.opacity) / 100;
       media.style.removeProperty("--analysis-cut");
+      this._lastEdge = null;
       return;
     }
     this.original.style.clipPath = "inset(0 " + (width-cut) + "px 0 0)";
     media.style.setProperty("--analysis-cut",cut+"px");
-    this.line.style.left = this.edge + "px";
-    this.line.style.top = Math.max(0,y) + "px";
-    this.line.style.height = Math.min(height,port.clientHeight) + "px";
+    const top = Math.max(0, y);
+    const dividerHeight = Math.min(height, ph);
+    if (this._lastEdge !== this.edge || this._lastTop !== top) {
+      this._lastEdge = this.edge;
+      this._lastTop = top;
+      this.line.style.transform = `translate3d(${this.edge}px,${top}px,0) translateX(-50%)`;
+    }
+    if (this._lastH !== dividerHeight) {
+      this._lastH = dividerHeight;
+      this.line.style.height = dividerHeight + "px";
+    }
   }
 
   remove() {
