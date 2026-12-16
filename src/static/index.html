@@ -594,11 +594,10 @@
               <section class="panel-card space-y-4" aria-labelledby="icc-heading">
                 <div class="panel-toolbar">
                   <h3 id="icc-heading" class="panel-heading">ICC color comparison</h3>
-                  <button id="icc-inspection-zoom-btn" type="button" class="case-tool-btn hidden">Inspect 1:1</button>
                 </div>
                 <p id="icc-inspection-status" class="text-xs text-zinc-300 font-mono" role="status">Compare embedded profile conversion with unconverted RGB.</p>
                 <div id="icc-inspection-frame" class="canvas-frame hidden">
-                  <canvas id="icc-inspection-canvas" class="analysis-canvas cursor-zoom-in" role="img" aria-label="Pixel inspection result" hidden></canvas>
+                  <canvas id="icc-inspection-canvas" class="analysis-canvas" role="img" aria-label="Pixel inspection result" hidden></canvas>
                 </div>
               </section>
             </div>
@@ -675,12 +674,11 @@
                   <h3 id="hidden-pixels-heading" class="panel-heading">Hidden pixels</h3>
                   <div class="flex flex-wrap gap-2">
                     <button id="hidden-pixels-button" type="button" class="case-action-btn">Inspect hidden pixels</button>
-                    <button id="pixel-inspection-zoom-btn" type="button" class="case-tool-btn hidden">Inspect 1:1</button>
                   </div>
                 </div>
                 <p id="pixel-inspection-status" class="text-xs text-zinc-300 font-mono" role="status">Inspect transparent RGB values or padding outside the visible JPEG frame.</p>
                 <div id="pixel-inspection-frame" class="canvas-frame hidden">
-                  <canvas id="pixel-inspection-canvas" class="analysis-canvas cursor-zoom-in" role="img" aria-label="Pixel inspection result" hidden></canvas>
+                  <canvas id="pixel-inspection-canvas" class="analysis-canvas" role="img" aria-label="Pixel inspection result" hidden></canvas>
                 </div>
               </section>
             </div>
@@ -1484,9 +1482,9 @@
                   <a id="pca-preview-download" class="evidence-action hidden" download="pca_preview.png">Download</a>
                 </div>
               </div>
-              <button id="pca-preview-zoom" type="button" class="evidence-card-preview hidden" aria-label="Enlarge PCA decomposition preview">
+              <div id="pca-preview-zoom" class="evidence-card-preview hidden">
                 <img id="pca-preview-image" alt="" class="evidence-card-img">
-              </button>
+              </div>
             </article>
           </div>
 

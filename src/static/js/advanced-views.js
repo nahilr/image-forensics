@@ -1,5 +1,6 @@
 import { runAdvancedAnalysis } from "./local-mode.js";
 import { setRunButtonBusy } from "./tool-activity.js";
+import { inspectionView } from "./inspection-view.js";
 
 const views = {
   statistical: [
@@ -106,7 +107,7 @@ function drawChart(chart) {
   return figure;
 }
 
-function showResult(host, result, openLightbox) {
+function showResult(host, result) {
   const section = element("section", "advanced-result space-y-4");
   const summaryCard = element("div", "result-summary");
   summaryCard.append(element("h3", "panel-heading", result.title), element("p", "panel-subtext", result.summary));
@@ -121,20 +122,15 @@ function showResult(host, result, openLightbox) {
     const download = element("a", "evidence-action", "Download");
     download.href = image.url;
     download.download = fileName;
-    const zoom = element("button", "evidence-action", "Enlarge");
-    zoom.type = "button";
-    zoom.onclick = () => openLightbox?.(image.url, result.title, image.label, fileName);
-    actions.append(download, zoom);
+    actions.append(download);
     body.append(main, actions);
-    const preview = element("button", "evidence-card-preview");
-    preview.type = "button";
-    preview.setAttribute("aria-label", `Enlarge ${image.label || result.title}`);
-    preview.onclick = () => openLightbox?.(image.url, result.title, image.label, fileName);
+    const preview = element("div", "evidence-card-preview");
     const img = element("img", "evidence-card-img advanced-output-image");
     img.src = image.url;
     img.alt = image.label;
     preview.append(img);
     card.append(body, preview);
+    inspectionView(img, fileName);
     section.append(card);
   }
   for (const chart of result.charts ?? []) section.append(drawChart(chart));
@@ -303,7 +299,7 @@ function renderQuantization(host, controls, target, references) {
   host.append(output);
 }
 
-export function createAdvancedViews({ getContext, onStatus, showLocalSpectra, openLightbox }) {
+export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) {
   let target, running = null, entries = new Map();
   const cachedResults = new Map();
 
@@ -420,7 +416,7 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra, op
             levels: getContext().jpeg?.metrics?.ghost?.browser_quality_levels ?? Array.from({ length: 19 }, (_, i) => 10 + 5 * i),
           });
         };
-        if (entry.result) showResult(output, entry.result, openLightbox);
+        if (entry.result) showResult(output, entry.result);
       }
     }
     if (!host.contains(entry.panel)) host.replaceChildren(entry.panel);
@@ -457,7 +453,7 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra, op
       for (const image of result.images ?? []) image.url = URL.createObjectURL(image.blob);
       entry.result = result;
       entry.options = options;
-      showResult(entry.output, result, openLightbox);
+      showResult(entry.output, result);
     } catch (error) {
       if (running === job) entry.error = controller.signal.aborted ? "Analysis cancelled." : error.message;
     } finally {

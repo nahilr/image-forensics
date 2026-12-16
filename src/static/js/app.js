@@ -65,7 +65,6 @@ const advancedViews = createAdvancedViews({
     renderDeepDiveModules(state.analysisResults?.analyses, "statistical");
     document.getElementById(`output-statistical-${statisticalOutputs.local.name}`)?.focus();
   },
-  openLightbox,
 });
 
 const forensicCanvas = new ForensicCanvasEngine();
@@ -1474,10 +1473,6 @@ function restorePcaOptions(imageId) {
 }
 
 function initPcaPreview() {
-  document.getElementById("pca-preview-zoom")?.addEventListener("click", () => {
-    const cached = pcaCache.get(state.currentImage?.id);
-    if (cached?.url) openLightbox(cached.url, cached.label, "Color Decomposition", cached.filename);
-  });
   const form = document.getElementById("pca-preview-form");
   if (!form) return;
   const presets = form.querySelectorAll("[data-pca-component]");
@@ -1633,13 +1628,12 @@ function resetPixelInspections() {
   for (const mode of ["hidden","color"]) {
     pixelInspectionGeneration[mode]++;
     setToolBusy(mode === "hidden" ? "steg" : "metadata", false, mode);
-    const {status,canvas,frame,zoomBtn} = inspectionControls(mode);
+    const {status,canvas,frame} = inspectionControls(mode);
     status.textContent = mode === "hidden" ? "Inspect transparent RGB values or padding outside the visible JPEG frame."
       : "Compare embedded profile conversion with unconverted RGB.";
     canvas.hidden = true;
     canvas.width = canvas.height = 0;
     frame.classList.add("hidden");
-    zoomBtn.classList.add("hidden");
   }
 }
 
@@ -1655,7 +1649,7 @@ function ensureIccInspection() {
 function inspectionControls(mode) {
   const prefix = mode === "hidden" ? "pixel-inspection-" : "icc-inspection-";
   const control = suffix => document.getElementById(prefix + suffix);
-  return {status:control("status"), canvas:control("canvas"), frame:control("frame"), zoomBtn:control("zoom-btn")};
+  return {status:control("status"), canvas:control("canvas"), frame:control("frame")};
 }
 
 // Run on demand so full-resolution PNG decoding does not block ordinary inspection.
@@ -1666,11 +1660,10 @@ async function inspectPixelDetails(mode) {
   const tool = mode === "hidden" ? "steg" : "metadata";
   setToolBusy(tool, true, mode, [mode === "hidden" ? "steg-tab-hidden" : "meta-tab-pixels"]);
   const isCurrent = () => state.currentImage === item && generation === pixelInspectionGeneration[mode];
-  const {status,canvas,frame,zoomBtn} = inspectionControls(mode);
+  const {status,canvas,frame} = inspectionControls(mode);
   status.textContent = mode === "color" ? "Reading embedded ICC profile and comparing colors…" : "Inspecting image…";
   canvas.hidden = true;
   frame?.classList.add("hidden");
-  zoomBtn?.classList.add("hidden");
   try {
     if (mode === "hidden") {
       const result = await new Promise((resolve, reject) => {
@@ -1720,7 +1713,6 @@ async function inspectPixelDetails(mode) {
     }
     canvas.hidden = false;
     frame?.classList.remove("hidden");
-    zoomBtn?.classList.remove("hidden");
   } catch (error) {
     if (isCurrent()) status.textContent = error.message || "Pixel inspection failed.";
   } finally {
@@ -1728,15 +1720,6 @@ async function inspectPixelDetails(mode) {
   }
 }
 document.getElementById("hidden-pixels-button").addEventListener("click", () => void inspectPixelDetails("hidden"));
-for (const mode of ["hidden","color"]) {
-  const {canvas,status,zoomBtn} = inspectionControls(mode);
-  function openInspection() {
-    if (canvas.hidden || !canvas.width || !canvas.height) return;
-    openLightbox(canvas.toDataURL("image/png"), canvas.getAttribute("aria-label"), status.textContent);
-  }
-  zoomBtn.addEventListener("click", openInspection);
-  canvas.addEventListener("click", openInspection);
-}
 
 // ---------------------------------------------------------------------------
 // 4. Universal Toggleable Comparison Slider
@@ -3810,29 +3793,17 @@ function createEvidenceCard(file, category, tool, compact = false, allowCompare 
 
   const omitInlinePreview = tool === "metadata" && file.name === "thumbnail_vs_primary.png";
   if (file.url && !omitInlinePreview) {
-    const open = document.createElement("button");
-    open.type = "button";
-    open.className = "evidence-card-preview";
-    open.setAttribute("aria-label", `Enlarge ${titleText}`);
+    const preview = document.createElement("div");
+    preview.className = "evidence-card-preview";
     const img = document.createElement("img");
     img.src = file.url;
-    img.alt = "";
+    img.alt = titleText;
     img.loading = "lazy";
     img.className = "evidence-card-img";
-    open.append(img);
-    open.addEventListener("click", () => openLightbox(file.url, titleText, category, file.name));
-    card.append(open);
+    preview.append(img);
+    card.append(preview);
     inspectionView(img, tool + "-" + file.name);
-  } else if (file.url && omitInlinePreview) {
-    const enlarge = document.createElement("button");
-    enlarge.type = "button";
-    enlarge.className = "evidence-action";
-    enlarge.textContent = "Side-by-side";
-    enlarge.setAttribute("aria-label", `Open side-by-side comparison for ${titleText}`);
-    enlarge.addEventListener("click", () => openLightbox(file.url, titleText, category, file.name));
-    actions.append(enlarge);
-    if (!body.contains(actions)) body.append(actions);
-  } else {
+  } else if (!file.url) {
     const placeholder = document.createElement("div");
     placeholder.className = "evidence-card-placeholder";
     const badge = document.createElement("span");
