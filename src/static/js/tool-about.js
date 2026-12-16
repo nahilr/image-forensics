@@ -518,6 +518,24 @@ export const toolAboutEntries = {
       "Repeated real-world objects, architectural symmetry, and logos regularly yield valid affine ORB matches in authentic images.",
     ],
   },
+  "pairwise-aligned": {
+    scope: "Aligned view",
+    summary: "Projects the reference onto the target using a perspective transform estimated from matching features.",
+    howToRead: ["Use Compare to check whether edges line up. Overlay blends the two images at adjustable opacity.", "Transparent areas have no shared opaque pixels."],
+    limits: ["A single transform cannot account for moving objects or depth changes. With weak matches, equal-size images use their original pixel positions."],
+  },
+  "pairwise-difference": {
+    scope: "Difference",
+    summary: "Measures absolute red, green and blue differences at corresponding opaque pixels.",
+    howToRead: ["Black means equal RGB values. Brighter channels differ more. The preview and PNG amplify differences 4×.", "The error metrics use the original 0–255 channel scale. Root mean square error gives larger differences more weight."],
+    limits: ["Even small alignment errors can highlight edges. Check Aligned view before interpreting a pattern."],
+  },
+  "pairwise-details": {
+    scope: "File details",
+    summary: "Compares the two source files, including recorded camera and software tags, timestamps and SHA-256 digests.",
+    howToRead: ["Check dimensions and JPEG quality estimates for signs of resizing or re-encoding."],
+    limits: ["Tags can be changed or removed. Different digests mean the file bytes differ, even if the decoded pixels look identical."],
+  },
   "keypoint-pairwise": {
     scope: "Pairwise matching",
     summary: "Decodes the active target and a chosen comparison image to grayscale at source resolution, compares up to 2,500 ORB keypoints via Hamming distance, and attempts a homography RANSAC fit (4 px residual tolerance).",

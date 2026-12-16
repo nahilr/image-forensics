@@ -1,6 +1,7 @@
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import { createAdvancedViews } from "./advanced-views.js";
+import { pairwiseTabs, registration, fileRows } from "./pairwise.js";
 import { AnalysisQueue, analysisSlots } from "./analysis-queue.js";
 import { jpegOutputs, statisticalOutputs } from "./statistical-outputs.js";
 import { setRunButtonBusy, setToolBusy, syncTabBusy } from "./tool-activity.js";
@@ -16,9 +17,9 @@ import { createPortableReportControl } from "./portable-report.js";
 import { clearContentCredentials, ensureContentCredentials, showContentCredentials } from "./c2pa-view.js";
 import { openStreetMapUrls } from "./gps-preview.js";
 import { fetchRemoteImage } from "./remote-image.js";
-import { clearLocalImages, deleteLocalImage, listLocalImages, readActiveTarget, saveActiveTarget, saveLocalImages } from "./local-store.js";
+import { clearLocalImages, deleteLocalImages, listLocalImages, readActiveTarget, saveActiveTarget, saveLocalImages } from "./local-store.js";
 import {
-  analyzeModule, automaticKeys, buildReport, groupEvidenceFiles, matchingResidualReferences, moduleLabels, renderPortablePreviews, suiteKeys,
+  analyzeModule, automaticKeys, buildReport, groupEvidenceFiles, matchingResidualReferences, residualReferencePlan, targetReferences, moduleLabels, renderPortablePreviews, suiteKeys,
   isRegionFeatureFinding, mergeAnalysisOutput, releaseEvidence, statusLabels,
 } from "./local-mode.js";
 
@@ -54,7 +55,10 @@ const state = {
 const advancedViews = createAdvancedViews({
   getContext: () => ({
     item: state.currentImage,
-    references: state.sessionImages.filter(item => item.id !== state.currentImage?.id),
+    references: [
+      ...state.sessionImages.filter(item => item.role === "suspect" && item !== state.currentImage),
+      ...targetReferences(state.currentImage, state.sessionImages),
+    ],
     jpeg: getDisplayedAnalysis("jpeg-compression"),
     canRun: !state.intakeBusy && !state.analysisJob,
   }),
@@ -631,7 +635,7 @@ function renderCaseWorkspace() {
     document.getElementById("btn-banner-open-triage")?.classList.toggle("hidden", flags === 0);
   }
 
-  const refItems = sessionImages.filter((item) => item.role !== "suspect");
+  const refItems = targetReferences(activeImage, sessionImages);
   if (inventoryCount) {
     inventoryCount.textContent = `${sessionImages.length} file${sessionImages.length === 1 ? "" : "s"} in session`;
   }
@@ -658,6 +662,8 @@ function renderCaseWorkspace() {
           ${roleBadge}
           <span class="text-[10px] font-mono text-zinc-400">${dimsText}</span>
         `;
+        chip.title = item.filename;
+        chip.append(caseRemoveButton(item));
         inventoryGrid.appendChild(chip);
       });
     }
@@ -797,6 +803,7 @@ function initRibbonUploads() {
   document.getElementById("keypoint-reference-select")?.addEventListener("change", (event) => {
     setToolComparison("keypoint", null);
     state.keypointReferenceId = event.currentTarget.value || null;
+    if (state.analysisJob?.runningKeys.has("keypoint-pairwise")) state.analysisJob.restart("keypoint-pairwise");
     refreshAdvancedInputControls();
     renderDeepDiveModules(state.analysisResults?.analyses);
   });
@@ -824,7 +831,8 @@ async function importImages(files, role) {
     showToast("Wait for the current case operation to finish.", "warning");
     return;
   }
-  if (role !== "suspect" && !state.currentImage) return;
+  const targetId = role === "suspect" ? undefined : state.currentImage?.id;
+  if (role !== "suspect" && !targetId) return;
   state.intakeBusy = true;
   updateCaseControls();
   setLoadingState(true, files.length === 1 ? `Inspecting ${files[0].name}…` : `Inspecting ${files.length} files…`);
@@ -834,12 +842,13 @@ async function importImages(files, role) {
     for (const file of files) {
       try {
         const item = await makeLocalImageItem(file, role);
+        item.targetId = targetId;
         const duplicate = [...state.sessionImages, ...accepted].some((existing) =>
-          existing.role === role && existing.inspection.metadata.hashes.sha256 === item.inspection.metadata.hashes.sha256
+          existing.role === role && existing.targetId === targetId && existing.inspection.metadata.hashes.sha256 === item.inspection.metadata.hashes.sha256
         );
         if (duplicate) {
           URL.revokeObjectURL(item.image_url);
-          rejected.push(`${file.name} already exists in this case for this role.`);
+          rejected.push(`${file.name} has already been added here for this role.`);
         } else {
           accepted.push(item);
         }
@@ -849,7 +858,11 @@ async function importImages(files, role) {
     }
     if (accepted.length) {
       try {
-        await saveLocalImages(accepted);
+        if (targetId && unsavedImages.has(state.currentImage)) {
+          for (const item of accepted) unsavedImages.add(item);
+        } else {
+          await saveLocalImages(accepted);
+        }
       } catch {
         for (const item of accepted) unsavedImages.add(item);
         showToast("Local storage is unavailable. The added files are available until you close or reload this page.", "warning", 8000);
@@ -951,19 +964,20 @@ function refreshAdvancedInputControls() {
     keypointTitle.textContent = pairwiseMode ? "Pairwise matching" : "Copy-move search";
   }
   if (keypointDescription) {
-    renderAboutTool(keypointDescription, pairwiseMode ? "keypoint-pairwise" : isRegionsTab ? "keypoint-features" : "keypoint-spatial");
+    renderAboutTool(keypointDescription, pairwiseMode ? `pairwise-${state.outputFilters["keypoint-pairwise"] ?? "matches"}` : isRegionsTab ? "keypoint-features" : "keypoint-spatial", "keypoint-pairwise");
   }
   keypointInputPanel?.classList.toggle("hidden", !pairwiseMode);
-  if (keypointInputTitle) keypointInputTitle.textContent = pairwiseMode ? "Add a comparison image" : "Copy-move search";
+  if (keypointInputTitle) keypointInputTitle.textContent = pairwiseMode ? "Comparison image" : "Copy-move search";
   if (keypointInputDescription) keypointInputDescription.textContent = pairwiseMode
-    ? "Choose a reference image to compare it with the target."
+    ? "Select a file to match it against the target."
     : "Search settings control how repeated regions are matched.";
   const pairwiseControls = document.getElementById("keypoint-reference-controls");
   const compareSelect = document.getElementById("keypoint-reference-select");
   const compareStatus = document.getElementById("keypoint-reference-status");
   const compareButton = document.getElementById("btn-upload-compare");
   const targetHash = state.currentImage?.inspection?.metadata?.hashes?.sha256;
-  const compareItems = state.sessionImages.filter((item) =>
+  const references = targetReferences(state.currentImage, state.sessionImages);
+  const compareItems = references.filter((item) =>
     item.role === "compare" && (!targetHash || item.inspection.metadata.hashes?.sha256 !== targetHash)
   );
 
@@ -992,7 +1006,8 @@ function refreshAdvancedInputControls() {
       for (const item of compareItems) {
         const option = document.createElement("option");
         option.value = item.id;
-        option.textContent = item.filename;
+        const dims = item.inspection.metadata.dimensions;
+        option.textContent = dims ? `${item.filename} · ${dims.width}×${dims.height}` : item.filename;
         compareSelect.append(option);
       }
       compareSelect.disabled = false;
@@ -1001,35 +1016,54 @@ function refreshAdvancedInputControls() {
   }
   document.querySelector('[data-run-module="keypoint"]').classList.toggle("hidden", pairwiseMode);
   const runPairwise = document.querySelector('[data-run-module="keypoint-pairwise"]');
-  runPairwise.classList.toggle("hidden", !pairwiseMode);
+  runPairwise.classList.toggle("hidden", !pairwiseMode || state.outputFilters["keypoint-pairwise"] === "details");
   runPairwise.disabled = !state.currentImage || state.intakeBusy || advancedViews.active() || !state.keypointReferenceId
     || Boolean(state.analysisJob?.has("keypoint-pairwise"));
   if (compareStatus) {
-    compareStatus.textContent = compareItems.length
-      ? `${compareItems.length} comparison image${compareItems.length === 1 ? "" : "s"} available. Pairwise matching is exploratory.`
-      : state.currentImage ? "Add a comparison image to run pairwise matching." : "Choose a target image before adding a comparison.";
+    const metrics = getDisplayedAnalysis("keypoint-pairwise")?.metrics;
+    if (metrics?.geometry_status === "fitted") {
+      const percent = (100 * metrics.geometric_inlier_ratio).toFixed(1);
+      compareStatus.textContent = `${metrics.geometric_inliers} of ${metrics.matched_descriptors} candidates fit a homography (${percent}%). Amber lines show fitted matches.`;
+    } else if (metrics?.matched_descriptors != null) {
+      compareStatus.textContent = `${metrics.matched_descriptors} candidates. No homography fitted.`;
+    } else if (compareItems.length) {
+      compareStatus.textContent = `${compareItems.length} comparison image${compareItems.length === 1 ? "" : "s"} available.`;
+    } else if (references.some(item => item.role === "compare")) {
+      compareStatus.textContent = "The comparison file is identical to the target. Add a different image.";
+    } else {
+      compareStatus.textContent = state.currentImage ? "Add a comparison image to run pairwise matching." : "Choose a target image before adding a comparison.";
+    }
   }
   if (compareButton) compareButton.disabled = !state.currentImage || state.intakeBusy;
   updateComparisonControls();
 
-  const noiseItems = state.sessionImages.filter((item) => item.role === "prnu");
   const noiseStatus = document.getElementById("prnu-reference-status");
   const noiseList = document.getElementById("prnu-reference-list");
   const noiseButton = document.getElementById("btn-upload-prnu");
-  const matchingNoiseItems = matchingResidualReferences(state.currentImage, state.sessionImages);
+  const plan = residualReferencePlan(state.currentImage, state.sessionImages);
+  const matchingNoiseItems = plan.filter(entry => !entry.reason);
+  const scores = getDisplayedAnalysis("prnu")?.metrics?.reference_correlations;
   if (noiseStatus) noiseStatus.textContent = !state.currentImage
     ? "Choose a target image first."
-    : !noiseItems.length
+    : !plan.length
       ? "No reference images added."
       : matchingNoiseItems.length
         ? `${matchingNoiseItems.length} unique, dimension-matched reference image${matchingNoiseItems.length === 1 ? "" : "s"} selected (up to 6).`
         : "Add distinct reference images with the same dimensions as the target.";
   if (noiseList) {
     noiseList.replaceChildren();
-    for (const item of noiseItems) {
+    for (const { item, reason, index } of plan) {
       const li = document.createElement("li");
       const dims = item.inspection?.metadata?.dimensions;
       li.textContent = dims ? `${item.filename} · ${dims.width} × ${dims.height}` : item.filename;
+      const score = scores?.[index];
+      const detail = document.createElement("div");
+      detail.className = "text-xs text-zinc-400";
+      if (reason) detail.textContent = reason;
+      else if (score === undefined) detail.textContent = "Selected";
+      else if (score.skipped) detail.textContent = score.skipped;
+      else detail.textContent = score.correlation === null ? "Constant residual" : `Correlation ${score.correlation.toFixed(5)}`;
+      li.append(detail);
       noiseList.append(li);
     }
   }
@@ -1067,6 +1101,7 @@ async function restoreSession() {
   } finally {
     state.intakeBusy = false;
     updateCaseControls();
+    if (state.activeTab === "tab-case") renderCaseWorkspace();
   }
 }
 
@@ -1161,10 +1196,14 @@ function resetActiveTarget() {
 
 async function removeCaseImage(item) {
   if (state.intakeBusy || !state.sessionImages.includes(item)) return;
+  const children = item.role === "suspect" ? targetReferences(item, state.sessionImages) : [];
+  if (children.length && !window.confirm(`Remove ${item.filename} and its ${children.length} attached file${children.length === 1 ? "" : "s"} from this case?`)) return;
+  const removed = new Set([item, ...children]);
   state.intakeBusy = true;
   updateCaseControls();
   try {
-    if (!unsavedImages.has(item)) await deleteLocalImage(item.id);
+    const ids = [...removed].filter(image => !unsavedImages.has(image)).map(image => image.id);
+    if (ids.length) await deleteLocalImages(ids);
   } catch (error) {
     showToast(`Could not remove ${item.filename}. ${error.message}`);
     return;
@@ -1173,7 +1212,8 @@ async function removeCaseImage(item) {
     updateCaseControls();
   }
 
-  state.sessionImages = state.sessionImages.filter(image => image !== item);
+  state.sessionImages = state.sessionImages.filter(image => !removed.has(image));
+  for (const child of children) URL.revokeObjectURL(child.image_url);
   if (state.keypointReferenceId === item.id) state.keypointReferenceId = null;
   if (state.currentImage === item) {
     const next = state.sessionImages.findLast(image => image.role === "suspect");
@@ -1208,7 +1248,8 @@ async function removeCaseImage(item) {
   pcaCache.delete(item.id);
   forgetInspectionTarget(item.id);
   URL.revokeObjectURL(item.image_url);
-  const focus = document.querySelector(".ribbon-card.active") ??
+  const nextReference = item.role === "suspect" ? null : document.querySelector(".reference-remove");
+  const focus = nextReference ?? document.querySelector(".ribbon-card.active") ??
     document.querySelector("[data-remove-case-file]") ?? document.getElementById("btn-upload-suspect");
   focus?.focus();
   announceStatus(`${item.filename} removed from the case.`);
@@ -1223,11 +1264,13 @@ function selectSessionImage(item) {
   for (const tool of state.comparingTools) setToolComparison(tool, null);
   setInspectionTarget(item.id);
   state.currentImage = item;
+  state.keypointReferenceId = state.caseResults.get(item.id)?.["keypoint-pairwise"]?.references?.[0]?.id ?? null;
   advancedViews.reset(item);
   selectStegTarget(item);
   clearPcaPreview();
   restorePcaOptions(item.id);
   state.analysisResults = null;
+  refreshAdvancedInputControls();
   void saveActiveTarget(item.id).catch(() => {});
   updateWorkspaceEmptyState();
   renderRibbon();
@@ -1241,6 +1284,7 @@ function selectSessionImage(item) {
     setSystemStatus("Analysis complete", "success");
     runPcaPreview(item);
   }
+  maybeAutoRunReferenceResiduals();
 }
 
 function readPcaOptions() {
@@ -1523,57 +1567,52 @@ function announceStatus(message) {
   if (status) status.textContent = message;
 }
 
+function caseRemoveButton(item) {
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = item.role === "suspect" ? "ribbon-remove-file" : "reference-remove";
+  remove.dataset.removeCaseFile = item.id;
+  remove.disabled = state.intakeBusy;
+  remove.title = "Remove from case";
+  remove.setAttribute("aria-label", `Remove ${item.filename} from case`);
+  remove.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6"/></svg>';
+  remove.addEventListener("click", () => void removeCaseImage(item));
+  return remove;
+}
+
 function renderRibbon() {
   const strip = document.getElementById("ribbon-filmstrip");
-  const emptyHint = document.getElementById("ribbon-empty-hint");
-  const clearButton = document.getElementById("btn-clear-local");
   if (!strip) return;
-  if (clearButton) clearButton.disabled = state.intakeBusy || state.sessionImages.length === 0;
-
-  if (state.sessionImages.length === 0) {
-    if (emptyHint) emptyHint.classList.remove("hidden");
-    strip.innerHTML = "";
-    if (emptyHint) strip.appendChild(emptyHint);
-    return;
-  }
-
-  if (emptyHint) emptyHint.classList.add("hidden");
-  strip.innerHTML = "";
-
-  state.sessionImages.forEach((item) => {
-    const isTarget = item.role === "suspect";
-    const card = document.createElement(isTarget ? "button" : "div");
-    if (isTarget) {
-      card.type = "button";
-      card.dataset.ribbonImage = item.id;
-    }
+  const clearButton = document.getElementById("btn-clear-local");
+  clearButton.disabled = state.intakeBusy || !state.sessionImages.length;
+  const hint = document.getElementById("ribbon-empty-hint");
+  const targets = state.sessionImages.filter(item => item.role === "suspect");
+  hint.classList.toggle("hidden", targets.length > 0);
+  strip.replaceChildren(hint);
+  targets.forEach(item => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.dataset.ribbonImage = item.id;
     const isActive = state.currentImage?.id === item.id;
     card.className = `ribbon-card ${isActive ? "active" : ""}`;
-    card.title = item.role === "suspect"
-      ? item.filename + " (target)\nSelect as the active analysis target"
-      : item.filename + " (" + item.role + ")\nReference images are not analysis targets";
-    card.setAttribute("aria-label", item.filename + ", " + item.role + (isActive ? ", active target" : ""));
-    if (isTarget) card.setAttribute("aria-pressed", String(isActive));
+    card.title = item.filename + " (target)\nSelect as the active analysis target";
+    card.setAttribute("aria-label", item.filename + (isActive ? ", active target" : ", target"));
+    card.setAttribute("aria-pressed", String(isActive));
 
     const meta = item.inspection?.metadata || {};
     const dimsStr = meta.dimensions ? `${meta.dimensions.width}×${meta.dimensions.height}` : (meta.format || "IMG");
-
-    const roleBadgeClass = item.role === "compare" ? "ribbon-badge-compare" : "ribbon-badge-prnu";
-    const roleLabel = item.role === "compare" ? "Compare" : "Noise ref";
-    const roleBadge = item.role === "suspect" ? "" : `<span class="ribbon-badge ${roleBadgeClass}">${roleLabel}</span>`;
 
     card.innerHTML = `
       <img src="${item.image_url}" alt="" class="ribbon-thumb" />
       <span class="ribbon-meta">
         <span class="ribbon-name">${escapeHtml(item.filename)}</span>
         <span class="ribbon-sub">
-          ${roleBadge}
           <span>${escapeHtml(dimsStr)}</span>
         </span>
       </span>
     `;
 
-    if (isTarget) card.addEventListener("click", () => {
+    card.addEventListener("click", () => {
       if (state.intakeBusy) return;
       selectSessionImage(item);
       strip.querySelector(`[data-ribbon-image="${item.id}"]`)?.focus();
@@ -1581,16 +1620,7 @@ function renderRibbon() {
 
     const preview = document.createElement("div");
     preview.className = "ribbon-file";
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "ribbon-remove-file";
-    remove.dataset.removeCaseFile = item.id;
-    remove.disabled = state.intakeBusy;
-    remove.title = "Remove from case";
-    remove.setAttribute("aria-label", `Remove ${item.filename} from case`);
-    remove.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6"/></svg>';
-    remove.addEventListener("click", () => void removeCaseImage(item));
-    preview.append(card, remove);
+    preview.append(card, caseRemoveButton(item));
     strip.appendChild(preview);
   });
   const activeCard = strip.querySelector(".ribbon-card.active");
@@ -2702,7 +2732,7 @@ function initClientToolControls() {
       const entry = getDisplayedAnalysis(key);
       const groups = groupEvidenceFiles(entry?.evidence_files || []);
       const { activeTab } = findActiveOutputTab(key, groups);
-      runAnalysisSuite(key, activeTab?.fileName);
+      runAnalysisSuite(key, key === "keypoint-pairwise" && !activeTab?.pixels ? undefined : activeTab?.fileName);
     });
   }
 
@@ -3053,8 +3083,12 @@ function executeAnalysis(keys, { skipGhost = false, outputName } = {}) {
 
   async function run(key, signal) {
     const outputs = plannedOutputs(key);
-    const selected = job.selectedOutputs.get(key);
     const previous = results[key];
+    const requested = job.selectedOutputs.get(key);
+    const pixelTab = key === "keypoint-pairwise" && previous?.references?.[0]?.id === state.keypointReferenceId
+      ? pairwiseTabs.find(tab => tab.pixels && tab.fileName === requested) : null;
+    const projection = pixelTab && previous?.metrics && registration(previous.metrics);
+    const selected = key === "keypoint-pairwise" && !projection ? undefined : requested;
     const skipGhostForRun = key === "jpeg-compression" && job.skipGhost && !selected;
     if (key === "jpeg-compression") job.skipGhost = false;
     if (outputs.length) drafts.set(key, {
@@ -3064,15 +3098,17 @@ function executeAnalysis(keys, { skipGhost = false, outputName } = {}) {
     });
     const sections = key === "metadata" && outputs.length
       ? ["meta-tab-structure", ...outputs.map(file => `output-metadata-${file.name}`)] : [];
+    if (key === "keypoint-pairwise") sections.push(`output-${key}-${selected || pairwiseTabs[0].fileName}`);
     setToolBusy(key, true, "analysis", sections);
     if (outputs.length) renderDeepDiveModules(state.analysisResults?.analyses, key);
     updateStatus();
     if (state.activeTab === "tab-case") renderCaseWorkspace();
     const references = key === "prnu" ? matchingResidualReferences(image, state.sessionImages)
-      : key === "keypoint-pairwise" ? state.sessionImages.filter(item => item.id === state.keypointReferenceId)
+      : key === "keypoint-pairwise" ? targetReferences(image, state.sessionImages).filter(item => item.role === "compare" && item.id === state.keypointReferenceId)
       : [];
     const readGhostValue = name => document.getElementById(`ghost-quality-${name}`).valueAsNumber;
-    const settings = key === "keypoint" ? readSpatialOptions()
+    const settings = projection ? { ...projection, view: pixelTab.id }
+      : key === "keypoint" ? readSpatialOptions()
       : key === "jpeg-compression" ? {
         skipGhost: skipGhostForRun,
         gridSize: Number(document.getElementById("jpeg-grid-size").value),
@@ -3098,14 +3134,17 @@ function executeAnalysis(keys, { skipGhost = false, outputName } = {}) {
       return;
     }
     if (!outputs.length && state.comparingTools.has(key) && !state.canvasComparisonTools.has(key)) setToolComparison(key, null);
-    if (selected && result.status === "error" && previous) {
+    if (projection && result.status === "error") {
+      result.evidence_files.push({ name: selected, category: pixelTab.category, label: pixelTab.label,
+        unavailableReason: result.findings[0] });
+    } else if (selected && result.status === "error" && previous) {
       showToast(result.findings[0]);
       return;
     }
     const replaced = selected ? previous?.evidence_files.filter(file => file.name === selected) : previous?.evidence_files;
     if (replaced?.length) closeLightbox(replaced);
     releaseEvidence({ evidence_files: replaced });
-    results[key] = selected && result.status !== "error" ? mergeAnalysisOutput(previous, result, selected) : result;
+    results[key] = selected ? mergeAnalysisOutput(previous, result, selected) : result;
   }
 
   function settle(key, error, restarting) {
@@ -3278,6 +3317,7 @@ const analysisTabOrder = {
 };
 
 function buildOutputTabs(groups, tool = "") {
+  if (tool === "keypoint-pairwise") return pairwiseTabs;
   if (tool === "metadata") return [];
   const flatFiles = groups.flatMap(({ category, files }) => files.map((file) => ({ category, file })));
   const draft = state.analysisJob?.drafts.get(tool);
@@ -3342,6 +3382,8 @@ const evidenceKindLabels = {
 };
 
 const metricLabels = {
+  rgb_rmse: "RGB root mean square error",
+  target_overlap_percent: "Target overlap (%)",
   mean_difference: "Mean difference",
   max_difference: "Maximum difference",
   above_threshold_pct: "Pixels above threshold (%)",
@@ -3388,7 +3430,7 @@ const metricLabels = {
 };
 
 const metricIgnoreKeys = new Set([
-  "findings", "limitations", "reason", "clusters", "regions", "references", "available", "sun", "solar_position", "peaks",
+  "findings", "limitations", "reason", "reference_correlations", "clusters", "regions", "references", "available", "sun", "solar_position", "peaks",
 ]);
 
 const statisticalDockConfigs = {
@@ -3448,6 +3490,15 @@ function scopeToolEntryForTab(tool, key, entry, activeTab) {
   const activeFiles = activeTab?.fileName
     ? (entry.evidence_files || []).filter((file) => outputItemKey(file) === activeTab.fileName)
     : (entry.evidence_files || []);
+
+  if (key === "keypoint-pairwise" && activeTab?.pixels) {
+    return { ...entry, seconds: activeFiles[0]?.seconds, evidence_files: activeFiles, metrics: entry.metrics.comparison, findings: [],
+      limitations: ["Registration error, lighting, motion and compression can all produce differences."] };
+  }
+  if (key === "keypoint-pairwise") {
+    const { homography, comparison, ...metrics } = entry.metrics ?? {};
+    return { ...entry, evidence_files: activeFiles, metrics };
+  }
 
   if (tool === "statistical" || tool === "jpeg-compression") {
     const scopeKey = activeTab?.category;
@@ -3520,6 +3571,38 @@ function syncToolDockContext(tool, key, activeTab) {
   }
 }
 
+function pairwisePlaceholder(tab, entry, gallery) {
+  const key = "keypoint-pairwise";
+  const reference = targetReferences(state.currentImage, state.sessionImages).find(item => item.id === state.keypointReferenceId);
+  const file = entry?.evidence_files?.find(item => item.name === tab.fileName);
+  if (file?.url) return false;
+  if (state.comparingTools.has("keypoint")) setToolComparison("keypoint", null);
+  if (reference && tab.id === "details") {
+    const rows = fileRows(state.currentImage, reference);
+    const panel = document.createElement("section");
+    panel.className = "panel-card pairwise-details";
+    panel.innerHTML = `<table><thead><tr><th>Property</th><th>Target</th><th>Reference</th></tr></thead>
+      <tbody>${rows.map(([label, left, right]) => `<tr><th scope="row">${escapeHtml(label)}</th>
+        <td>${escapeHtml(String(left))}</td><td class="${left !== right ? "pairwise-changed" : ""}">${escapeHtml(String(right))}</td></tr>`).join("")}</tbody></table>
+      <p class="evidence-card-caption">Highlighted values differ. A dash means the property was unavailable.</p>`;
+    gallery.replaceChildren(panel);
+    return true;
+  }
+  const message = galleryEmptyMessage(entry, key);
+  if (file?.unavailableReason) message.textContent = file.unavailableReason;
+  else if (tab.pixels && entry?.status === "complete") {
+    if (!registration(entry.metrics)) {
+      message.textContent = "Too few well-distributed matches for alignment. Choose a closer view of the same scene or an equal-size image for an original-grid comparison.";
+    } else {
+      message.textContent = tab.id === "aligned" ? "Aligning the reference…" : "Measuring RGB differences…";
+      if (state.activeTab === "tab-keypoint" && !state.analysisJob?.has(key)) runAnalysisSuite(key, tab.fileName);
+    }
+  }
+  message.setAttribute("role", "status");
+  gallery.replaceChildren(message);
+  return true;
+}
+
 function renderDeepDiveModules(analyses, onlyTool) {
   if (!onlyTool || onlyTool === "ela") {
     renderToolOutputs("outputs-ela", getDisplayedAnalysis("ela", analyses));
@@ -3570,6 +3653,17 @@ function renderDeepDiveModules(analyses, onlyTool) {
       status.textContent = state.currentImage?.inspection?.thumbnailBlob
         ? entry?.findings?.find(text => /thumbnail.*(skipped|could not)/i.test(text)) ?? "Waiting for the embedded thumbnail comparison."
         : "No embedded thumbnail was found.";
+    }
+    if (tool === "keypoint") switcher.setAttribute("aria-label", key === "keypoint" ? "Copy-move views" : "Pairwise comparison views");
+    if (key === "keypoint-pairwise") {
+      renderAboutTool("keypoint-main-description", `pairwise-${activeTab.id}`, key);
+      document.querySelector('[data-run-module="keypoint-pairwise"]').classList.toggle("hidden", activeTab.id === "details");
+      document.getElementById("keypoint-reference-status").classList.toggle("hidden", activeTab.id !== "matches");
+    }
+    if (key === "keypoint-pairwise" && pairwisePlaceholder(activeTab, entry, gallery)) {
+      renderOutputSwitcher(switcher, tabs, activeTab.id, key);
+      renderToolOutputs(display.outputMount, null);
+      continue;
     }
     syncToolDockContext(tool, key, activeTab);
     const advancedControls = document.getElementById(`${tool}-advanced-controls`);
@@ -3801,7 +3895,7 @@ function renderOutputSwitcher(mount, tabs, activeId, filterKey) {
     button.role = "tab";
     button.className = "output-switcher-btn";
     button.id = tabId(tab);
-    const panelId = evidenceDisplays[filterKey]?.id;
+    const panelId = evidenceDisplays[filterKey === "keypoint-pairwise" ? "keypoint" : filterKey]?.id;
     if (panelId) button.setAttribute("aria-controls", panelId);
     syncTabBusy(button);
     const label = button.firstChild;
@@ -4075,8 +4169,9 @@ function galleryEmptyMessage(entry, key) {
   message.className = "evidence-empty";
   const instructions = {
     keypoint: "Waiting for repeated-region results.",
-    "keypoint-pairwise": "Choose a reference image to compare it with the target.",
-    prnu: "Select references to run this comparison.",
+    "keypoint-pairwise": state.keypointReferenceId ? "Matching features…" : "Add a distinct comparison image.",
+    prnu: matchingResidualReferences(state.currentImage, state.sessionImages).length
+      ? "Comparing reference residuals…" : "Add a distinct reference with the same dimensions as the target.",
   };
   message.textContent = entry?.findings?.[0] || instructions[key] || "Results appear here after analysis.";
   return message;

@@ -239,16 +239,25 @@ async function prnu(file, references = []) {
   const noise = grayResidual(suspect);
   const pattern = new Float32Array(noise.length);
   let usable = 0;
+  const scores = [];
   for (const ref of selected) {
     const image = await loadPixels(ref).catch(() => null);
-    if (image?.width !== suspect.width || image.height !== suspect.height || hasTransparency(image.data)) continue;
+    const skipped = !image ? "Decode failed"
+      : image.width !== suspect.width || image.height !== suspect.height ? "Decoded dimensions differ"
+      : hasTransparency(image.data) ? "Contains transparency" : null;
+    if (skipped) {
+      scores.push({ skipped });
+      continue;
+    }
     const residual = grayResidual(image);
+    scores.push({ correlation: correlation(noise, residual, suspect.width, suspect.height, 1, 1, suspect.width - 1, suspect.height - 1) });
     for (let p = 0; p < pattern.length; p++) pattern[p] += residual[p];
     usable++;
   }
-  if (!usable) return { metrics: { available: false, reason: "None of the selected files decoded to opaque images with the target’s dimensions." } };
+  if (!usable) return { metrics: { available: false, reference_correlations: scores, reason: "None of the selected files decoded to opaque images with the target’s dimensions." } };
   for (let p = 0; p < pattern.length; p++) pattern[p] /= usable;
-  const global = correlation(noise, pattern, suspect.width, suspect.height, 1, 1, suspect.width - 1, suspect.height - 1);
+  const global = usable === 1 ? scores.find(score => !score.skipped).correlation
+    : correlation(noise, pattern, suspect.width, suspect.height, 1, 1, suspect.width - 1, suspect.height - 1);
   const tile = 128;
   const values = [];
   for (let y = 1; y < suspect.height - 1; y += tile) {
@@ -278,6 +287,7 @@ async function prnu(file, references = []) {
       global_correlation: global,
       tile_correlation_median: median,
       references_used: usable,
+      reference_correlations: scores,
       findings: [
         `Compared ${usable} of ${selected.length} selected reference images using a 3×3 high-pass residual.`,
         global !== null ? `Global residual correlation: ${global.toFixed(4)}.` : "Global correlation is undefined because a residual is constant.",

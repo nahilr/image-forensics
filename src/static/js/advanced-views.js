@@ -259,7 +259,7 @@ function renderQuantization(host, controls, target, references) {
   }
   const available = references.filter(reference => reference.inspection.metadata.jpeg_structure?.quantization_tables?.length);
   if (!available.length) {
-    host.append(element("p", "evidence-empty", "Add another JPEG target or comparison image in the case ribbon to compare quantization tables."));
+    host.append(element("p", "evidence-empty", "Open another JPEG target or add a JPEG in Pairwise matching to compare quantization tables."));
     return;
   }
   const selector = element("select", "select-input");

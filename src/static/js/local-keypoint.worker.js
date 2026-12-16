@@ -39,7 +39,7 @@ async function decodePixels(file) {
   }
 }
 
-async function analyzePairwise(targetFile, referenceFile) {
+async function analyzePairwise(targetFile, referenceFile, targetName, referenceName) {
   const [cv, targetDecoded, refDecoded] = await Promise.all([
     getCv(),
     decodePixels(targetFile),
@@ -85,7 +85,8 @@ async function analyzePairwise(targetFile, referenceFile) {
       }
     }
     const pairs = [...candidates.values()].sort((a, b) => a.ratio - b.ratio || a.distance - b.distance);
-    const inliers = homographyInliers(cv, pairs);
+    const geometry = {};
+    const inliers = homographyInliers(cv, pairs, geometry);
     const hasFit = Boolean(inliers?.length);
     const fitted = new Set(inliers);
     const shownPairs = [...fitted, ...pairs.filter(pair => !fitted.has(pair))];
@@ -103,6 +104,7 @@ async function analyzePairwise(targetFile, referenceFile) {
       geometric_inlier_ratio: inliers ? inliers.length / pairs.length : null,
       geometry_status: inliers === null ? "insufficient_candidates" : hasFit ? "fitted" : "no_fit",
       geometry_model: "RANSAC homography",
+      ...geometry,
       target_inlier_bbox_fraction: hasFit ? inlierBoundsFraction(inliers, "target", target.width, target.height) : null,
       reference_inlier_bbox_fraction: hasFit ? inlierBoundsFraction(inliers, "reference", reference.width, reference.height) : null,
       overlay_kind: pairs.length ? overlayKind : null,
@@ -121,8 +123,8 @@ async function analyzePairwise(targetFile, referenceFile) {
     context.fillRect(target.width, 0, reference.width, 26);
     context.fillStyle = "#f4f4f5";
     context.font = "12px sans-serif";
-    context.fillText(`Target · ${targetFile.name}`, 8, 17, Math.max(40, target.width - 16));
-    context.fillText(`Reference · ${referenceFile.name}`, target.width + 8, 17, Math.max(40, reference.width - 16));
+    context.fillText(`Target · ${targetName}`, 8, 17, Math.max(40, target.width - 16));
+    context.fillText(`Reference · ${referenceName}`, target.width + 8, 17, Math.max(40, reference.width - 16));
     const overlayLabel = hasFit ? "Homography inliers and descriptor candidates" : "Descriptor candidates";
     context.fillText(`${overlayLabel} · showing ${metrics.overlay_drawn_matches} of ${shownPairs.length}`, 8, 39, Math.max(40, target.width - 16));
     for (const pair of shownPairs.slice(0, 160)) {
@@ -164,13 +166,13 @@ function inlierBoundsFraction(pairs, side, width, height) {
   return (right - left) * (bottom - top) / (width * height);
 }
 
-function homographyInliers(cv, pairs) {
+function homographyInliers(cv, pairs, geometry) {
   if (pairs.length < 4) return null;
   return fittedInliers(cv, pairs, (target, reference, mask) =>
-    cv.findHomography(target, reference, cv.RANSAC, 4, mask, 2000, 0.995));
+    cv.findHomography(target, reference, cv.RANSAC, 4, mask, 2000, 0.995), geometry);
 }
 
-function fittedInliers(cv, pairs, fit) {
+function fittedInliers(cv, pairs, fit, geometry) {
   let target, reference, mask, transform;
   try {
     const n = pairs.length;
@@ -187,6 +189,7 @@ function fittedInliers(cv, pairs, fit) {
     reference = cv.matFromArray(n, 1, cv.CV_32FC2, rArr);
     mask = new cv.Mat();
     transform = fit(target, reference, mask);
+    if (geometry && !transform.empty()) geometry.homography = Array.from(transform.data64F);
     const flags = mask.data;
     return transform.empty() || flags.length !== n ? [] : pairs.filter((_, index) => flags[index]);
   } finally {
@@ -357,7 +360,7 @@ async function analyzeRepeatedRegions(file) {
 self.addEventListener("message", async ({ data }) => {
   const { id, key, file, referenceFile } = data || {};
   try {
-    const result = key === "keypoint-regions" ? await analyzeRepeatedRegions(file) : await analyzePairwise(file, referenceFile);
+    const result = key === "keypoint-regions" ? await analyzeRepeatedRegions(file) : await analyzePairwise(file, referenceFile, data.targetName, data.referenceName);
     self.postMessage({ id, type: "result", ...result });
   }
   catch (error) { self.postMessage({ id, type: "error", message: error instanceof Error ? error.message : String(error) }); }

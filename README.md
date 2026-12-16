@@ -13,8 +13,8 @@ A privacy-first, browser-only workspace for inspecting images and recording what
 | JPEG compression analysis | JPEG 8×8 block-artifact grid, 8×8 DCT AC energy and double-JPEG periodicity scan, and JPEG ghost sweep. |
 | Interactive PCA | Color decomposition with adjustable components, enhancement, and comparison. |
 | [Steganography](docs/steganography.md) | Original-byte inspection, entropy, signatures, PNG and BMP bit planes, RS and sample pair estimates, JPEG AC distributions, supplied-passphrase Steghide extraction and hashed downloads. |
-| Matching | Spatial copy-move candidates with sensitivity presets & displacement vectors, ORB feature matching and affine checks, pairwise ORB matching with RANSAC homography. |
-| Reference comparison | High-pass residual correlation against dimension-matched local references. |
+| Copy-move search | Spatial copy-move candidates with sensitivity presets and displacement vectors, ORB feature matching and affine checks. |
+| Image comparison | Pairwise ORB matching, RANSAC alignment, RGB differences, side-by-side file details and high-pass residual correlation against dimension-matched references. |
 | Geometry | NOAA solar position from GPS and capture time plus heuristic shadow-vector candidates. |
 
 Every result is descriptive. The application reports measurements and candidate regions for manual review; it does not assign an authenticity score or verdict.

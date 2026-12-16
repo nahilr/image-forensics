@@ -65,18 +65,32 @@ export function groupEvidenceFiles(files = []) {
     );
 }
 
-export function matchingResidualReferences(target, images) {
+export function targetReferences(target, images) {
+  if (!target?.id) return [];
+  return images.filter(item => item.role !== "suspect" && item.targetId === target.id);
+}
+
+export function residualReferencePlan(target, images) {
   const dims = target?.inspection?.metadata?.dimensions;
-  if (!dims) return [];
-  const seen = new Set([target.inspection.metadata.hashes?.sha256]);
-  return images.filter((image) => {
-    const meta = image.inspection?.metadata;
+  const targetHash = target?.inspection?.metadata?.hashes?.sha256;
+  const seen = new Set();
+  let index = 0;
+  return targetReferences(target, images).filter(item => item.role === "prnu").map(item => {
+    const meta = item.inspection?.metadata;
     const hash = meta?.hashes?.sha256;
-    if (image.role !== "prnu" || meta?.dimensions?.width !== dims.width ||
-        meta.dimensions.height !== dims.height || (hash && seen.has(hash))) return false;
+    if (!dims) return { item, reason: "Choose a target" };
+    if (hash && hash === targetHash) return { item, reason: "Identical to target" };
+    if (meta?.dimensions?.width !== dims.width || meta.dimensions.height !== dims.height)
+      return { item, reason: `Requires ${dims.width} × ${dims.height}` };
+    if (hash && seen.has(hash)) return { item, reason: "Duplicate reference" };
+    if (index >= 6) return { item, reason: "Six-reference limit" };
     if (hash) seen.add(hash);
-    return true;
-  }).slice(0, 6);
+    return { item, index: index++ };
+  });
+}
+
+export function matchingResidualReferences(target, images) {
+  return residualReferencePlan(target, images).filter(entry => !entry.reason).map(entry => entry.item);
 }
 
 function runWorker(key, image, references, signal, options, extra = {}, onProgress) {
@@ -84,7 +98,9 @@ function runWorker(key, image, references, signal, options, extra = {}, onProgre
     signal.throwIfAborted();
     const id = crypto.randomUUID();
     const pairwise = key === "keypoint-pairwise";
-    const worker = pairwise || key === "keypoint-regions"
+    const worker = pairwise && options?.matrix
+      ? new Worker(new URL("./pairwise.worker.js", import.meta.url), { type: "module" })
+      : pairwise || key === "keypoint-regions"
       ? new Worker(new URL("./local-keypoint.worker.js", import.meta.url), { type: "module" })
       : new Worker(new URL("./local-analysis.worker.js", import.meta.url), { type: "module" });
     const finish = (callback, value) => {
@@ -123,6 +139,7 @@ function runWorker(key, image, references, signal, options, extra = {}, onProgre
         options,
         references: pairwise ? [] : references.map(displayImageBytes),
         referenceFile: pairwise ? displayImageBytes(references[0]) : null,
+        ...(pairwise ? { targetName: image.filename, referenceName: references[0].filename } : {}),
         ...extra,
       });
     } catch (error) {
@@ -495,6 +512,10 @@ export function mergeAnalysisOutput(previous, result, outputName) {
   const evidenceFiles = previous.evidence_files.filter(file => file.name !== outputName);
   const evidence_files = [...evidenceFiles, ...result.evidence_files];
   const metrics = { ...previous.metrics, ...result.metrics };
+  if (result.key === "keypoint-pairwise") {
+    for (const file of result.evidence_files) file.seconds = result.seconds;
+    return { ...previous, metrics, evidence_files };
+  }
   if (result.key !== "keypoint") {
     const combined = { ...result, metrics, evidence_files, findings: [], limitations: [], observations: [] };
     describeStatistics(combined, { metrics });
@@ -554,7 +575,18 @@ export async function analyzeModule(key, image, references, signal, options, onO
         onOutput(null, partial);
       });
       signal.throwIfAborted();
-      describeWorkerResult(result, output);
+      if (key === "keypoint-pairwise" && options?.matrix) {
+        const diff = options.view === "difference";
+        result.metrics = { comparison: { registration: options.method, ...output.metrics } };
+        result.evidence_files.push(evidence(options.outputName, output.evidence,
+          diff ? "Absolute RGB difference · 4×" : "Reference in target coordinates",
+          true, diff ? "Difference" : "Registration", {
+            kind: diff ? "difference" : "comparison",
+            description: `${options.method}. ${diff
+              ? "Brighter channels differ more. Display gain is 4×, measurements use unscaled values."
+              : "Use Compare to slide between images or Overlay to blend them."} Transparent pixels are excluded.`,
+          }));
+      } else describeWorkerResult(result, output);
       if (key === "keypoint" && result.status === "complete" && !result.metrics?.quantized_preview && !options?.outputName) {
         onOutput?.("repeated_region_feature_matches.png", result);
         await addRegionFeatureCheck(result, image, signal);

@@ -193,12 +193,16 @@ The engine uses the full decoded dimensions. For JPEG and 8-bit truecolour PNG i
 - Retains the closest match per reference descriptor and ranks candidates by their nearest-neighbor ratio and distance.
 - With at least four pairs it can fit a homography using RANSAC with a 4 px residual tolerance. The overlay shows descriptor candidates and marks fitted inliers in amber. The report gives each inlier bounding-box area when measurable.
 
+Aligned view and Difference run on demand at decoded target resolution. The target-to-reference homography is used when at least 12 matches and 10% of candidates fit, each inlier bounding box covers at least 5% of its image and the projection stays finite across the target. These are heuristic display safeguards. If the fit fails these checks, equal-size images use the original grid and unequal-size comparisons stop.
+
+The worker samples reference RGB by bilinear interpolation, rounds to 8-bit channels and excludes out-of-bounds or nonopaque samples. Overlap is measured against the full target area. Mean absolute error, root mean square error and maximum absolute error use the unamplified channel differences. The difference PNG multiplies each absolute difference by four and clips at 255. Interpolation, camera motion and compression can all create visible residuals.
+
 ## 7. Reference residuals
 
 - Target and references decode at source resolution.
 - References must decode to the **same source dimensions** as the target, be opaque, and not duplicate the target SHA-256. Up to six are used.
 - Residual = luma minus the 3×3 mean (a high-pass filter).
-- The reference pattern is the mean residual across usable references.
+- Each usable reference gets its own Pearson correlation with the target residual. The global score and tile map use the mean residual across usable references. The global score can differ from the average of individual correlations.
 - Pearson correlation excludes the one-pixel border without a complete 3×3 neighborhood. The interior is measured globally and in tiles up to **128×128**, including partial edge tiles.
 - The overlay tints tiles blue for positive and orange for negative correlation, with opacity proportional to magnitude.
 - This is **not** PRNU estimation: there is no geometric alignment, no sensor calibration, and no source attribution.
@@ -242,6 +246,8 @@ Portable HTML additionally renders report-only PC3, baseline ELA, thumbnail RGB 
 | `spatial_copy_move_candidates.png` | Copy-move | Cluster overlay. |
 | `repeated_region_feature_matches.png` | Copy-move ORB | ORB affine inliers. |
 | `pairwise_orb_matches.png` | Pairwise | Side-by-side correspondences. |
+| `pairwise_aligned.png` | Pairwise | Reference sampled on the target grid. |
+| `pairwise_difference.png` | Pairwise | Absolute RGB differences at 4× display gain. |
 | `reference_residual_map.png` | Residuals | Per-tile correlation tint. |
 | `shadow_candidate_map.png` | Shadow | Candidate shadow vectors. |
 

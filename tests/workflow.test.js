@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { analyzeModule, buildReport, groupEvidenceFiles, matchingResidualReferences } from "../src/static/js/local-mode.js";
+import { analyzeModule, buildReport, groupEvidenceFiles, matchingResidualReferences, residualReferencePlan, targetReferences } from "../src/static/js/local-mode.js";
 
 const exec = promisify(execFile);
 function image(id, hash = id, width = 50, height = 40, role = "prnu") {
@@ -19,11 +19,31 @@ function image(id, hash = id, width = 50, height = 40, role = "prnu") {
   };
 }
 
+test("targets own independent comparison and noise inputs, even for identical files", () => {
+  const a = image("a", "a", 50, 40, "suspect");
+  const b = { ...a, id: "b" };
+  const noiseA = { ...image("one", "shared"), targetId: a.id };
+  const noiseB = { ...image("two", "shared"), targetId: b.id };
+  const pair = { ...image("pair"), role: "compare", targetId: b.id };
+  const images = [a, b, image("legacy"), noiseA, noiseB, pair];
+  assert.deepEqual(targetReferences(null, images), []);
+  assert.deepEqual(targetReferences(a, images), [noiseA]);
+  assert.deepEqual(targetReferences(b, images), [noiseB, pair]);
+  assert.deepEqual(matchingResidualReferences(a, images), [noiseA]);
+  assert.deepEqual(matchingResidualReferences(b, images), [noiseB]);
+});
+
 test("reference sets preserve order, exclude matching bytes and dimensions, and cap the worker input", () => {
   const target = image("target");
   const candidates = [image("same", "target"), image("wrong-size", "other", 20, 40), image("comparison", "other", 50, 40, "compare")];
   for (let i = 0; i < 8; i++) candidates.push(image(String(i)));
   candidates.splice(4, 0, image("duplicate", "0"));
+  for (const candidate of candidates) candidate.targetId = target.id;
+  const plan = residualReferencePlan(target, candidates);
+  assert.deepEqual(plan.map(entry => entry.reason ?? entry.index), [
+    "Identical to target", "Requires 50 × 40", 0, "Duplicate reference", 1, 2, 3, 4, 5,
+    "Six-reference limit", "Six-reference limit",
+  ]);
   assert.deepEqual(matchingResidualReferences(target, candidates).map(({ id }) => id), ["0", "1", "2", "3", "4", "5"]);
 });
 

@@ -92,19 +92,21 @@ sequenceDiagram
 
 | Role | Used by | Rules |
 | --- | --- | --- |
-| `target` | All tools | Exactly one active target per case at a time; selecting another switches the workspace. |
+| `suspect` | All tools | Exactly one active target per case at a time; selecting another switches the workspace. |
 | `compare` | Pairwise ORB matching | Choose one reference for the pairwise run. |
 | `prnu` | Reference residuals | Must decode to the same pixel dimensions as the target; up to six references are used, excluding identical SHA-256. |
+
+Each comparison or noise reference belongs to one target through `targetId`. To use the same file with another target, select that target and upload the file separately.
 
 The case is local to one browser profile on one device. It is not synchronised and is not encrypted at rest beyond the browser's own storage protections.
 
 ## Storage schema
 
 - Database: `image-forensics-studio`, version `2`.
-- Object store `images`, key path `id`; value fields: `id`, `name`, `role`, `file`, `inspection`, `createdAt`, `order`, `lastModified`.
+- Object store `images`, key path `id`; value fields: `id`, `name`, `role`, `targetId`, `file`, `inspection`, `createdAt`, `order`, `lastModified`.
 - Object store `case`, key `active-target`; value: the active image id.
 - Analysis results and evidence `blob:` URLs are held in page memory, not IndexedDB. After reload, saved images and inspection metadata return, but analysis must be run again and reports regenerated.
-- `clearLocalImages` removes every record. There is no partial deletion UI.
+- `clearLocalImages` removes every record. Case overview removes individual references. Removing a target from the ribbon also removes its attached files in one transaction after confirmation.
 
 IndexedDB can be blocked by another tab holding an older schema version; the store rejects with a message asking the user to close other tabs.
 

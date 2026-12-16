@@ -72,6 +72,7 @@ export function saveLocalImages(items) {
         id: item.id,
         name: item.filename,
         role: item.role,
+        targetId: item.targetId,
         file: item.file,
         inspection: item.inspection,
         createdAt: item.createdAt ?? now,
@@ -92,10 +93,12 @@ export async function listLocalImages() {
   const records = await withStores([IMAGE_STORE], "readonly", (transaction) => transaction.objectStore(IMAGE_STORE).getAll());
   // getAll starts in primary-key order, which also breaks ties between older records.
   records.sort((left, right) => (left.createdAt ?? 0) - (right.createdAt ?? 0) || (left.order ?? 0) - (right.order ?? 0));
+  const targetIds = new Set(records.filter(record => record.role === "suspect").map(record => record.id));
   const refreshed = [];
   const items = [];
   // Each refresh reads and hashes a whole image. Keep older cases from starting all the inspection workers at once.
   for (const record of records) {
+    if (record.role !== "suspect" && !targetIds.has(record.targetId)) continue;
     const file = new File([record.file], record.name, {
       type: record.file.type,
       lastModified: record.lastModified ?? 0,
@@ -116,6 +119,7 @@ export async function listLocalImages() {
       filename: record.name,
       file,
       role: record.role,
+      targetId: record.targetId,
       inspection,
       createdAt: record.createdAt ?? 0,
     });
@@ -154,13 +158,14 @@ export function readActiveTarget() {
   return withStores([CASE_STORE], "readonly", (transaction) => transaction.objectStore(CASE_STORE).get(ACTIVE_TARGET_KEY));
 }
 
-export function deleteLocalImage(id) {
+export function deleteLocalImages(ids) {
   return withStores([IMAGE_STORE, CASE_STORE], "readwrite", (transaction) => {
-    transaction.objectStore(IMAGE_STORE).delete(id);
+    const images = transaction.objectStore(IMAGE_STORE);
+    for (const id of ids) images.delete(id);
     const caseStore = transaction.objectStore(CASE_STORE);
     const lookup = caseStore.get(ACTIVE_TARGET_KEY);
     lookup.onsuccess = () => {
-      if (lookup.result === id) caseStore.delete(ACTIVE_TARGET_KEY);
+      if (ids.includes(lookup.result)) caseStore.delete(ACTIVE_TARGET_KEY);
     };
   });
 }

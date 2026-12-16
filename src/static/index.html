@@ -60,9 +60,9 @@
 
       <div class="ribbon-divider" aria-hidden="true"></div>
 
-      <div id="ribbon-filmstrip" class="ribbon-filmstrip" aria-label="Session images">
+      <div id="ribbon-filmstrip" class="ribbon-filmstrip" aria-label="Target images">
         <div id="ribbon-empty-hint" class="ribbon-empty-hint">
-          <span>No image loaded</span>
+          <span>No target loaded</span>
         </div>
       </div>
 
@@ -296,7 +296,7 @@
         </div>
 
         <div class="nav-group">
-          <h2 class="nav-section-title">Reference comparison</h2>
+          <h2 class="nav-section-title">Image comparison</h2>
 
           <button class="nav-tab" data-target="tab-keypoint" data-analysis-mode="pairwise">
             <span class="nav-tab-icon">
@@ -306,7 +306,7 @@
             </span>
             <span class="nav-tab-text">
               <span class="nav-tab-label">Pairwise matching</span>
-              <span class="nav-tab-sub">Target vs comparison ORB</span>
+              <span class="nav-tab-sub">ORB matches &amp; RGB differences</span>
             </span>
           </button>
 
@@ -318,7 +318,7 @@
             </span>
             <span class="nav-tab-text">
               <span class="nav-tab-label">Reference residuals</span>
-              <span class="nav-tab-sub">Residual correlation</span>
+              <span class="nav-tab-sub">Global &amp; local correlation</span>
             </span>
             <span id="badge-nav-prnu" class="nav-tab-badge hidden"></span>
           </button>
@@ -1718,7 +1718,7 @@
             <div id="keypoint-input-panel" class="dock-card space-y-3 hidden" role="group" aria-labelledby="keypoint-input-title">
               <div class="dock-card-header"><span id="keypoint-input-title">Comparison image</span></div>
               <p id="keypoint-input-description" class="text-xs text-zinc-400">Choose a reference image to compare it with the target.</p>
-              <button id="btn-upload-compare" type="button" class="case-action-btn w-full justify-center">Add comparison image</button>
+              <button id="btn-upload-compare" type="button" class="case-action-btn w-full justify-center">Add comparison images</button>
               <div id="keypoint-reference-controls" class="hidden space-y-3">
                 <div>
                   <label for="keypoint-reference-select" class="dock-label">Reference image</label>
@@ -1729,7 +1729,7 @@
               </div>
               <p id="keypoint-reference-status" class="text-xs text-zinc-400" aria-live="polite">Pairwise comparison needs one reference image.</p>
               <input type="hidden" id="keypoint-mode" value="copy-move">
-              <input type="file" id="compare-file-input" class="hidden" accept="image/*,.tif,.tiff">
+              <input type="file" id="compare-file-input" multiple class="hidden" accept="image/*,.tif,.tiff">
             </div>
 
             <form id="clone-settings" class="dock-card space-y-3" aria-label="Spatial copy-move settings">

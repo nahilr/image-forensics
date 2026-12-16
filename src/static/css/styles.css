@@ -1220,6 +1220,7 @@ body.no-target #workspace-empty-state:not(.hidden) { display: flex; }
 }
 
 .reference-chip {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1228,6 +1229,21 @@ body.no-target #workspace-empty-state:not(.hidden) { display: flex; }
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   font-size: 12px;
+}
+.reference-remove {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.reference-remove svg { width: 16px; height: 16px; }
+.reference-remove:hover, .reference-remove:focus-visible {
+  color: var(--status-warning-text);
+  background: var(--status-warning-bg);
 }
 .reference-chip img {
   width: 26px;
@@ -2100,6 +2116,7 @@ input[type="range"]:not(.slider-range):disabled {
 }
 
 .analysis-reference-list {
+  overflow-wrap: anywhere;
   display: grid;
   gap: 4px;
   max-height: 120px;
@@ -3200,3 +3217,20 @@ dialog::backdrop {
   box-shadow: 0 0 0 1px #111, inset 0 0 0 1px #111;
   pointer-events: none;
 }
+
+.pairwise-details table {
+  width: 100%;
+  table-layout: fixed;
+  font-size: 13px;
+  text-align: left;
+}
+.pairwise-details th, .pairwise-details td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.pairwise-details th:first-child { width: max(25%, 6.5rem); }
+.pairwise-details tbody th { color: var(--text-secondary); font-weight: 500; }
+.pairwise-details tbody tr:last-child td { font: 11px var(--font-mono); }
+.pairwise-changed { background: var(--status-warning-bg); color: var(--status-warning-text); }
