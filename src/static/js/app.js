@@ -1412,7 +1412,7 @@ function runPcaPreview(item = state.currentImage) {
     if (prev?.url) URL.revokeObjectURL(prev.url);
     pcaCache.set(item.id, {
       url: URL.createObjectURL(data.evidence),
-      label: `Interactive PCA (${statusText})`,
+      label: `PCA decomposition (${statusText})`,
       filename,
       statusText,
       optionsKey,
@@ -1743,9 +1743,9 @@ for (const mode of ["hidden","color"]) {
 // ---------------------------------------------------------------------------
 
 const canvasComparisons = {
-  "level-sweep": "Tone Analysis preview",
+  "level-sweep": "Tone analysis preview",
   luminance: "Color analysis preview",
-  noise: "Median residual",
+  noise: "Noise analysis preview",
   ela: "JPEG recompression preview",
 };
 
@@ -2410,7 +2410,7 @@ async function renderFastELA() {
     canvas.hidden = false;
     status.textContent = [
       state.elaDisplayMode === "ghost"
-        ? `ELA difference heatmap at Q${quality} (palette runs from low to high error).`
+        ? `Intensity heatmap at Q${quality} (palette runs from low to high error).`
         : source.jpeg ? "JPEG recompression preview." : "JPEG conversion preview for a non-JPEG source.",
       width !== sourceImgElement.naturalWidth || height !== sourceImgElement.naturalHeight
         ? `Reduced to ${width} × ${height} pixels.`

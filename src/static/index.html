@@ -110,7 +110,7 @@
             </span>
             <span class="nav-tab-text">
               <span class="nav-tab-label">Case overview</span>
-              <span class="nav-tab-sub">Intake, target & triage</span>
+              <span class="nav-tab-sub">Target, intake &amp; triage</span>
             </span>
           </button>
         </div>
@@ -126,7 +126,7 @@
             </span>
             <span class="nav-tab-text">
               <span class="nav-tab-label">Metadata</span>
-              <span class="nav-tab-sub">EXIF, GPS, JPEG, C2PA</span>
+              <span class="nav-tab-sub">EXIF, GPS, JPEG &amp; C2PA</span>
             </span>
             <span id="badge-nav-metadata" class="nav-tab-badge hidden"></span>
           </button>
@@ -139,7 +139,7 @@
             </span>
             <span class="nav-tab-text">
               <span class="nav-tab-label">Steganography</span>
-              <span class="nav-tab-sub">Bit planes, data, Steghide</span>
+              <span class="nav-tab-sub">Bit planes, strings &amp; hex</span>
             </span>
           </button>
         </div>
@@ -155,7 +155,7 @@
             </span>
             <span class="nav-tab-text">
               <span class="nav-tab-label">Pixel magnifier</span>
-              <span class="nav-tab-sub">Loupe &amp; color readout</span>
+              <span class="nav-tab-sub">Zoom loupe &amp; RGB readout</span>
             </span>
           </button>
 
@@ -166,20 +166,20 @@
               </svg>
             </span>
             <span class="nav-tab-text">
-              <span class="nav-tab-label">Tone Analysis</span>
-              <span class="nav-tab-sub">Level sweep &amp; adjustments</span>
+              <span class="nav-tab-label">Tone analysis</span>
+              <span class="nav-tab-sub">Level sweep &amp; tones</span>
             </span>
           </button>
 
           <button class="nav-tab" data-target="tab-luminance">
             <span class="nav-tab-icon">
               <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
+                <circle cx="9.5" cy="9.5" r="4.5"/><circle cx="14.5" cy="9.5" r="4.5"/><circle cx="12" cy="14" r="4.5"/>
               </svg>
             </span>
             <span class="nav-tab-text">
-              <span class="nav-tab-label">Color Analysis</span>
-              <span class="nav-tab-sub">Channels &amp; luminance gradient</span>
+              <span class="nav-tab-label">Color analysis</span>
+              <span class="nav-tab-sub">Channels &amp; gradients</span>
             </span>
           </button>
 
@@ -190,48 +190,9 @@
               </svg>
             </span>
             <span class="nav-tab-text">
-              <span class="nav-tab-label">Noise residual</span>
-              <span class="nav-tab-sub">Median-filter residual</span>
+              <span class="nav-tab-label">Noise analysis</span>
+              <span class="nav-tab-sub">Median, variance &amp; edges</span>
             </span>
-          </button>
-
-          <button class="nav-tab" data-target="tab-ela">
-            <span class="nav-tab-icon">
-              <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
-              </svg>
-            </span>
-            <span class="nav-tab-text">
-              <span class="nav-tab-label">Error level analysis</span>
-              <span class="nav-tab-sub">Interactive recompression differences</span>
-            </span>
-            <span id="badge-nav-ela" class="nav-tab-badge hidden"></span>
-          </button>
-
-          <button class="nav-tab" data-target="tab-statistical">
-            <span class="nav-tab-icon">
-              <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M16 8v8m-4-5v5m-4-2v2m-2 4h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
-              </svg>
-            </span>
-            <span class="nav-tab-text">
-              <span class="nav-tab-label">Frequency analysis</span>
-              <span class="nav-tab-sub">FFT, power &amp; local spectra</span>
-            </span>
-            <span id="badge-nav-statistical" class="nav-tab-badge hidden"></span>
-          </button>
-
-          <button class="nav-tab" data-target="tab-jpeg-compression">
-            <span class="nav-tab-icon">
-              <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M16 8v8m-4-5v5m-4-2v2m-2 4h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
-              </svg>
-            </span>
-            <span class="nav-tab-text">
-              <span class="nav-tab-label">JPEG compression analysis</span>
-              <span class="nav-tab-sub">Block grid, DCT &amp; ghost sweep</span>
-            </span>
-            <span id="badge-nav-jpeg-compression" class="nav-tab-badge hidden"></span>
           </button>
 
           <button class="nav-tab" data-target="tab-pca">
@@ -241,10 +202,53 @@
               </svg>
             </span>
             <span class="nav-tab-text">
-              <span class="nav-tab-label">Interactive PCA</span>
-              <span class="nav-tab-sub">Color decomposition</span>
+              <span class="nav-tab-label">PCA decomposition</span>
+              <span class="nav-tab-sub">Components &amp; anomalies</span>
             </span>
           </button>
+
+          <hr class="nav-divider" aria-hidden="true">
+
+          <button class="nav-tab" data-target="tab-ela">
+            <span class="nav-tab-icon">
+              <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
+              </svg>
+            </span>
+            <span class="nav-tab-text">
+              <span class="nav-tab-label">Error level analysis</span>
+              <span class="nav-tab-sub">JPEG save differences</span>
+            </span>
+            <span id="badge-nav-ela" class="nav-tab-badge hidden"></span>
+          </button>
+
+          <button class="nav-tab" data-target="tab-jpeg-compression">
+            <span class="nav-tab-icon">
+              <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4h16v16H4zM4 10h16M4 16h16M10 4v16M16 4v16"/>
+              </svg>
+            </span>
+            <span class="nav-tab-text">
+              <span class="nav-tab-label">JPEG compression</span>
+              <span class="nav-tab-sub">Block grid, DCT &amp; ghost</span>
+            </span>
+            <span id="badge-nav-jpeg-compression" class="nav-tab-badge hidden"></span>
+          </button>
+
+          <button class="nav-tab" data-target="tab-statistical">
+            <span class="nav-tab-icon">
+              <svg aria-hidden="true" focusable="false" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 12h2l2.5-6 3 12 3-9 2.5 5 2-2h3"/>
+              </svg>
+            </span>
+            <span class="nav-tab-text">
+              <span class="nav-tab-label">Frequency analysis</span>
+              <span class="nav-tab-sub">FFT, power &amp; resampling</span>
+            </span>
+            <span id="badge-nav-statistical" class="nav-tab-badge hidden"></span>
+          </button>
+
+          <hr class="nav-divider" aria-hidden="true">
 
           <button class="nav-tab" data-target="tab-keypoint" data-analysis-mode="copy-move">
             <span class="nav-tab-icon">
@@ -254,7 +258,7 @@
             </span>
             <span class="nav-tab-text">
               <span class="nav-tab-label">Copy-move search</span>
-              <span class="nav-tab-sub">Repeated region blocks</span>
+              <span class="nav-tab-sub">Cloned blocks &amp; ORB</span>
             </span>
             <span id="badge-nav-keypoint" class="nav-tab-badge hidden"></span>
           </button>
@@ -267,7 +271,7 @@
             </span>
             <span class="nav-tab-text">
               <span class="nav-tab-label">Shadow &amp; solar</span>
-              <span class="nav-tab-sub">Sun azimuth &amp; vectors</span>
+              <span class="nav-tab-sub">Sun angle &amp; vectors</span>
             </span>
             <span id="badge-nav-shadow" class="nav-tab-badge hidden"></span>
           </button>
@@ -284,7 +288,7 @@
             </span>
             <span class="nav-tab-text">
               <span class="nav-tab-label">Pairwise matching</span>
-              <span class="nav-tab-sub">ORB comparison</span>
+              <span class="nav-tab-sub">Target vs comparison ORB</span>
             </span>
           </button>
 
@@ -296,7 +300,7 @@
             </span>
             <span class="nav-tab-text">
               <span class="nav-tab-label">Reference residuals</span>
-              <span class="nav-tab-sub">High-pass comparison</span>
+              <span class="nav-tab-sub">Residual correlation</span>
             </span>
             <span id="badge-nav-prnu" class="nav-tab-badge hidden"></span>
           </button>
@@ -312,7 +316,7 @@
           </span>
           <span class="nav-tab-text">
             <span class="nav-tab-label">Export dossier</span>
-            <span class="nav-tab-sub">Markdown, JSON, HTML</span>
+            <span class="nav-tab-sub">Markdown, JSON &amp; HTML</span>
           </span>
         </button>
       </nav>
@@ -630,12 +634,12 @@
           <div class="studio-stage-scrollable space-y-4 text-sm">
             <div class="subtabs-bar" id="steg-tablist" aria-label="Steganography sections">
               <button type="button" class="subtab-btn" id="steg-tab-overview" aria-selected="true" aria-controls="steg-panel-overview">Overview</button>
-              <button type="button" class="subtab-btn" id="steg-tab-planes" aria-selected="false" aria-controls="steg-panel-planes">Stored bit planes</button>
+              <button type="button" class="subtab-btn" id="steg-tab-planes" aria-selected="false" aria-controls="steg-panel-planes">Bit planes</button>
               <button type="button" class="subtab-btn" id="steg-tab-hidden" aria-selected="false" aria-controls="steg-panel-hidden">Hidden pixels</button>
-              <button type="button" class="subtab-btn" id="steg-tab-stats" aria-selected="false" aria-controls="steg-panel-stats">Statistical indicators</button>
-              <button type="button" class="subtab-btn" id="steg-tab-embedded" aria-selected="false" aria-controls="steg-panel-embedded">Embedded data &amp; strings</button>
-              <button type="button" class="subtab-btn" id="steg-tab-carrier" aria-selected="false" aria-controls="steg-panel-carrier">Steghide extraction</button>
-              <button type="button" class="subtab-btn" id="steg-tab-hex" aria-selected="false" aria-controls="steg-panel-hex">Hex viewer</button>
+              <button type="button" class="subtab-btn" id="steg-tab-stats" aria-selected="false" aria-controls="steg-panel-stats">LSB statistics</button>
+              <button type="button" class="subtab-btn" id="steg-tab-embedded" aria-selected="false" aria-controls="steg-panel-embedded">Strings &amp; streams</button>
+              <button type="button" class="subtab-btn" id="steg-tab-carrier" aria-selected="false" aria-controls="steg-panel-carrier">Steghide carrier</button>
+              <button type="button" class="subtab-btn" id="steg-tab-hex" aria-selected="false" aria-controls="steg-panel-hex">Hex &amp; entropy</button>
             </div>
             <p id="steg-prompt" class="panel-card">Scan results appear here when available.</p>
             <p id="steg-warnings" role="status" class="text-amber-400 empty:hidden"></p>
@@ -883,7 +887,7 @@
       <section id="tab-level-sweep" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
-            <h2 class="workspace-heading">Tone Analysis</h2>
+            <h2 class="workspace-heading">Tone analysis</h2>
           </div>
           <div class="inspection-actions">
             <div class="inspection-slot"></div>
@@ -898,8 +902,8 @@
 
         <div class="studio-body">
           <div class="studio-stage-scrollable space-y-4">
-            <div class="output-switcher" id="sweep-tablist" aria-label="Tone Analysis views">
-              <button type="button" class="output-switcher-btn" id="sweep-tab-slice" aria-selected="true" aria-controls="sweep-slice-controls">Level Sweep</button>
+            <div class="output-switcher" id="sweep-tablist" aria-label="Tone analysis views">
+              <button type="button" class="output-switcher-btn" id="sweep-tab-slice" aria-selected="true" aria-controls="sweep-slice-controls">Level sweep</button>
               <button type="button" class="output-switcher-btn" id="sweep-tab-adjust" aria-selected="false" aria-controls="sweep-adjust-controls">Tone adjustments</button>
             </div>
             <div class="studio-stage">
@@ -999,7 +1003,7 @@
       <section id="tab-luminance" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
-            <h2 class="workspace-heading">Color Analysis</h2>
+            <h2 class="workspace-heading">Color analysis</h2>
           </div>
           <div class="inspection-actions">
             <div class="inspection-slot"></div>
@@ -1099,7 +1103,7 @@
       <section id="tab-noise" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
-            <h2 class="workspace-heading">Noise residual</h2>
+            <h2 class="workspace-heading">Noise analysis</h2>
           </div>
           <div class="inspection-actions">
             <div class="inspection-slot"></div>
@@ -1200,9 +1204,9 @@
 
         <div class="studio-body">
           <div class="studio-stage-scrollable space-y-4">
-            <div id="ela-tablist" class="output-switcher" aria-label="Ela views">
-              <button type="button" class="output-switcher-btn" id="ela-view-ela" data-view-mode="ela" aria-selected="true" aria-controls="ela-live-panel">Error level analysis</button>
-              <button type="button" class="output-switcher-btn" id="ela-view-ghost" data-view-mode="ghost" aria-selected="false" aria-controls="ela-live-panel">Difference heatmap</button>
+            <div id="ela-tablist" class="output-switcher" aria-label="Error level views">
+              <button type="button" class="output-switcher-btn" id="ela-view-ela" data-view-mode="ela" aria-selected="true" aria-controls="ela-live-panel">Difference</button>
+              <button type="button" class="output-switcher-btn" id="ela-view-ghost" data-view-mode="ghost" aria-selected="false" aria-controls="ela-live-panel">Intensity heatmap</button>
             </div>
             <div id="tool-content-ela" class="w-full">
               <div id="ela-live-panel" class="studio-stage-card" role="tabpanel">
@@ -1345,7 +1349,7 @@
       <section id="tab-jpeg-compression" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
-            <h2 class="workspace-heading">JPEG compression analysis</h2>
+            <h2 class="workspace-heading">JPEG compression</h2>
             <button type="button" class="view-btn" data-run-module="jpeg-compression">
               <span>Run analysis</span>
             </button>
@@ -1452,7 +1456,7 @@
       <section id="tab-pca" class="tab-content hidden studio-view">
         <div class="studio-header">
           <div class="studio-title-group">
-            <h2 class="workspace-heading">Interactive PCA</h2>
+            <h2 class="workspace-heading">PCA decomposition</h2>
           </div>
           <div class="inspection-actions">
             <div class="inspection-slot"></div>
@@ -1467,8 +1471,8 @@
 
         <div class="studio-body">
           <div id="tool-content-pca" class="studio-stage-scrollable space-y-4">
-            <div id="pca-tablist" class="output-switcher" aria-label="Pca views">
-              <button type="button" class="output-switcher-btn" id="pca-view-decomposition" data-view-mode="decomposition" aria-selected="true" aria-controls="pca-preview-card">Color decomposition</button>
+            <div id="pca-tablist" class="output-switcher" aria-label="PCA views">
+              <button type="button" class="output-switcher-btn" id="pca-view-decomposition" data-view-mode="decomposition" aria-selected="true" aria-controls="pca-preview-card">Color components</button>
               <button type="button" class="output-switcher-btn" id="pca-view-anomaly" data-view-mode="anomaly" aria-selected="false" aria-controls="pca-preview-card">Regional anomalies</button>
             </div>
             <article id="pca-preview-card" class="evidence-card" role="tabpanel">
@@ -1480,7 +1484,7 @@
                   <a id="pca-preview-download" class="evidence-action hidden" download="pca_preview.png">Download</a>
                 </div>
               </div>
-              <button id="pca-preview-zoom" type="button" class="evidence-card-preview hidden" aria-label="Enlarge Interactive PCA preview">
+              <button id="pca-preview-zoom" type="button" class="evidence-card-preview hidden" aria-label="Enlarge PCA decomposition preview">
                 <img id="pca-preview-image" alt="" class="evidence-card-img">
               </button>
             </article>
@@ -1488,7 +1492,7 @@
 
           <aside class="studio-dock" aria-label="PCA controls">
             <div id="pca-controls-card" class="dock-card space-y-3">
-              <div class="dock-card-header"><span>Interactive PCA</span></div>
+              <div class="dock-card-header"><span>PCA settings</span></div>
               <form id="pca-preview-form" class="space-y-3">
                 <div id="pca-presets" class="dock-control" role="group" aria-labelledby="pca-presets-label">
                   <span id="pca-presets-label" class="dock-label">Presets</span>
