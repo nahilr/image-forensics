@@ -1102,6 +1102,10 @@ function updateCaseControls() {
     }
     btn.disabled = state.intakeBusy || !state.currentImage || advancedViews.active() || busy;
     setRunButtonBusy(btn, busy);
+    for (const applyBtn of document.querySelectorAll(`[data-apply-module="${key}"]`)) {
+      applyBtn.disabled = btn.disabled;
+      setRunButtonBusy(applyBtn, busy);
+    }
   }
   for (const btn of document.querySelectorAll("[data-remove-case-file]")) btn.disabled = state.intakeBusy;
   refreshAdvancedInputControls();
@@ -1291,29 +1295,51 @@ function syncPcaCardUi(imageId) {
   const metrics = document.getElementById("pca-metrics");
   metrics.replaceChildren();
   if (cached?.metrics) {
-    const values = document.createElement("p");
-    values.textContent = cached.metrics.variance_pct.map((variance, index) =>
-      `PC${index + 1}: ${variance}% variance (eigenvalue ${cached.metrics.eigenvalues[index]})`).join(" · ");
-    metrics.append(values);
+    const rows = document.createElement("dl");
+    rows.className = "hud-metrics";
+    cached.metrics.variance_pct.forEach((variance, index) => {
+      const row = document.createElement("div");
+      const dt = document.createElement("dt");
+      dt.textContent = `PC${index + 1} variance`;
+      const dd = document.createElement("dd");
+      dd.textContent = `${variance}% (λ ${cached.metrics.eigenvalues[index]})`;
+      row.append(dt, dd);
+      rows.append(row);
+    });
     const anomaly = cached.metrics.anomaly;
     if (anomaly) {
-      const legend = document.createElement("p");
-      legend.textContent = `${anomaly.flagged} of ${anomaly.measured} regions (up to 32 × 32 px each) reached ${anomaly.threshold}× the image-wide RMS. Colors span 0–${anomaly.threshold}×.`;
-      metrics.append(legend);
-      if (anomaly.regions.length) {
-        const details = document.createElement("details");
-        const heading = document.createElement("summary");
-        heading.textContent = `Strongest regions (${anomaly.regions.length})`;
-        const list = document.createElement("ul");
-        for (const { x, y, ratio } of anomaly.regions) {
-          const item = document.createElement("li");
-          item.append(regionButton(img, { x, y, width: 32, height: 32 },
-            `(${x}, ${y}) · ${ratio.toFixed(2)}× RMS`));
-          list.append(item);
-        }
-        details.append(heading, list);
-        metrics.append(details);
+      const row = document.createElement("div");
+      const dt = document.createElement("dt");
+      dt.textContent = `Anomalies ≥ ${anomaly.threshold}×`;
+      const dd = document.createElement("dd");
+      dd.textContent = `${anomaly.flagged} / ${anomaly.measured} blocks`;
+      row.append(dt, dd);
+      rows.append(row);
+    }
+    metrics.append(rows);
+    if (anomaly?.regions.length) {
+      const details = document.createElement("details");
+      details.className = "dock-separator";
+      const heading = document.createElement("summary");
+      heading.className = "dock-label cursor-pointer";
+      heading.textContent = `Flagged blocks (${anomaly.regions.length})`;
+      const body = document.createElement("div");
+      body.className = "dock-regions-scroll mt-2";
+      const list = document.createElement("ul");
+      list.className = "p-2 space-y-1 text-xs font-mono";
+      for (const { x, y, ratio } of anomaly.regions) {
+        const entry = document.createElement("li");
+        entry.className = "flex items-center justify-between gap-2";
+        const jump = regionButton(img, { x, y, width: 32, height: 32 }, `${x}, ${y}`);
+        const value = document.createElement("span");
+        value.className = "text-zinc-300 tabular-nums";
+        value.textContent = `${ratio.toFixed(2)}× RMS`;
+        entry.append(jump, value);
+        list.append(entry);
       }
+      body.append(list);
+      details.append(heading, body);
+      metrics.append(details);
     }
   }
 
@@ -1425,6 +1451,7 @@ function syncPcaPresets(form) {
       && preset.dataset.pcaMode === options.mode
       && options.enhancement === "equalize" && options.input === "color"
       && !options.linearize && !options.invert;
+    preset.classList.toggle("active", selected);
     preset.setAttribute("aria-pressed", String(selected));
   }
 }
@@ -1739,6 +1766,9 @@ function initCompareButtons() {
     overlay.dataset.tool = key;
     overlay.textContent = "Overlay";
     overlay.disabled = true;
+    const opacityWrap = document.createElement("div");
+    opacityWrap.className = "map-overlay-control";
+    opacityWrap.hidden = true;
     const opacity = document.createElement("input");
     opacity.type = "range";
     opacity.className = "map-overlay-opacity";
@@ -1746,7 +1776,10 @@ function initCompareButtons() {
     opacity.max = "100";
     opacity.value = "60";
     opacity.setAttribute("aria-label", "Analysis overlay opacity");
-    opacity.hidden = true;
+    const opacityOut = document.createElement("output");
+    opacityOut.className = "dock-val";
+    opacityOut.textContent = "60%";
+    opacityWrap.append(opacity, opacityOut);
     overlay.addEventListener("click", () => {
       const current = state.activeSliders[key];
       const layer = comparisonLayer(key);
@@ -1755,9 +1788,10 @@ function initCompareButtons() {
     });
     opacity.addEventListener("input", () => {
       state.activeSliders[key]?.setOverlay(opacity.valueAsNumber);
+      opacityOut.textContent = `${opacity.value}%`;
       syncSliderTrack(opacity);
     });
-    button.after(overlay, opacity);
+    button.after(overlay, opacityWrap);
   }
 }
 
@@ -1809,10 +1843,13 @@ function updateComparisonControls() {
     const overlaid = Boolean(state.activeSliders[key]?.overlay);
     overlay.disabled = !overlaid && !comparisonLayer(key);
     overlay.setAttribute("aria-pressed", String(overlaid));
-    const opacity = overlay.nextElementSibling;
-    opacity.hidden = !overlaid;
+    const opacityWrap = overlay.nextElementSibling;
+    opacityWrap.hidden = !overlaid;
     if (overlaid) {
+      const opacity = opacityWrap.querySelector("input");
+      const opacityOut = opacityWrap.querySelector("output");
       opacity.value = state.activeSliders[key].opacity;
+      if (opacityOut) opacityOut.textContent = `${opacity.value}%`;
       syncSliderTrack(opacity);
     }
 
@@ -1871,6 +1908,7 @@ function clearClientCanvasTools() {
   const scanCurve = document.getElementById("btn-scan-ghost-curve");
   scanCurve.disabled = true;
   setRunButtonBusy(scanCurve, false);
+  document.getElementById("ela-curve-box")?.setAttribute("hidden", "");
   const curveCanvas = document.getElementById("ela-curve-canvas");
   if (curveCanvas) {
     curveCanvas.classList.add("hidden");
@@ -2170,9 +2208,13 @@ function renderLuminanceGradient() {
 function regionButton(media, region, label) {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "case-tool-btn";
+  button.className = "region-jump-btn";
   button.textContent = label;
+  button.title = "Highlight region on canvas";
   button.addEventListener("click", () => {
+    const scope = button.closest("details, #pca-metrics");
+    scope?.querySelectorAll(".region-jump-btn.is-active").forEach((active) => active.classList.remove("is-active"));
+    button.classList.add("is-active");
     const target = typeof media === "function" ? media() : media;
     if (target) inspectionView(target).highlightRegion(region);
   });
@@ -2182,6 +2224,7 @@ function regionButton(media, region, label) {
 function renderRegionMeasurements(id, container, units) {
   const details = document.getElementById(id);
   const mount = details.lastElementChild;
+  mount.className = "dock-regions-body";
   details.classList.toggle("hidden", !container?.rows.length);
   mount.replaceChildren();
   const media = document.getElementById(id === "noise-regions" ? "noise-canvas" : "ela-canvas");
@@ -2190,23 +2233,40 @@ function renderRegionMeasurements(id, container, units) {
     return;
   }
 
+  const head = document.createElement("div");
+  head.className = "dock-regions-head";
   const caption = document.createElement("p");
-  caption.textContent = `Showing the ${container.rows.length} highest of ${container.count} measured regions.`;
+  caption.className = "dock-description-text";
+  caption.textContent = `Top ${container.rows.length} of ${container.count} blocks`;
   if (container.mean != null) {
-    caption.textContent += ` Mean ${container.mean.toFixed(2)} · Max ${container.max.toFixed(2)} · Standard deviation ${container.stddev.toFixed(2)}.`;
+    caption.textContent += ` · Mean ${container.mean.toFixed(2)} · Max ${container.max.toFixed(2)} · SD ${container.stddev.toFixed(2)}`;
   }
-  if (container.threshold != null) caption.textContent += ` Flag threshold: ${container.threshold.toFixed(2)} levels² (median + 3 scaled MAD).`;
+  if (container.threshold != null) caption.textContent += ` · Cutoff ${container.threshold.toFixed(2)} levels²`;
+  const clearBtn = document.createElement("button");
+  clearBtn.type = "button";
+  clearBtn.className = "case-tool-btn";
+  clearBtn.textContent = "Clear outline";
+  clearBtn.addEventListener("click", () => {
+    mount.querySelectorAll(".region-jump-btn.is-active").forEach((active) => active.classList.remove("is-active"));
+    inspectionView(media).clearRegion();
+  });
+  head.append(caption, clearBtn);
+
+  const scrollBox = document.createElement("div");
+  scrollBox.className = "dock-regions-scroll";
   const table = document.createElement("table");
-  table.className = "data-table";
-  table.innerHTML = `<thead><tr><th scope="col">X, Y</th><th scope="col">Size</th><th scope="col">${units}</th></tr></thead>`;
+  table.className = "data-table is-compact";
+  table.innerHTML = `<thead><tr><th scope="col">Origin</th><th scope="col">Size</th><th scope="col">${units}</th></tr></thead>`;
   const body = table.createTBody();
   for (const { x, y, width, height, value } of container.rows) {
     const row = body.insertRow();
     row.insertCell().append(regionButton(media, { x, y, width, height }, `${x}, ${y}`));
-    row.insertCell().textContent = `${width} × ${height}`;
-    row.insertCell().textContent = value.toFixed(2) + (container.threshold != null && value > container.threshold ? " · Above threshold" : "");
+    row.insertCell().textContent = `${width}×${height}`;
+    const flagged = container.threshold != null && value > container.threshold;
+    row.insertCell().textContent = `${value.toFixed(2)}${flagged ? " ★" : ""}`;
   }
-  mount.append(caption, table);
+  scrollBox.append(table);
+  mount.append(head, scrollBox);
 }
 
 function strongestRegions(rows) {
@@ -2467,11 +2527,31 @@ function initClientToolControls() {
   }
 
   for (const input of document.querySelectorAll("[data-layer-opacity]")) {
-    input.addEventListener("input", () => schedule(canvasRenderers[`tab-${input.dataset.layerOpacity}`]));
+    const valEl = document.getElementById(`${input.id}-val`);
+    const updateVal = () => { if (valEl) valEl.textContent = `${input.value}%`; };
+    updateVal();
+    input.addEventListener("input", () => {
+      updateVal();
+      schedule(canvasRenderers[`tab-${input.dataset.layerOpacity}`]);
+    });
   }
 
   for (const toggle of document.querySelectorAll("[data-show-overlay]")) {
-    toggle.addEventListener("change", () => schedule(canvasRenderers[`tab-${toggle.dataset.showOverlay}`]));
+    const syncOpacityDisabled = () => {
+      const slider = document.querySelector(`[data-layer-opacity="${toggle.dataset.showOverlay}"]`);
+      if (slider) slider.disabled = !toggle.checked;
+    };
+    syncOpacityDisabled();
+    toggle.addEventListener("change", () => {
+      syncOpacityDisabled();
+      schedule(canvasRenderers[`tab-${toggle.dataset.showOverlay}`]);
+    });
+  }
+
+  for (const button of document.querySelectorAll("[data-apply-module]")) {
+    button.addEventListener("click", () => {
+      document.querySelector(`[data-run-module="${button.dataset.applyModule}"]`)?.click();
+    });
   }
   initSubtabs("sweep", (tab) => {
     document.getElementById("histogram-preview-canvas").closest(".dock-card").hidden = tab.id === "sweep-tab-adjust";
@@ -2489,7 +2569,8 @@ function initClientToolControls() {
   document.getElementById("sweep-reset").addEventListener("click", resetToneAdjustments);
   for (const input of document.querySelectorAll("#sweep-adjust-controls input[type='range']")) {
     input.addEventListener("input", () => {
-      document.getElementById(input.id.replace("-slider", "-val")).value = input.value;
+      const out = document.getElementById(input.id.replace("-slider", "-val"));
+      if (out) out.value = input.id === "sweep-brightness-slider" ? input.value : Number(input.value).toFixed(2);
       if (state.activeTab === "tab-level-sweep") schedule(renderLevelSweep);
     });
   }
@@ -2528,19 +2609,13 @@ function initClientToolControls() {
     document.getElementById(id).addEventListener("change", renderLuminanceGradient);
   }
   bindRange("noise-amp", "noiseAmplitude", (value) => `${value}×`, renderNoiseAnalysis);
-  const noiseFilter = document.getElementById("noise-mode-select");
   initSubtabs("noise", (tab) => {
     const view = tab.dataset.viewMode;
-    const filters = view === "filters";
-    state.noiseMode = filters ? noiseFilter.value : view;
-    document.getElementById("noise-filter-control").hidden = !filters;
-    document.getElementById("noise-kernel-control").hidden = filters;
+    state.noiseMode = view;
+    const usesMedianKernel = view === "median" || view === "residual-variance";
+    document.getElementById("noise-kernel-control").hidden = !usesMedianKernel;
     document.getElementById("noise-window-control").hidden = view !== "residual-variance";
     if (state.activeTab === "tab-noise") schedule(renderNoiseAnalysis);
-  });
-  noiseFilter.addEventListener("change", () => {
-    state.noiseMode = noiseFilter.value;
-    schedule(renderNoiseAnalysis);
   });
   for (const id of ["noise-kernel", "noise-window"]) {
     document.getElementById(id).addEventListener("change", () => schedule(renderNoiseAnalysis));
@@ -2570,6 +2645,7 @@ function initClientToolControls() {
     const curveStatus = document.getElementById("ela-curve-status");
     btn.disabled = true;
     setRunButtonBusy(btn, true);
+    document.getElementById("ela-curve-box")?.removeAttribute("hidden");
     if (curveStatus) { curveStatus.classList.remove("hidden"); curveStatus.textContent = "Scanning Q15–Q100…"; }
     const worker = new Worker(new URL("./local-analysis.worker.js", import.meta.url), { type: "module" });
     ghostCurveWorker = worker;

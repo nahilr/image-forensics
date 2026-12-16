@@ -768,7 +768,7 @@
                   <label class="param-field">Length (bytes)<input class="field-input" type="number" min="1" id="steg-length"></label>
                   <button id="steg-range" class="case-action-btn">Extract range</button>
                 </div>
-                <pre class="overflow-auto text-xs" id="steg-hex"></pre>
+                <pre class="steg-code-pre" id="steg-hex"></pre>
                 <div class="flex gap-2">
                   <button class="case-action-btn" id="steg-prev">Previous 256</button>
                   <button class="case-action-btn" id="steg-next">Next 256</button>
@@ -778,7 +778,7 @@
             <div id="steg-output" class="panel-card space-y-2" hidden>
               <h4 class="font-semibold">Latest extraction</h4>
               <p id="steg-info" class="break-all"></p>
-              <pre id="steg-preview" class="overflow-auto text-xs"></pre>
+              <pre id="steg-preview" class="steg-code-pre"></pre>
               <img alt="Selected bit plane at source resolution" id="steg-image" class="max-w-full" hidden>
               <p>Treat extracted bytes as untrusted. Only the measurements and hashes enter the report.</p>
               <a id="steg-save" class="case-action-btn">Save bytes</a>
@@ -928,12 +928,13 @@
                   <input type="range" id="sweep-width-slider" aria-label="Luminance slice width" min="8" max="128" step="1" value="32">
                 </div>
 
-                <label class="param-field">Sweep channels
+                <div class="dock-control">
+                  <label for="sweep-channels" class="dock-label">Sweep channels</label>
                   <select id="sweep-channels" class="select-input">
                     <option value="rgb">RGB</option>
                     <option value="luma">Luminance</option>
                   </select>
-                </label>
+                </div>
               </div>
               <div id="sweep-adjust-controls" class="space-y-3" role="tabpanel" aria-labelledby="sweep-tab-adjust" hidden="until-found">
                 <div class="dock-slider-row">
@@ -946,34 +947,35 @@
                 <div class="dock-slider-row">
                   <div class="dock-slider-head">
                     <label for="sweep-contrast-slider" class="dock-label">Contrast</label>
-                    <output id="sweep-contrast-val" class="dock-val" for="sweep-contrast-slider">1</output>
+                    <output id="sweep-contrast-val" class="dock-val" for="sweep-contrast-slider">1.00</output>
                   </div>
                   <input id="sweep-contrast-slider" type="range" min="0" max="3" step="0.05" value="1">
                 </div>
                 <div class="dock-slider-row">
                   <div class="dock-slider-head">
                     <label for="sweep-gamma-slider" class="dock-label">Gamma</label>
-                    <output id="sweep-gamma-val" class="dock-val" for="sweep-gamma-slider">1</output>
+                    <output id="sweep-gamma-val" class="dock-val" for="sweep-gamma-slider">1.00</output>
                   </div>
                   <input id="sweep-gamma-slider" type="range" min="0.1" max="3" step="0.05" value="1">
                 </div>
-                <label class="flex items-center gap-2">
+                <label class="dock-checkbox-row">
                   <input id="sweep-auto-reset" type="checkbox" checked>
-                  Reset adjustments on image change
+                  <span>Reset adjustments on image change</span>
                 </label>
                 <div class="flex flex-wrap items-center gap-2">
                   <button id="sweep-auto-levels" class="view-btn" type="button" disabled>Auto Levels</button>
                   <button id="sweep-reset" class="view-btn" type="button">Reset adjustments</button>
                 </div>
               </div>
-              <div class="dock-slider-row">
+              <div class="dock-slider-row dock-separator">
+                <label class="dock-checkbox-row mb-1">
+                  <input type="checkbox" data-show-overlay="level-sweep" checked>
+                  <span>Show overlay</span>
+                </label>
                 <div class="dock-slider-head">
                   <label for="opacity-level-sweep" class="dock-label">Layer opacity</label>
+                  <output id="opacity-level-sweep-val" for="opacity-level-sweep" class="dock-val">95%</output>
                 </div>
-                <label class="flex items-center gap-2">
-                  <input type="checkbox" data-show-overlay="level-sweep" checked>
-                  Show overlay
-                </label>
                 <input id="opacity-level-sweep" type="range" data-layer-opacity="level-sweep" min="0" max="100" value="95" aria-label="Tone Analysis layer opacity">
               </div>
             </div>
@@ -1026,7 +1028,8 @@
           <aside class="studio-dock" aria-label="Color Analysis controls and description">
             <div class="dock-card space-y-4">
               <div id="color-channel-controls" class="space-y-3" hidden>
-                <label class="param-field">Channel
+                <div class="dock-control">
+                  <label for="color-view" class="dock-label">Channel</label>
                   <select id="color-view" class="select-input">
                     <option value="red">Red</option>
                     <option value="green">Green</option>
@@ -1035,7 +1038,7 @@
                     <option value="cb">Chroma blue (Cb)</option>
                     <option value="cr">Chroma red (Cr)</option>
                   </select>
-                </label>
+                </div>
                 <div id="color-statistics" hidden>
                   <canvas id="color-histogram" class="histogram-preview-canvas w-full" width="256" height="56" role="img" aria-label="Selected channel histogram"></canvas>
                   <p id="color-statistics-text" class="dock-description-text"></p>
@@ -1071,14 +1074,15 @@
                   </label>
                 </div>
               </div>
-              <div class="dock-slider-row">
+              <div class="dock-slider-row dock-separator">
+                <label class="dock-checkbox-row mb-1">
+                  <input type="checkbox" data-show-overlay="luminance" checked>
+                  <span>Show overlay</span>
+                </label>
                 <div class="dock-slider-head">
                   <label for="opacity-luminance" class="dock-label">Layer opacity</label>
+                  <output id="opacity-luminance-val" for="opacity-luminance" class="dock-val">95%</output>
                 </div>
-                <label class="flex items-center gap-2">
-                  <input type="checkbox" data-show-overlay="luminance" checked>
-                  Show overlay
-                </label>
                 <input id="opacity-luminance" type="range" data-layer-opacity="luminance" min="0" max="100" value="95" aria-label="Luminance layer opacity">
               </div>
             </div>
@@ -1113,7 +1117,8 @@
             <div id="noise-tablist" class="output-switcher" aria-label="Noise views">
               <button type="button" class="output-switcher-btn" id="noise-view-median" data-view-mode="median" aria-selected="true" aria-controls="noise-preview-panel">Median residual</button>
               <button type="button" class="output-switcher-btn" id="noise-view-residual-variance" data-view-mode="residual-variance" aria-selected="false" aria-controls="noise-preview-panel">Residual variance</button>
-              <button type="button" class="output-switcher-btn" id="noise-view-filters" data-view-mode="filters" aria-selected="false" aria-controls="noise-preview-panel">Other filters</button>
+              <button type="button" class="output-switcher-btn" id="noise-view-laplacian" data-view-mode="laplacian" aria-selected="false" aria-controls="noise-preview-panel">High-pass (Laplacian)</button>
+              <button type="button" class="output-switcher-btn" id="noise-view-variance" data-view-mode="variance" aria-selected="false" aria-controls="noise-preview-panel">Local variance</button>
             </div>
             <div class="studio-stage" id="noise-preview-panel" role="tabpanel">
               <div id="tool-content-noise" class="canvas-stage-inner">
@@ -1124,28 +1129,22 @@
 
           <aside class="studio-dock" aria-label="Noise residual controls and description">
             <div class="dock-card space-y-4">
-              <div id="noise-filter-control" class="dock-control" hidden>
-                <label for="noise-mode-select" class="dock-label">Filter</label>
-                <select id="noise-mode-select" class="select-input w-full mt-1">
-                  <option value="laplacian">High-pass (Laplacian)</option>
-                  <option value="variance">Local variance (3×3 std)</option>
-                </select>
-              </div>
-
-              <label class="param-field" id="noise-kernel-control">Median kernel
+              <div id="noise-kernel-control" class="dock-control">
+                <label for="noise-kernel" class="dock-label">Median kernel</label>
                 <select id="noise-kernel" class="select-input">
                   <option value="3">3×3</option>
                   <option value="5">5×5</option>
                   <option value="7">7×7</option>
                 </select>
-              </label>
-              <label class="param-field" id="noise-window-control" hidden>Variance window
+              </div>
+              <div id="noise-window-control" class="dock-control" hidden>
+                <label for="noise-window" class="dock-label">Variance window</label>
                 <select id="noise-window" class="select-input">
                   <option value="16">16×16 px</option>
                   <option value="32" selected>32×32 px</option>
                   <option value="64">64×64 px</option>
                 </select>
-              </label>
+              </div>
               <div id="noise-amp-control" class="dock-slider-row">
                 <div class="dock-slider-head">
                   <label for="noise-amp-slider" class="dock-label">Amplitude</label>
@@ -1159,14 +1158,15 @@
                 <span>Equalize histogram</span>
               </label>
 
-              <div class="dock-slider-row">
+              <div class="dock-slider-row dock-separator">
+                <label class="dock-checkbox-row mb-1">
+                  <input type="checkbox" data-show-overlay="noise" checked>
+                  <span>Show overlay</span>
+                </label>
                 <div class="dock-slider-head">
                   <label for="opacity-noise" class="dock-label">Layer opacity</label>
+                  <output id="opacity-noise-val" for="opacity-noise" class="dock-val">95%</output>
                 </div>
-                <label class="flex items-center gap-2">
-                  <input type="checkbox" data-show-overlay="noise" checked>
-                  Show overlay
-                </label>
                 <input id="opacity-noise" type="range" data-layer-opacity="noise" min="0" max="100" value="95" aria-label="Noise layer opacity">
               </div>
             </div>
@@ -1220,7 +1220,8 @@
 
           <aside class="studio-dock" aria-label="ELA controls, description, and outputs">
             <div id="ela-live-controls" class="dock-card space-y-4">
-              <label class="param-field" id="ghost-palette-control" hidden>Heatmap palette
+              <div id="ghost-palette-control" class="dock-control" hidden>
+                <label for="ghost-palette" class="dock-label">Heatmap palette</label>
                 <select id="ghost-palette" class="select-input">
                   <option value="default">Default</option>
                   <option value="viridis">Viridis</option>
@@ -1229,7 +1230,7 @@
                   <option value="jet">Jet</option>
                   <option value="grayscale">Grayscale</option>
                 </select>
-              </label>
+              </div>
 
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
@@ -1251,18 +1252,19 @@
                 <input type="checkbox" id="ela-auto-gain" checked>
                 <span>Automatic gain</span>
               </label>
-              <div class="dock-slider-row">
+              <div class="dock-slider-row dock-separator">
+                <label class="dock-checkbox-row mb-1">
+                  <input type="checkbox" data-show-overlay="ela" checked>
+                  <span>Show overlay</span>
+                </label>
                 <div class="dock-slider-head">
                   <label for="opacity-ela" class="dock-label">Layer opacity</label>
+                  <output id="opacity-ela-val" for="opacity-ela" class="dock-val">95%</output>
                 </div>
-                <label class="flex items-center gap-2">
-                  <input type="checkbox" data-show-overlay="ela" checked>
-                  Show overlay
-                </label>
                 <input id="opacity-ela" type="range" data-layer-opacity="ela" min="0" max="100" value="95" aria-label="ELA layer opacity">
               </div>
 
-              <div class="pt-1 border-t border-white/10 space-y-2">
+              <div id="ela-curve-box" class="dock-separator space-y-2" hidden>
                 <canvas id="ela-curve-canvas" width="256" height="68" class="histogram-preview-canvas w-full hidden cursor-pointer" role="img" aria-label="Recompression error vs JPEG quality curve"></canvas>
                 <p id="ela-curve-status" class="text-[11px] font-mono text-zinc-400 hidden"></p>
               </div>
@@ -1312,14 +1314,17 @@
             </div>
 
             <div id="fft-window-controls" class="dock-card space-y-3 hidden">
-              <label class="param-field">FFT window
+              <div class="dock-card-header"><span>Frequency settings</span></div>
+              <div class="dock-control">
+                <label for="fft-window-select" class="dock-label">FFT window</label>
                 <select id="fft-window-select" class="select-input">
                   <option value="hann">Hann</option>
                   <option value="hamming">Hamming</option>
                   <option value="none">None (rectangular)</option>
                 </select>
-              </label>
-              <label id="fft-palette-control" class="param-field">Heatmap palette
+              </div>
+              <div id="fft-palette-control" class="dock-control">
+                <label for="fft-palette" class="dock-label">Heatmap palette</label>
                 <select id="fft-palette" class="select-input">
                   <option value="default">Default</option>
                   <option value="viridis">Viridis</option>
@@ -1328,7 +1333,8 @@
                   <option value="jet">Jet</option>
                   <option value="grayscale">Grayscale</option>
                 </select>
-              </label>
+              </div>
+              <button type="button" class="case-action-btn w-full justify-center" data-apply-module="statistical">Apply &amp; rerun</button>
             </div>
             <div id="statistical-advanced-controls" class="empty:hidden"></div>
             <div id="outputs-statistical" class="dock-outputs-mount"></div>
@@ -1374,27 +1380,31 @@
               <p id="jpeg-compression-description" class="dock-description-text">Inspect JPEG compression artifacts.</p>
             </div>
 
-            <details id="jpeg-grid-controls" class="dock-card space-y-2 hidden">
+            <details id="jpeg-grid-controls" class="dock-card space-y-3 hidden" open>
               <summary>Block grid settings</summary>
-              <p class="dock-description-text">Run this output again after changing the grid settings. The phase map uses red for horizontal phase and green for vertical phase.</p>
-              <label class="param-field">Grid spacing
+              <p class="dock-description-text">The local phase map uses red for horizontal phase and green for vertical phase.</p>
+              <div class="dock-control">
+                <label for="jpeg-grid-size" class="dock-label">Grid spacing</label>
                 <select id="jpeg-grid-size" class="select-input">
                   <option value="4">4 px</option>
                   <option value="8" selected>8 px</option>
                   <option value="16">16 px</option>
                 </select>
-              </label>
-              <label class="param-field">Grid view
+              </div>
+              <div class="dock-control">
+                <label for="jpeg-grid-view" class="dock-label">Grid view</label>
                 <select id="jpeg-grid-view" class="select-input">
                   <option value="overlay">Grid overlay</option>
                   <option value="phase">Local phase map</option>
                 </select>
-              </label>
+              </div>
+              <button type="button" class="case-action-btn w-full justify-center" data-apply-module="jpeg-compression">Apply &amp; rerun</button>
             </details>
-            <details id="ghost-range-controls" class="dock-card space-y-2 hidden">
-              <summary>JPEG Ghost sweep range</summary>
-              <p class="dock-description-text">Leave the fields blank for the automatic range. Custom sweeps need at least three quality samples.</p>
-              <label id="ghost-map-palette-control" class="param-field hidden">Heatmap palette
+            <details id="ghost-range-controls" class="dock-card space-y-3 hidden" open>
+              <summary>JPEG Ghost settings</summary>
+              <p class="dock-description-text">Leave quality bounds blank for automatic range. Custom sweeps need at least three quality samples.</p>
+              <div id="ghost-map-palette-control" class="dock-control hidden">
+                <label for="ghost-map-palette" class="dock-label">Heatmap palette</label>
                 <select id="ghost-map-palette" class="select-input">
                   <option value="default">Default</option>
                   <option value="viridis">Viridis</option>
@@ -1403,27 +1413,36 @@
                   <option value="jet">Jet</option>
                   <option value="grayscale">Grayscale</option>
                 </select>
-              </label>
-              <label class="param-field">Minimum quality
+              </div>
+              <div class="dock-control">
+                <label for="ghost-quality-min" class="dock-label">Minimum quality</label>
                 <input id="ghost-quality-min" class="field-input" type="number" min="1" max="100" step="1" placeholder="Auto">
-              </label>
-              <label class="param-field">Maximum quality
+              </div>
+              <div class="dock-control">
+                <label for="ghost-quality-max" class="dock-label">Maximum quality</label>
                 <input id="ghost-quality-max" class="field-input" type="number" min="1" max="100" step="1" placeholder="Auto">
-              </label>
-              <label class="param-field">Quality step
+              </div>
+              <div class="dock-control">
+                <label for="ghost-quality-step" class="dock-label">Quality step</label>
                 <input id="ghost-quality-step" class="field-input" type="number" min="1" max="25" step="1" placeholder="5">
-              </label>
+              </div>
+              <button type="button" class="case-action-btn w-full justify-center" data-apply-module="jpeg-compression">Apply &amp; rerun</button>
             </details>
-            <label id="dct-palette-control" class="dock-card param-field hidden">Heatmap palette
-              <select id="dct-palette" class="select-input">
-                <option value="default">Default</option>
-                <option value="viridis">Viridis</option>
-                <option value="inferno">Inferno</option>
-                <option value="magma">Magma</option>
-                <option value="jet">Jet</option>
-                <option value="grayscale">Grayscale</option>
-              </select>
-            </label>
+            <div id="dct-palette-control" class="dock-card space-y-3 hidden">
+              <div class="dock-card-header"><span>DCT settings</span></div>
+              <div class="dock-control">
+                <label for="dct-palette" class="dock-label">Heatmap palette</label>
+                <select id="dct-palette" class="select-input">
+                  <option value="default">Default</option>
+                  <option value="viridis">Viridis</option>
+                  <option value="inferno">Inferno</option>
+                  <option value="magma">Magma</option>
+                  <option value="jet">Jet</option>
+                  <option value="grayscale">Grayscale</option>
+                </select>
+              </div>
+              <button type="button" class="case-action-btn w-full justify-center" data-apply-module="jpeg-compression">Apply &amp; rerun</button>
+            </div>
             <div id="jpeg-compression-advanced-controls" class="empty:hidden"></div>
             <div id="outputs-jpeg-compression" class="dock-outputs-mount"></div>
           </aside>
@@ -1471,52 +1490,56 @@
             <div id="pca-controls-card" class="dock-card space-y-3">
               <div class="dock-card-header"><span>Interactive PCA</span></div>
               <form id="pca-preview-form" class="space-y-3">
-                <div id="pca-presets" role="group" aria-labelledby="pca-presets-label">
-                  <div id="pca-presets-label" class="dock-label">Presets</div>
-                  <div class="mt-1 flex flex-wrap gap-1.5">
-                    <button type="button" class="view-btn" data-pca-component="3" data-pca-mode="projection" aria-pressed="false">PC3 Projection</button>
-                    <button type="button" class="view-btn" data-pca-component="2" data-pca-mode="projection" aria-pressed="false">PC2 Projection</button>
-                    <button type="button" class="view-btn" data-pca-component="1" data-pca-mode="distance" aria-pressed="false">PC1 Distance</button>
-                    <button type="button" class="view-btn" data-pca-component="1" data-pca-mode="projection" aria-pressed="true">PC1 Projection</button>
+                <div id="pca-presets" class="dock-control" role="group" aria-labelledby="pca-presets-label">
+                  <span id="pca-presets-label" class="dock-label">Presets</span>
+                  <div class="segmented-group dock-preset-grid w-full">
+                    <button type="button" class="segmented-btn" data-pca-component="3" data-pca-mode="projection" aria-pressed="false">PC3 Projection</button>
+                    <button type="button" class="segmented-btn" data-pca-component="2" data-pca-mode="projection" aria-pressed="false">PC2 Projection</button>
+                    <button type="button" class="segmented-btn" data-pca-component="1" data-pca-mode="distance" aria-pressed="false">PC1 Distance</button>
+                    <button type="button" class="segmented-btn active" data-pca-component="1" data-pca-mode="projection" aria-pressed="true">PC1 Projection</button>
                   </div>
                 </div>
-                <label class="param-field">Input
-                  <select name="input" class="select-input">
+                <div class="dock-control">
+                  <label for="pca-input" class="dock-label">Input</label>
+                  <select id="pca-input" name="input" class="select-input">
                     <option value="color">Color</option>
                     <option value="gradient">Luminance gradient</option>
                   </select>
-                </label>
-                <div>
-                  <label for="pca-component" class="dock-label">Component</label>
-                  <output id="pca-component-value" for="pca-component" class="dock-val">PC1</output>
+                </div>
+                <div class="dock-slider-row">
+                  <div class="dock-slider-head">
+                    <label for="pca-component" class="dock-label">Component</label>
+                    <output id="pca-component-value" for="pca-component" class="dock-val">PC1</output>
+                  </div>
                   <input type="range" id="pca-component" name="component" min="1" max="3" step="1" value="1">
                 </div>
-                <div id="pca-mode-control">
+                <div id="pca-mode-control" class="dock-control">
                   <label for="pca-mode" class="dock-label">Mode</label>
-                  <select id="pca-mode" name="mode" class="select-input mt-1">
+                  <select id="pca-mode" name="mode" class="select-input">
                     <option value="distance">Distance (Color residual)</option>
                     <option value="projection" selected>Projection</option>
                     <option value="difference">Difference</option>
                     <option value="component">Component</option>
                   </select>
                 </div>
-                <div id="pca-enhancement-control">
+                <div id="pca-enhancement-control" class="dock-control">
                   <label for="pca-enhancement" class="dock-label">Enhancement</label>
-                  <select id="pca-enhancement" name="enhancement" class="select-input mt-1">
+                  <select id="pca-enhancement" name="enhancement" class="select-input">
                     <option value="equalize">Histogram equalization</option>
                     <option value="auto">Auto contrast</option>
                     <option value="none">None</option>
                   </select>
                 </div>
-                <label class="param-field" id="pca-palette-control" hidden>Heatmap palette
-                  <select name="palette" class="select-input">
+                <div id="pca-palette-control" class="dock-control" hidden>
+                  <label for="pca-palette" class="dock-label">Heatmap palette</label>
+                  <select id="pca-palette" name="palette" class="select-input">
                     <option value="viridis">Viridis</option>
                     <option value="inferno">Inferno</option>
                     <option value="magma">Magma</option>
                     <option value="jet">Jet</option>
                     <option value="grayscale">Grayscale</option>
                   </select>
-                </label>
+                </div>
                 <div id="pca-metrics" class="space-y-2" aria-live="polite"></div>
                 <div class="flex flex-wrap gap-3 pt-1">
                   <label class="dock-checkbox-row"><input type="checkbox" name="linearize"><span>Linearize sRGB</span></label>
@@ -1586,14 +1609,20 @@
 
             <form id="clone-settings" class="dock-card space-y-3" aria-label="Spatial copy-move settings">
               <div class="dock-card-header"><span>Spatial search settings</span></div>
-              <label class="param-field">
-                <span>Block size <output class="dock-val" for="clone-blockExponent">16 × 16</output></span>
+              <div class="dock-slider-row">
+                <div class="dock-slider-head">
+                  <label for="clone-blockExponent" class="dock-label">Block size</label>
+                  <output class="dock-val" for="clone-blockExponent">16 × 16</output>
+                </div>
                 <input type="range" id="clone-blockExponent" name="blockExponent" min="1" max="5" step="1" value="4">
-              </label>
-              <label class="param-field">
-                <span>Max image side (px) <output class="dock-val" for="clone-maxImageSize">1024</output></span>
+              </div>
+              <div class="dock-slider-row">
+                <div class="dock-slider-head">
+                  <label for="clone-maxImageSize" class="dock-label">Max image side (px)</label>
+                  <output class="dock-val" for="clone-maxImageSize">1024</output>
+                </div>
                 <input type="range" id="clone-maxImageSize" name="maxImageSize" min="128" max="2048" step="1" value="1024">
-              </label>
+              </div>
               <label class="dock-checkbox-row">
                 <input type="checkbox" name="fullResolution">
                 <span>Use full resolution</span>
@@ -1602,12 +1631,14 @@
                 <input type="checkbox" name="showQuantized">
                 <span>Show quantized blocks</span>
               </label>
-              <label class="param-field">Maximum approximate match error (0–255)
-                <input type="number" min="0" max="255" step="0.5" name="maxMatchError" class="field-input" placeholder="Any">
-              </label>
-              <label class="param-field">Maximum displayed match pairs
-                <input type="number" min="1" max="5000" step="1" name="maxDisplayedPairs" class="field-input" placeholder="Auto">
-              </label>
+              <div class="dock-control">
+                <label for="clone-maxMatchError" class="dock-label">Max approximate match error (0–255)</label>
+                <input id="clone-maxMatchError" type="number" min="0" max="255" step="0.5" name="maxMatchError" class="field-input" placeholder="Any">
+              </div>
+              <div class="dock-control">
+                <label for="clone-maxDisplayedPairs" class="dock-label">Max displayed match pairs</label>
+                <input id="clone-maxDisplayedPairs" type="number" min="1" max="5000" step="1" name="maxDisplayedPairs" class="field-input" placeholder="Auto">
+              </div>
               <label class="dock-checkbox-row">
                 <input type="checkbox" name="showMore">
                 <span>Show more candidate clusters</span>
@@ -1616,6 +1647,7 @@
                 <input type="checkbox" id="clone-show-lines" checked>
                 <span>Show match vectors</span>
               </label>
+              <button type="button" class="case-action-btn w-full justify-center" data-apply-module="keypoint">Apply &amp; search</button>
             </form>
 
             <div class="dock-card dock-description-card">

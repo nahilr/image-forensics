@@ -30,13 +30,13 @@ function element(tag, className, content) {
 }
 
 function labelField(label, field) {
-  const wrapper = element("label", "param-field", label);
-  wrapper.append(field);
+  const wrapper = element("label", "dock-control");
+  wrapper.append(element("span", "dock-label", label), field);
   return wrapper;
 }
 
 function numberField(name, value, min, max, step = 1) {
-  const input = element("input", "select-input");
+  const input = element("input", "field-input");
   Object.assign(input, { type: "number", name, value, min, max, step, required: true });
   return input;
 }
@@ -108,7 +108,9 @@ function drawChart(chart) {
 
 function showResult(host, result, openLightbox) {
   const section = element("section", "advanced-result space-y-4");
-  section.append(element("h3", "panel-heading", result.title), element("p", "text-sm", result.summary));
+  const summaryCard = element("div", "result-summary");
+  summaryCard.append(element("h3", "panel-heading", result.title), element("p", "panel-subtext", result.summary));
+  section.append(summaryCard);
   for (const image of result.images ?? []) {
     const fileName = `${(image.label || result.title || "analysis").toLowerCase().replace(/[^a-z0-9]+/g, "_")}.png`;
     const card = element("article", "evidence-card");
@@ -150,12 +152,14 @@ function regionPicker(preview, tool, points) {
   img.classList.toggle("native-jpeg", tool !== "region-spectra");
   frame.append(img);
   let active = 0;
+  const markers = [];
   const controls = points.map(([x, y], index) => {
     const row = element("div", "advanced-region-row");
     const xInput = numberField(`x${index}`, +(100 * x).toFixed(1), 0, 100, 0.1);
     const yInput = numberField(`y${index}`, +(100 * y).toFixed(1), 0, 100, 0.1);
-    const marker = element("span", "advanced-region-marker", String(index + 1));
+    const marker = element("span", `advanced-region-marker${index === active ? " is-active" : ""}`, String(index + 1));
     marker.setAttribute("aria-hidden", "true");
+    markers.push(marker);
     const update = () => {
       marker.style.left = `${xInput.valueAsNumber}%`;
       marker.style.top = `${yInput.valueAsNumber}%`;
@@ -168,6 +172,7 @@ function regionPicker(preview, tool, points) {
     button.onclick = () => {
       active = index;
       controls.forEach((region, i) => region.button.setAttribute("aria-pressed", String(i === active)));
+      markers.forEach((item, i) => item.classList.toggle("is-active", i === active));
     };
     row.append(labelField(`${label[index]} X (%)`, xInput), labelField(`${label[index]} Y (%)`, yInput), button);
     rows.append(row);
@@ -181,7 +186,8 @@ function regionPicker(preview, tool, points) {
     yInput.value = (100 * (event.clientY - box.top) / box.height).toFixed(1);
     update();
   };
-  section.append(rows, frame);
+  const hint = element("p", "dock-description-text", "Select a point button above or click directly on the image to place the active numbered marker.");
+  section.append(rows, hint, frame);
   return { section, selectFirst: ([x, y]) => {
     controls[0].xInput.value = (100 * x).toFixed(1);
     controls[0].yInput.value = (100 * y).toFixed(1);
@@ -346,9 +352,11 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra, op
       entry.panel = panel;
       entry.dependency = dependency;
       host.replaceChildren(panel);
-      const settings = element("div", "dock-card space-y-3");
+    const settings = element("div", "dock-card space-y-3");
       entry.settings = settings;
-      settings.append(element("h3", "panel-heading", view.label));
+      const head = element("div", "dock-card-header");
+      head.append(element("span", "", view.label));
+      settings.append(head);
       if (!eligible) {
         panel.append(element("p", "evidence-empty", "Select a JPEG target to use this analysis."));
       } else if (view.id === "quantization-comparison") {
