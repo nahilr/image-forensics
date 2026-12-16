@@ -1,3 +1,5 @@
+import "@fontsource-variable/inter";
+import "@fontsource-variable/jetbrains-mono";
 import { createAdvancedViews } from "./advanced-views.js";
 import { AnalysisQueue, analysisSlots } from "./analysis-queue.js";
 import { jpegOutputs, statisticalOutputs } from "./statistical-outputs.js";

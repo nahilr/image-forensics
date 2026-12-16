@@ -19,7 +19,7 @@
   padding: 10px 16px;
   border-radius: 8px;
   font-size: 13px;
-  font-family: 'Inter', 'SF Pro', system-ui, sans-serif;
+  font-family: var(--font-sans);
   color: #e4e4e7;
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
