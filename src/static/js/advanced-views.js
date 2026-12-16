@@ -42,13 +42,28 @@ function numberField(name, value, min, max, step = 1) {
 }
 
 function drawChart(chart) {
-  const figure = element("figure", "space-y-2");
+  const figure = element("figure", "panel-card space-y-2");
+  const head = element("div", "panel-toolbar");
   const caption = element("figcaption", "text-sm", chart.series.map(series => series.label).join(" · "));
   const canvas = element("canvas", "advanced-chart");
   canvas.width = 840;
   canvas.height = 330;
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", `${chart.yLabel} by ${chart.xLabel}. ${caption.textContent}`);
+  const downloadBtn = element("button", "evidence-action", "Download PNG");
+  downloadBtn.type = "button";
+  downloadBtn.onclick = () => {
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${chart.yLabel.toLowerCase().replace(/[^a-z0-9]+/g, "_")}.png`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }, "image/png");
+  };
+  head.append(caption, downloadBtn);
   const ctx = canvas.getContext("2d");
   const { x, series } = chart;
   const colors = ["#67e8de", "#fbbf24"];
@@ -87,18 +102,38 @@ function drawChart(chart) {
     });
     if (!chart.bars) ctx.stroke();
   });
-  figure.append(canvas);
+  figure.append(head, canvas);
   return figure;
 }
 
-function showResult(host, result) {
+function showResult(host, result, openLightbox) {
   const section = element("section", "advanced-result space-y-4");
   section.append(element("h3", "panel-heading", result.title), element("p", "text-sm", result.summary));
   for (const image of result.images ?? []) {
-    const img = element("img", "advanced-output-image");
+    const fileName = `${(image.label || result.title || "analysis").toLowerCase().replace(/[^a-z0-9]+/g, "_")}.png`;
+    const card = element("article", "evidence-card");
+    const body = element("div", "evidence-card-body");
+    const main = element("div", "evidence-card-main");
+    main.append(element("div", "evidence-card-title", image.label || result.title));
+    const actions = element("div", "evidence-card-actions");
+    const download = element("a", "evidence-action", "Download");
+    download.href = image.url;
+    download.download = fileName;
+    const zoom = element("button", "evidence-action", "Enlarge");
+    zoom.type = "button";
+    zoom.onclick = () => openLightbox?.(image.url, result.title, image.label, fileName);
+    actions.append(download, zoom);
+    body.append(main, actions);
+    const preview = element("button", "evidence-card-preview");
+    preview.type = "button";
+    preview.setAttribute("aria-label", `Enlarge ${image.label || result.title}`);
+    preview.onclick = () => openLightbox?.(image.url, result.title, image.label, fileName);
+    const img = element("img", "evidence-card-img advanced-output-image");
     img.src = image.url;
     img.alt = image.label;
-    section.append(img);
+    preview.append(img);
+    card.append(body, preview);
+    section.append(card);
   }
   for (const chart of result.charts ?? []) section.append(drawChart(chart));
   host.replaceChildren(section);
@@ -106,7 +141,7 @@ function showResult(host, result) {
 
 function regionPicker(preview, tool, points) {
   const section = element("section", "space-y-3");
-  const row = element("div", "advanced-inputs");
+  const rows = element("div", "space-y-2");
   const label = tool === "regional-ghost" ? ["Candidate", "Reference"] : ["Region A", "Region B"];
   const frame = element("div", "advanced-image-picker");
   const img = element("img", "");
@@ -116,6 +151,7 @@ function regionPicker(preview, tool, points) {
   frame.append(img);
   let active = 0;
   const controls = points.map(([x, y], index) => {
+    const row = element("div", "advanced-region-row");
     const xInput = numberField(`x${index}`, +(100 * x).toFixed(1), 0, 100, 0.1);
     const yInput = numberField(`y${index}`, +(100 * y).toFixed(1), 0, 100, 0.1);
     const marker = element("span", "advanced-region-marker", String(index + 1));
@@ -134,6 +170,7 @@ function regionPicker(preview, tool, points) {
       controls.forEach((region, i) => region.button.setAttribute("aria-pressed", String(i === active)));
     };
     row.append(labelField(`${label[index]} X (%)`, xInput), labelField(`${label[index]} Y (%)`, yInput), button);
+    rows.append(row);
     frame.append(marker);
     return { button, xInput, yInput, update };
   });
@@ -144,7 +181,7 @@ function regionPicker(preview, tool, points) {
     yInput.value = (100 * (event.clientY - box.top) / box.height).toFixed(1);
     update();
   };
-  section.append(row, frame);
+  section.append(rows, frame);
   return { section, selectFirst: ([x, y]) => {
     controls[0].xInput.value = (100 * x).toFixed(1);
     controls[0].yInput.value = (100 * y).toFixed(1);
@@ -216,7 +253,7 @@ function renderQuantization(host, controls, target, references) {
   }
   const available = references.filter(reference => reference.inspection.metadata.jpeg_structure?.quantization_tables?.length);
   if (!available.length) {
-    host.append(element("p", "evidence-empty", "Add a JPEG through the case’s comparison image control to compare tables."));
+    host.append(element("p", "evidence-empty", "Add another JPEG target or comparison image in the case ribbon to compare quantization tables."));
     return;
   }
   const selector = element("select", "select-input");
@@ -260,7 +297,7 @@ function renderQuantization(host, controls, target, references) {
   host.append(output);
 }
 
-export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) {
+export function createAdvancedViews({ getContext, onStatus, showLocalSpectra, openLightbox }) {
   let target, running = null, entries = new Map();
   const cachedResults = new Map();
 
@@ -311,7 +348,7 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) 
       host.replaceChildren(panel);
       const settings = element("div", "dock-card space-y-3");
       entry.settings = settings;
-      settings.append(element("h3", "panel-heading", view.label), element("p", "dock-description-text", view.description));
+      settings.append(element("h3", "panel-heading", view.label));
       if (!eligible) {
         panel.append(element("p", "evidence-empty", "Select a JPEG target to use this analysis."));
       } else if (view.id === "quantization-comparison") {
@@ -375,11 +412,13 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) 
             levels: getContext().jpeg?.metrics?.ghost?.browser_quality_levels ?? Array.from({ length: 19 }, (_, i) => 10 + 5 * i),
           });
         };
-        if (entry.result) showResult(output, entry.result);
+        if (entry.result) showResult(output, entry.result, openLightbox);
       }
     }
     if (!host.contains(entry.panel)) host.replaceChildren(entry.panel);
-    if (!controls.contains(entry.settings)) controls.replaceChildren(entry.settings);
+    const hasControlInputs = Boolean(entry.settings.querySelector("input, select, button, textarea"));
+    if (!hasControlInputs) controls.replaceChildren();
+    else if (!controls.contains(entry.settings)) controls.replaceChildren(entry.settings);
     if (entry.runButton && !actions.contains(entry.runButton)) actions.replaceChildren(entry.runButton, entry.cancelButton);
     else if (!entry.runButton) actions.replaceChildren();
     if (!entry.runButton) return;
@@ -410,7 +449,7 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) 
       for (const image of result.images ?? []) image.url = URL.createObjectURL(image.blob);
       entry.result = result;
       entry.options = options;
-      showResult(entry.output, result);
+      showResult(entry.output, result, openLightbox);
     } catch (error) {
       if (running === job) entry.error = controller.signal.aborted ? "Analysis cancelled." : error.message;
     } finally {

@@ -32,7 +32,8 @@ export function setToolBusy(key, busy, source = "analysis", sections = []) {
 export function setRunButtonBusy(button, busy) {
   if (!button) return;
   const label = button.querySelector("span") ?? button;
-  const text = busy ? "Running…" : "Run analysis";
+  if (!button.dataset.idleLabel) button.dataset.idleLabel = label.textContent.trim();
+  const text = busy ? "Running…" : button.dataset.idleLabel;
   if (label.textContent.trim() !== text) label.textContent = text;
   if (busy) button.setAttribute("aria-busy", "true");
   else button.removeAttribute("aria-busy");

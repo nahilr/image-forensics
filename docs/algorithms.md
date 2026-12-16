@@ -105,8 +105,8 @@ These run on the main thread against the displayed canvas.
 | Tone adjustments | Adjusts brightness (`−100…100`), contrast (`0.1…3.0`), and gamma (`0.1…3.0`) over RGB while preserving alpha. **Auto levels** estimates contrast from the 1st–99th luminance quantiles and matches brightness and gamma to the median. |
 | Level sweep | Converts to luma (`0.2126R + 0.7152G + 0.0722B`), maps `[lower, lower+width]` to `[0,255]`, and preserves alpha. The histogram uses the same luma formula as the output. |
 | Luminance gradient | Central differences of luma, either surface-normalised (`128 − 127·dx/n`, `128 − 127·dy/n`, `128 + 127/n`) or unnormalised (`128 − 127·dx`, `128 − 127·dy`, `128`). Edge pixels reuse the nearest neighbour so borders are not invented. |
-| Noise residual | Separable 3×3, 5×5, or 7×7 median residual, blockwise residual standard deviation (`residual-variance` over 16–64 px windows with robust cutoff `median + 3 × 1.4826 × MAD`), 3×3 Laplacian high-pass, 3×3 local variance, or Y/Cb/Cr/R/G/B channel isolation, with optional equalisation and alpha preservation. |
-| ELA preview | Canvas JPEG re-encode at the chosen quality, decode, per-channel absolute difference, rendered in standard ELA (`Difference`, with `Viridis`, `Inferno`, `Turbo`, or `Grayscale` heatmap palettes and top `32×32` mean-error blocks), a `Ghost heatmap` highlighting low-error regions, or an interactive `Q15–100` (step 5) quality curve sweep (`ghost-curve`). Fails explicitly if the browser does not return a JPEG. |
+| Noise residual | Separable 3×3, 5×5, or 7×7 median residual, blockwise residual standard deviation (`residual-variance` over 16–64 px windows with robust cutoff `median + 3 × 1.4826 × MAD`), 3×3 Laplacian high-pass, or 3×3 local variance, with optional equalisation and alpha preservation. |
+| ELA preview | Canvas JPEG re-encode at the chosen quality, decode, per-channel absolute difference, rendered in standard ELA (`Difference`), a false-color `Difference heatmap` (`Viridis`, `Inferno`, `Magma`, `Jet`, `Grayscale`, or default intensity ramp) with top `32×32` mean-error blocks, or an interactive `Q15–100` (step 5) quality curve sweep. Fails explicitly if the browser does not return a JPEG. |
 
 Level sweep, luminance gradient, noise, and ELA previews provide an opacity control that blends the displayed analysis with the decoded source. Captured ELA evidence includes the visible blend.
 
@@ -132,7 +132,7 @@ The engine uses the full decoded dimensions. For JPEG and 8-bit truecolour PNG i
 - 512×512 luma tiles at source resolution. The final tiles align with the image edges and can overlap their neighbors. Smaller inputs are zero-padded. The display combines the tiles using the square root of mean power per frequency.
 - Mean subtraction and a selectable separable window: Hann (default), Hamming, or rectangular (`none`).
 - In-place radix-2 FFT: rows then columns, with precomputed bit-reversal, cosine, and sine tables.
-- Magnitude is `log1p(hypot(re, im))`, shifted so the centre is zero frequency. Display range maps the 1st–99.9th percentile to 0–255 with the default blue→green→white ramp or a `Viridis`, `Inferno`, `Turbo`, or `Grayscale` palette and adds centre lines and radii.
+- Magnitude is `log1p(hypot(re, im))`, shifted so the centre is zero frequency. Display range maps the 1st–99.9th percentile to 0–255 with the default blue→green→white ramp or a `Viridis`, `Inferno`, `Magma`, `Jet`, or `Grayscale` palette and adds centre lines and radii.
 - **JPEG-grid harmonic strength:** when sampled extent is at least 32 px on an axis, compares axial power at `1/8`, `2/8`, and `3/8` cycles/pixel against nearby offset bins and reports horizontal and vertical ratios.
 - **Local peaks:** counts maxima on one half-plane, excluding zero frequency. Reports the strongest peak’s excess over the mean at its radius.
 

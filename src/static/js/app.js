@@ -52,7 +52,7 @@ const state = {
 const advancedViews = createAdvancedViews({
   getContext: () => ({
     item: state.currentImage,
-    references: state.sessionImages.filter(item => item.role === "compare"),
+    references: state.sessionImages.filter(item => item.id !== state.currentImage?.id),
     jpeg: getDisplayedAnalysis("jpeg-compression"),
     canRun: !state.intakeBusy && !state.analysisJob,
   }),
@@ -65,6 +65,7 @@ const advancedViews = createAdvancedViews({
     renderDeepDiveModules(state.analysisResults?.analyses, "statistical");
     document.getElementById(`output-statistical-${statisticalOutputs.local.name}`)?.focus();
   },
+  openLightbox,
 });
 
 const forensicCanvas = new ForensicCanvasEngine();
@@ -156,8 +157,8 @@ function initOutputInfo() {
     '#tab-magnifier .workspace-heading': 'Enlarges source pixels and optionally enhances contrast or edges. Pixel values and visible patterns reflect the decoded image and selected enhancement.',
     '#tab-level-sweep .workspace-heading': 'Stretches a selected range of brightness values. Abrupt edges or banding can reveal hidden detail, noise differences, or prior edits, though normal shadows and compression gradients also appear.',
     '#tab-luminance .workspace-heading': 'Maps local brightness slope directions to color to help check lighting angle consistency across similar surfaces or pasted cutouts. Shadows, specular highlights, and texture also change gradients, so cross-check with Noise and ELA.',
-    '#tab-noise .workspace-heading': 'Isolates high-frequency grain via median residuals, Laplacian high-pass, local variance, or Y/Cb/Cr channel separation. Splices, airbrushing, and inpainting may look smoother or noisier than surrounding surfaces, but compare like with like: shadows, bokeh, and fine detail naturally vary.',
-    '#tab-ela .workspace-heading': 'Recompresses the image at a chosen JPEG quality and measures pixel differences. Unedited areas saved once tend to settle evenly across similar textures; regions with a different compression history may stand out. Use the error heatmap and quality curve to check error minima, and watch for sharp edges, highlights, dark shadows, chroma rainbowing, and social-media re-encoding.',
+    '#tab-noise .workspace-heading': 'Isolates high-frequency grain via median residuals, blockwise residual variance, Laplacian high-pass, or local variance. Splices, airbrushing, and inpainting may look smoother or noisier than surrounding surfaces, but compare like with like: shadows, bokeh, and fine detail naturally vary.',
+    '#tab-ela .workspace-heading': 'Recompresses the image at a chosen JPEG quality and measures pixel differences. Unedited areas saved once tend to settle evenly across similar textures; regions with a different compression history may stand out. Use the difference heatmap and quality curve to inspect intensity and minimum-MSE quality, and watch for sharp edges, highlights, dark shadows, chroma rainbowing, and social-media re-encoding.',
     '#keypoint-main-title': 'Scans for cloned regions via exact 8×8 rolling hashes, 4×4 block signatures, displacement vector lines, and ORB affine RANSAC matching. Colored regions and lines highlight repeated patches, though windows, bricks, tiles, foliage, water ripples, and fences legitimately repeat.',
     '#tab-prnu .workspace-heading': 'Compares high-pass residuals against selected reference images. Colored tiles show correlation, not a verified camera fingerprint or proof of manipulation.',
     '#tab-shadow .workspace-heading': 'Estimates sun position from recorded coordinates and time and proposes image-space shadow vectors. Camera direction and scene geometry are unknown.',
@@ -427,7 +428,7 @@ function initKeyboardShortcuts() {
     ["noise"],
     ["keypoint-copy-move"],
     ["luminance"],
-    ["ela", "ela-view-ghost"],
+    ["pca"],
     ["statistical", `output-statistical-${statisticalOutputs.fft.name}`],
     ["jpeg-compression", `output-jpeg-compression-${jpegOutputs.bag.name}`],
     ["metadata", "meta-tab-structure"],
@@ -945,7 +946,18 @@ function refreshAdvancedInputControls() {
   const keypointInputPanel = document.getElementById("keypoint-input-panel");
   const keypointInputTitle = document.getElementById("keypoint-input-title");
   const keypointInputDescription = document.getElementById("keypoint-input-description");
-  if (keypointTitle) keypointTitle.firstChild.textContent = pairwiseMode ? "Pairwise ORB image matching" : "ORB keypoint matching & copy-move candidates";
+  if (keypointTitle) {
+    const label = pairwiseMode ? "Pairwise matching" : "Copy-move search";
+    keypointTitle.firstChild.textContent = `${label} `;
+    const infoButton = keypointTitle.querySelector(".output-info-button");
+    const infoPanel = keypointTitle.querySelector(".output-info-panel");
+    if (infoButton) infoButton.setAttribute("aria-label", `About ${label}`);
+    if (infoPanel) {
+      infoPanel.textContent = pairwiseMode
+        ? "Compares ORB keypoints between the active target and a selected comparison image, fitting a homography with RANSAC (4 px residual tolerance). Shared landmarks or duplicates can match; this does not prove shared provenance."
+        : "Scans for cloned regions via exact 8×8 rolling hashes, 4×4 block signatures, displacement vector lines, and ORB affine RANSAC matching. Colored regions and lines highlight repeated patches, though windows, bricks, tiles, foliage, water ripples, and fences legitimately repeat.";
+    }
+  }
   if (keypointDescription) keypointDescription.textContent = pairwiseMode
     ? "Compare this target with an image added here. ORB matches are exploratory and do not verify shared geometry or authenticity."
     : isRegionsTab
@@ -1245,7 +1257,7 @@ function readPcaOptions() {
   const enhancement = raw.enhancement || "equalize";
   const linearize = Boolean(raw.linearize);
   const invert = Boolean(raw.invert);
-  return { component, mode, enhancement, linearize, invert, input: raw.input || "color", opacity: Number(raw.opacity ?? 100), palette: raw.palette || "viridis" };
+  return { component, mode, enhancement, linearize, invert, input: raw.input || "color", opacity: 100, palette: raw.palette || "viridis" };
 }
 
 function formatPcaSummary(options) {
@@ -1412,7 +1424,7 @@ function syncPcaPresets(form) {
     const selected = Number(preset.dataset.pcaComponent) === options.component
       && preset.dataset.pcaMode === options.mode
       && options.enhancement === "equalize" && options.input === "color"
-      && options.opacity === 100 && !options.linearize && !options.invert;
+      && !options.linearize && !options.invert;
     preset.setAttribute("aria-pressed", String(selected));
   }
 }
@@ -1425,8 +1437,9 @@ function restorePcaOptions(imageId) {
   const options = pcaCache.get(imageId)?.options;
   selectPcaSubtab(options?.mode === "anomaly" ? "anomaly" : "decomposition");
   for (const [name, value] of Object.entries(options ?? {})) {
-    if (name === "mode" && value === "anomaly") continue;
+    if ((name === "mode" && value === "anomaly") || name === "opacity") continue;
     const input = form.elements.namedItem(name);
+    if (!input) continue;
     if (input.type === "checkbox") input.checked = value;
     else input.value = value;
   }
@@ -2337,7 +2350,7 @@ async function renderFastELA() {
     canvas.hidden = false;
     status.textContent = [
       state.elaDisplayMode === "ghost"
-        ? `JPEG Ghost heatmap at Q${quality} (palette runs from low to high error).`
+        ? `ELA difference heatmap at Q${quality} (palette runs from low to high error).`
         : source.jpeg ? "JPEG recompression preview." : "JPEG conversion preview for a non-JPEG source.",
       width !== sourceImgElement.naturalWidth || height !== sourceImgElement.naturalHeight
         ? `Reduced to ${width} × ${height} pixels.`
@@ -2427,14 +2440,12 @@ function initClientToolControls() {
   }
 
   const zoomButtons = document.querySelectorAll("[data-zoom]");
-  const zoomSlider = bindRange("magnifier-zoom", "magnifierZoom", value => {
-    selectPreset(zoomButtons, "zoom", value);
-    return `${value}×`;
-  }, renderMagnifierAtCurrentPoint);
   for (const button of zoomButtons) {
     button.addEventListener("click", () => {
-      zoomSlider.value = button.dataset.zoom;
-      zoomSlider.dispatchEvent(new Event("input"));
+      state.magnifierZoom = Number(button.dataset.zoom) || 4;
+      selectPreset(zoomButtons, "zoom", state.magnifierZoom);
+      document.getElementById("hud-zoom-tag").textContent = `${state.magnifierZoom}×`;
+      schedule(renderMagnifierAtCurrentPoint);
     });
   }
   document.getElementById("magnifier-enhancement-select").addEventListener("change", (event) => {
@@ -2518,10 +2529,6 @@ function initClientToolControls() {
   }
   bindRange("noise-amp", "noiseAmplitude", (value) => `${value}×`, renderNoiseAnalysis);
   const noiseFilter = document.getElementById("noise-mode-select");
-  const syncNoiseAmplitudeControl = () => {
-    const isChannelFilter = subtabMode("noise") === "filters" && !["laplacian", "variance"].includes(noiseFilter.value);
-    document.getElementById("noise-amp-control").hidden = isChannelFilter;
-  };
   initSubtabs("noise", (tab) => {
     const view = tab.dataset.viewMode;
     const filters = view === "filters";
@@ -2529,12 +2536,10 @@ function initClientToolControls() {
     document.getElementById("noise-filter-control").hidden = !filters;
     document.getElementById("noise-kernel-control").hidden = filters;
     document.getElementById("noise-window-control").hidden = view !== "residual-variance";
-    syncNoiseAmplitudeControl();
     if (state.activeTab === "tab-noise") schedule(renderNoiseAnalysis);
   });
   noiseFilter.addEventListener("change", () => {
     state.noiseMode = noiseFilter.value;
-    syncNoiseAmplitudeControl();
     schedule(renderNoiseAnalysis);
   });
   for (const id of ["noise-kernel", "noise-window"]) {
@@ -2930,8 +2935,9 @@ function buildOutputTabs(groups, tool = "") {
         category: spec.category,
         fileName: spec.name,
         pending,
-        unavailable: !pending && !file && !onDemand,
+        unavailable: !pending && !file?.url && !onDemand,
         onDemand,
+        jpegOnly: tool === "jpeg-compression",
       };
     });
     const order = analysisTabOrder[tool];
@@ -3126,7 +3132,8 @@ function syncToolDockContext(tool, key, activeTab) {
     const scopeKey = activeTab?.category;
     const statAbout = document.getElementById(`${tool}-description`);
     if (statAbout) {
-      statAbout.textContent = statisticalDockConfigs[activeTab?.fileName]?.description
+      statAbout.textContent = (activeTab?.advanced && activeTab.description)
+        ?? statisticalDockConfigs[activeTab?.fileName]?.description
         ?? statisticalDockConfigs[scopeKey]?.description
         ?? (tool === "statistical" ? "Inspect spatial frequencies." : "Inspect JPEG compression artifacts.");
     }
@@ -3230,7 +3237,7 @@ function renderDeepDiveModules(analyses, onlyTool) {
       const busy = document.getElementById(`output-${key}-${activeTab.fileName}`)?.ariaBusy === "true";
       message.textContent = activeTab.pending
         ? (busy ? `Processing ${activeTab.label}…` : `Waiting to process ${activeTab.label}…`)
-        : activeTab.onDemand ? "Waiting to process JPEG ghost sweep…"
+        : activeTab.onDemand ? `Waiting to process ${activeTab.label}…`
         : entry?.status === "error" ? entry.findings[0]
         : !entry && (key === "statistical" || key === "jpeg-compression") ? "Waiting for analysis."
         : key === "keypoint" && activeTab.category === "Feature matching"
@@ -3376,6 +3383,8 @@ function renderOutputSwitcher(mount, tabs, activeId, filterKey) {
     button.role = "tab";
     button.className = "output-switcher-btn";
     button.id = tabId(tab);
+    const panelId = evidenceDisplays[filterKey]?.id;
+    if (panelId) button.setAttribute("aria-controls", panelId);
     syncTabBusy(button);
     const label = button.firstChild;
     if (!label) button.append(tab.label);
@@ -3385,10 +3394,10 @@ function renderOutputSwitcher(mount, tabs, activeId, filterKey) {
     button.classList.toggle("is-on-demand", tab.onDemand === true);
     if (tab.onDemand) {
       button.setAttribute("aria-label", tab.label);
-      button.setAttribute("aria-description", "Analysis starts when opened.");
+      button.setAttribute("aria-description", "Starts on open; click Run analysis to refresh.");
     }
-    const jpegOnly = tab.advanced && tab.unavailable;
-    button.classList.toggle("is-jpeg-only", Boolean(jpegOnly));
+    const jpegOnly = Boolean(tab.unavailable && (tab.jpegOnly || (tab.advanced && filterKey === "jpeg-compression")));
+    button.classList.toggle("is-jpeg-only", jpegOnly);
     if (jpegOnly) {
       button.setAttribute("aria-label", tab.label);
       button.setAttribute("aria-description", "Requires a JPEG target.");
@@ -3723,7 +3732,8 @@ function createEvidenceCard(file, category, tool, compact = false, allowCompare 
 
   card.append(body);
 
-  if (file.url) {
+  const omitInlinePreview = tool === "metadata" && file.name === "thumbnail_vs_primary.png";
+  if (file.url && !omitInlinePreview) {
     const open = document.createElement("button");
     open.type = "button";
     open.className = "evidence-card-preview";
@@ -3737,6 +3747,15 @@ function createEvidenceCard(file, category, tool, compact = false, allowCompare 
     open.addEventListener("click", () => openLightbox(file.url, titleText, category, file.name));
     card.append(open);
     inspectionView(img, tool + "-" + file.name);
+  } else if (file.url && omitInlinePreview) {
+    const enlarge = document.createElement("button");
+    enlarge.type = "button";
+    enlarge.className = "evidence-action";
+    enlarge.textContent = "Side-by-side";
+    enlarge.setAttribute("aria-label", `Open side-by-side comparison for ${titleText}`);
+    enlarge.addEventListener("click", () => openLightbox(file.url, titleText, category, file.name));
+    actions.append(enlarge);
+    if (!body.contains(actions)) body.append(actions);
   } else {
     const placeholder = document.createElement("div");
     placeholder.className = "evidence-card-placeholder";

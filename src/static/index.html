@@ -823,20 +823,12 @@
             <div class="dock-card space-y-4">
               <div class="dock-control">
                 <span class="dock-label">Magnification</span>
-                <div class="segmented-group w-full" role="group" aria-label="Zoom">
+                <div class="segmented-group w-full" role="group" aria-label="Magnification">
                   <button class="segmented-btn flex-1" type="button" aria-pressed="false" data-zoom="2">2×</button>
                   <button class="segmented-btn flex-1 active" type="button" aria-pressed="true" data-zoom="4">4×</button>
                   <button class="segmented-btn flex-1" type="button" aria-pressed="false" data-zoom="8">8×</button>
                   <button class="segmented-btn flex-1" type="button" aria-pressed="false" data-zoom="16">16×</button>
                 </div>
-              </div>
-
-              <div class="dock-slider-row">
-                <div class="dock-slider-head">
-                  <label for="magnifier-zoom-slider" class="dock-label">Magnification</label>
-                  <output id="magnifier-zoom-val" for="magnifier-zoom-slider" class="dock-val">4×</output>
-                </div>
-                <input type="range" id="magnifier-zoom-slider" min="2" max="16" step="1" value="4">
               </div>
 
               <div class="dock-control">
@@ -1032,23 +1024,23 @@
           </div>
 
           <aside class="studio-dock" aria-label="Color Analysis controls and description">
-            <div id="color-channel-controls" class="dock-card space-y-3" hidden>
-              <label class="param-field">Channel
-                <select id="color-view" class="select-input">
-                  <option value="red">Red</option>
-                  <option value="green">Green</option>
-                  <option value="blue">Blue</option>
-                  <option value="luma">Luminance (Y)</option>
-                  <option value="cb">Chroma blue (Cb)</option>
-                  <option value="cr">Chroma red (Cr)</option>
-                </select>
-              </label>
-              <div id="color-statistics" hidden>
-                <canvas id="color-histogram" class="histogram-preview-canvas w-full" width="256" height="56" role="img" aria-label="Selected channel histogram"></canvas>
-                <p id="color-statistics-text" class="dock-description-text"></p>
-              </div>
-            </div>
             <div class="dock-card space-y-4">
+              <div id="color-channel-controls" class="space-y-3" hidden>
+                <label class="param-field">Channel
+                  <select id="color-view" class="select-input">
+                    <option value="red">Red</option>
+                    <option value="green">Green</option>
+                    <option value="blue">Blue</option>
+                    <option value="luma">Luminance (Y)</option>
+                    <option value="cb">Chroma blue (Cb)</option>
+                    <option value="cr">Chroma red (Cr)</option>
+                  </select>
+                </label>
+                <div id="color-statistics" hidden>
+                  <canvas id="color-histogram" class="histogram-preview-canvas w-full" width="256" height="56" role="img" aria-label="Selected channel histogram"></canvas>
+                  <p id="color-statistics-text" class="dock-description-text"></p>
+                </div>
+              </div>
               <div id="color-gradient-controls" class="space-y-4">
                 <div class="dock-control">
                   <span class="dock-label">Gain presets</span>
@@ -1068,14 +1060,16 @@
                   <input type="range" id="luminance-intensity-slider" aria-label="Gradient gain" min="1" max="16" step="0.01" value="2.0">
                 </div>
 
-                <label class="dock-checkbox-row">
-                  <input type="checkbox" id="luminance-normalize" checked>
-                  <span>Normalize gradient</span>
-                </label>
-                <label class="dock-checkbox-row">
-                  <input type="checkbox" id="luminance-equalize">
-                  <span>Equalize histogram</span>
-                </label>
+                <div class="flex flex-wrap gap-x-4 gap-y-2">
+                  <label class="dock-checkbox-row">
+                    <input type="checkbox" id="luminance-normalize" checked>
+                    <span>Normalize gradient</span>
+                  </label>
+                  <label class="dock-checkbox-row">
+                    <input type="checkbox" id="luminance-equalize">
+                    <span>Equalize histogram</span>
+                  </label>
+                </div>
               </div>
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
@@ -1131,16 +1125,10 @@
           <aside class="studio-dock" aria-label="Noise residual controls and description">
             <div class="dock-card space-y-4">
               <div id="noise-filter-control" class="dock-control" hidden>
-                <label for="noise-mode-select" class="dock-label">Filter / channel</label>
+                <label for="noise-mode-select" class="dock-label">Filter</label>
                 <select id="noise-mode-select" class="select-input w-full mt-1">
                   <option value="laplacian">High-pass (Laplacian)</option>
                   <option value="variance">Local variance (3×3 std)</option>
-                  <option value="luma">Luminance (Y)</option>
-                  <option value="cb">Chroma blue (Cb)</option>
-                  <option value="cr">Chroma red (Cr)</option>
-                  <option value="red">Red channel</option>
-                  <option value="green">Green channel</option>
-                  <option value="blue">Blue channel</option>
                 </select>
               </div>
 
@@ -1197,7 +1185,7 @@
         <div class="studio-header">
           <div class="studio-title-group">
             <h2 class="workspace-heading">Error level analysis</h2>
-            <button id="btn-scan-ghost-curve" type="button" class="view-btn" title="Scan JPEG quality curve (Q15–100)" disabled>Run analysis</button>
+            <button id="btn-scan-ghost-curve" type="button" class="view-btn" title="Scan JPEG quality curve (Q15–100)" disabled>Scan quality curve</button>
           </div>
           <div class="inspection-actions">
             <div class="inspection-slot"></div>
@@ -1214,7 +1202,7 @@
           <div class="studio-stage-scrollable space-y-4">
             <div id="ela-tablist" class="output-switcher" aria-label="Ela views">
               <button type="button" class="output-switcher-btn" id="ela-view-ela" data-view-mode="ela" aria-selected="true" aria-controls="ela-live-panel">Error level analysis</button>
-              <button type="button" class="output-switcher-btn" id="ela-view-ghost" data-view-mode="ghost" aria-selected="false" aria-controls="ela-live-panel">JPEG error heatmap</button>
+              <button type="button" class="output-switcher-btn" id="ela-view-ghost" data-view-mode="ghost" aria-selected="false" aria-controls="ela-live-panel">Difference heatmap</button>
             </div>
             <div id="tool-content-ela" class="w-full">
               <div id="ela-live-panel" class="studio-stage-card" role="tabpanel">
@@ -1530,14 +1518,16 @@
                   </select>
                 </label>
                 <div id="pca-metrics" class="space-y-2" aria-live="polite"></div>
-                <label class="param-field">Layer opacity
-                  <input type="range" name="opacity" min="0" max="100" step="1" value="100">
-                </label>
                 <div class="flex flex-wrap gap-3 pt-1">
                   <label class="dock-checkbox-row"><input type="checkbox" name="linearize"><span>Linearize sRGB</span></label>
                   <label id="pca-invert-control" class="dock-checkbox-row"><input type="checkbox" name="invert"><span>Invert</span></label>
                 </div>
               </form>
+            </div>
+
+            <div class="dock-card dock-description-card">
+              <div class="dock-card-header"><span>About this tool</span></div>
+              <p class="dock-description-text">Separates RGB pixel variance into three orthogonal components (PC1–PC3). In Regional anomalies mode, highlights 32 × 32 blocks whose RMS projection is at least twice the image RMS.</p>
             </div>
           </aside>
         </div>
@@ -1564,7 +1554,7 @@
 
         <div class="studio-body">
           <div class="studio-stage-scrollable space-y-4">
-            <div id="keypoint-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Keypoint media filters"></div>
+            <div id="keypoint-output-switcher" class="output-switcher hidden" role="tablist" focusgroup="tablist nomemory" aria-label="Copy-move views"></div>
             <div id="tool-content-keypoint" class="w-full">
               <div id="clone-quantized-preview" class="panel-card space-y-3" hidden>
                 <p id="clone-quantized-status" role="status"></p>
