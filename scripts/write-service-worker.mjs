@@ -9,7 +9,7 @@ async function walk(directory) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const absolute = join(directory, entry.name);
     if (entry.isDirectory()) await walk(absolute);
-    else if (entry.name !== "sw.js") paths.push(relative(output, absolute));
+    else if (entry.name !== "sw.js" && entry.name !== "404.html") paths.push(relative(output, absolute));
   }
 }
 
@@ -19,7 +19,7 @@ const revision = createHash("sha256").update(await readFile(new URL(import.meta.
 const urls = [];
 for (const path of paths) {
   const url = path.split(/[\\/]/).map(encodeURIComponent).join("/");
-  urls.push(url);
+  urls.push(url.replace(/(^|\/)index\.html$/, "$1"));
   revision.update(url).update("\0").update(createHash("sha256").update(await readFile(join(output, path))).digest());
 }
 
@@ -27,7 +27,7 @@ const source = `const CACHE_PREFIX = "forensic-studio-";
 const CACHE_NAME = CACHE_PREFIX + "${revision.digest("hex").slice(0, 16)}";
 const APP_FILES = ${JSON.stringify(urls)};
 const INDEX_URL = self.registration.scope;
-const APP_URLS = new Set(APP_FILES.map((path) => path === "index.html" ? INDEX_URL : new URL(path, INDEX_URL).href));
+const APP_URLS = new Set(APP_FILES.map((path) => new URL(path, INDEX_URL).href));
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -53,11 +53,11 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
-  if (request.mode === "navigate" && request.url.startsWith(self.registration.scope)) {
-    event.respondWith(caches.open(CACHE_NAME).then(async (cache) => (await cache.match(INDEX_URL)) || fetch(request)));
-  } else if (APP_URLS.has(request.url)) {
+  const url = new URL(request.url);
+  if (request.mode === "navigate") url.search = "";
+  if (APP_URLS.has(url.href)) {
     // These static assets have the same bytes for every request origin.
-    event.respondWith(caches.open(CACHE_NAME).then(async (cache) => (await cache.match(request, { ignoreVary: true })) || fetch(request)));
+    event.respondWith(caches.open(CACHE_NAME).then(async (cache) => (await cache.match(url.href, { ignoreVary: true })) || fetch(request)));
   }
 });
 `;

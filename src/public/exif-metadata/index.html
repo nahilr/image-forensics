@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How to check photo metadata for time, location and edits</title>
+  <meta name="description" content="View EXIF, GPS, XMP and IPTC metadata locally. Compare capture times, software tags and embedded thumbnails without uploading your photo.">
+  <link rel="canonical" href="https://imageforensics.nahil.xyz/exif-metadata/">
+  <meta property="og:url" content="https://imageforensics.nahil.xyz/exif-metadata/">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="How to check photo metadata for time, location and edits">
+  <meta property="og:description" content="View EXIF, GPS, XMP and IPTC metadata locally. Compare capture times, software tags and embedded thumbnails without uploading your photo.">
+  <meta property="og:site_name" content="Image Forensics Studio">
+  <link rel="stylesheet" href="/guide.css">
+  <link rel="icon" href="/icons/app-icon.svg">
+</head>
+<body>
+<header><a href="/">Image Forensics Studio</a></header>
+<main>
+<h1>How to check photo metadata for time, location and edits</h1>
+<h2>Start with the camera file</h2>
+<p>Choose a local file and open Metadata (keyboard shortcut 1). The browser reads the file on your device. Start with the original photo if available. A screenshot usually describes the screenshot itself, and a shared copy may have lost its camera tags.</p>
+<h2>Which timestamp matters?</h2>
+<p>Find DateTimeOriginal in EXIF and look for OffsetTimeOriginal. A capture time of 14:30 with an offset of +02:00 corresponds to 12:30 UTC. Without an offset, keep the time as recorded and flag the time zone as unknown. A later modification time can reflect a routine export.</p>
+<h2>Check location before sharing</h2>
+<p>Look for GPS latitude and longitude, including the north/south and east/west references. Missing coordinates leave the location unresolved. If you find coordinates, review them before sharing a report or opening an external map.</p>
+<h2>Compare sources</h2>
+<p>Compare EXIF camera and software fields with XMP and IPTC entries. Then open Embedded thumbnail and use the split view to check framing. A wider thumbnail can preserve an earlier crop. Record that difference separately from any claim about why the photo changed.</p>
+<p><a href="/">Open a local image in Image Forensics Studio</a></p>
+<nav aria-label="Related guides">
+<h2>Related guides</h2>
+<a href="/error-level-analysis/">Error level analysis</a>
+<a href="/copy-move-detection/">Copy-move detection</a>
+</nav>
+</main>
+</body>
+</html>

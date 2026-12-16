@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How to check a photo for cloned regions</title>
+  <meta name="description" content="Use copy-move detection to review repeated patches, interpret displacement vectors and distinguish possible cloning from natural repetition.">
+  <link rel="canonical" href="https://imageforensics.nahil.xyz/copy-move-detection/">
+  <meta property="og:url" content="https://imageforensics.nahil.xyz/copy-move-detection/">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="How to check a photo for cloned regions">
+  <meta property="og:description" content="Use copy-move detection to review repeated patches, interpret displacement vectors and distinguish possible cloning from natural repetition.">
+  <meta property="og:site_name" content="Image Forensics Studio">
+  <link rel="stylesheet" href="/guide.css">
+  <link rel="icon" href="/icons/app-icon.svg">
+</head>
+<body>
+<header><a href="/">Image Forensics Studio</a></header>
+<main>
+<h1>How to check a photo for cloned regions</h1>
+<h2>What counts as a match?</h2>
+<p>Copy-move detection looks for similar regions within one image. For example, someone might cover a sign with a patch of nearby brickwork. The bricks already repeat, so the most useful detail may be a crack that appears twice.</p>
+<h2>Follow the displacement vectors</h2>
+<p>Open the photo and choose Copy-move (keyboard shortcut 4). Start with the default sensitivity. Look for neighboring blocks whose arrows point in the same direction over a similar distance. Inspect both ends at high magnification. The arrows alone cannot establish which patch came first.</p>
+<h2>Test the strongest candidate</h2>
+<p>Compare irregular details such as scratches, leaf clusters and shadows. Change sensitivity and see which groups persist. Check the ORB feature matches for corresponding corners, especially if a patch appears rotated. Smooth areas may have too few distinct features for this check.</p>
+<h2>Record an alternative explanation</h2>
+<p>A row of identical windows can produce a strong group of matches. Check whether the same spacing continues across the building. Save the two locations and the settings with your observations. A lack of matches still leaves other kinds of editing open.</p>
+<p><a href="/">Open a local image in Image Forensics Studio</a></p>
+<nav aria-label="Related guides">
+<h2>Related guides</h2>
+<a href="/error-level-analysis/">Error level analysis</a>
+<a href="/exif-metadata/">EXIF metadata</a>
+</nav>
+</main>
+</body>
+</html>

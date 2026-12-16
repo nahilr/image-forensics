@@ -5,7 +5,7 @@ export default defineConfig({
 		name: "image-forensics-studio",
 		compatibilityDate: "2026-11-02",
 		assets: {
-			notFoundHandling: "single-page-application",
+			notFoundHandling: "404-page",
 		},
 	},
 });

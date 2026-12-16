@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How to read a JPEG error level analysis (ELA) heatmap</title>
+  <meta name="description" content="Learn why JPEG edges light up in an ELA heatmap, how to compare similar regions and when to check compression patterns with JPEG Ghost.">
+  <link rel="canonical" href="https://imageforensics.nahil.xyz/error-level-analysis/">
+  <meta property="og:url" content="https://imageforensics.nahil.xyz/error-level-analysis/">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="How to read a JPEG error level analysis (ELA) heatmap">
+  <meta property="og:description" content="Learn why JPEG edges light up in an ELA heatmap, how to compare similar regions and when to check compression patterns with JPEG Ghost.">
+  <meta property="og:site_name" content="Image Forensics Studio">
+  <link rel="stylesheet" href="/guide.css">
+  <link rel="icon" href="/icons/app-icon.svg">
+</head>
+<body>
+<header><a href="/">Image Forensics Studio</a></header>
+<main>
+<h1>How to read a JPEG error level analysis (ELA) heatmap</h1>
+<h2>What the heatmap measures</h2>
+<p>Error level analysis recompresses an image as a JPEG and compares the result with the pixels you opened. Brighter areas in the difference view changed more during that step. A bright outline around a person can come from the contrast between a dark coat and a pale wall.</p>
+<h2>Compare like with like</h2>
+<p>Open the earliest JPEG you have and choose ELA (keyboard shortcut 2). Start with the baseline result. Find a second edge with similar contrast and texture. Compare lettering with other lettering, for example, instead of comparing it with empty sky.</p>
+<h2>Change the quality setting</h2>
+<p>Move through several nearby JPEG quality values. Watch whether the same patch stands out while comparable regions stay quiet. The quality curve summarizes the whole image, so a low point alone cannot tell you where an edit occurred.</p>
+<h2>Check a second signal</h2>
+<p>If a rectangular patch stays unusual, inspect the same area in the JPEG grid and Ghost sweep. Record the quality settings and the patch location. A messaging app may have recompressed the entire picture, obscuring earlier differences. For a PNG screenshot, ELA measures a new JPEG conversion and cannot recover the original photo’s compression history.</p>
+<p><a href="/">Open a local image in Image Forensics Studio</a></p>
+<nav aria-label="Related guides">
+<h2>Related guides</h2>
+<a href="/exif-metadata/">EXIF metadata</a>
+<a href="/copy-move-detection/">Copy-move detection</a>
+</nav>
+</main>
+</body>
+</html>
