@@ -1969,7 +1969,7 @@ function clearClientCanvasTools() {
   const lockButton = document.getElementById("btn-toggle-lock");
   state.magnifierLocked = false;
   lockButton.setAttribute("aria-pressed", "false");
-  document.getElementById("magnifier-lens").classList.remove("active");
+  inspectionView(document.getElementById("magnifier-canvas")).loupe.hidden = true;
   document.getElementById("magnifier-hud").classList.add("hidden");
   document.getElementById("magnifier-announcement").textContent = "";
   magnifierHudLast = { hex: null, coords: null, rgb: null, luma: null, swatch: null, zoom: null, visible: false };
@@ -2094,8 +2094,6 @@ let magnifierHudLast = { hex: null, coords: null, rgb: null, luma: null, zoom: n
 function getMagnifierEls() {
   return (magnifierEls ??= {
     canvas: document.getElementById("magnifier-canvas"),
-    lens: document.getElementById("magnifier-lens"),
-    lensCanvas: document.getElementById("lens-canvas"),
     hex: document.getElementById("hud-hex"),
     coords: document.getElementById("hud-coords"),
     rgb: document.getElementById("hud-rgb"),
@@ -2107,36 +2105,20 @@ function getMagnifierEls() {
   });
 }
 
-function renderMagnifierLens(mx, my, announce = false) {
+function renderMagnifierLens(mx, my, announce = false, pointer) {
   if (!canvasSource || state.activeTab !== "tab-magnifier") return;
-  const els = getMagnifierEls();
-  const { canvas, lens, lensCanvas } = els;
-  const cw = canvas.clientWidth;
-  const ch = canvas.clientHeight;
-  if (!cw || !ch) return;
-
+  const view = inspectionView(getMagnifierEls().canvas);
+  if (!view.width || !view.port.clientWidth) return;
   const image = sourceImgElement;
-  const size = Math.min(220, cw, Math.max(64, ch));
-  const maxLeft = Math.max(0, cw - size);
-  const maxTop = Math.max(0, ch - size);
-  const centerX = (mx + 0.5) / image.naturalWidth * cw;
-  const centerY = (my + 0.5) / image.naturalHeight * ch;
-  const lx = Math.min(maxLeft, Math.max(0, centerX - size / 2));
-  const ly = Math.min(maxTop, Math.max(0, centerY - size / 2));
-  if (lens._lastSize !== size) {
-    lens._lastSize = size;
-    lens.style.width = `${size}px`;
-    lens.style.height = `${size}px`;
-  }
-  lens.style.transform = `translate3d(${lx}px, ${ly}px, 0)`;
-  lens.classList.add("active");
-
+  const x = view.x + (mx + 0.5) / image.naturalWidth * view.width;
+  const y = view.y + (my + 0.5) / image.naturalHeight * view.height;
+  const size = view.positionLoupe(pointer?.x ?? x, pointer?.y ?? y);
   const [red, green, blue, alpha] = drawLoupe(
-    lensCanvas, image, mx, my, size, state.magnifierZoom, state.magnifierEnhancement);
+    view.lensCtx, image, mx, my, size, state.magnifierZoom, state.magnifierEnhancement);
   updateMagnifierHUD(mx, my, red, green, blue, alpha, announce);
 }
 
-function drawLoupe(lensCanvas, image, mx, my, size, zoom, enhancement) {
+function drawLoupe(lensContext, image, mx, my, size, zoom, enhancement) {
   const radius = Math.floor((size - 1) / (2 * zoom));
   const cropSize = radius * 2 + 1;
   magnifierCrop ??= document.createElement("canvas");
@@ -2157,28 +2139,21 @@ function drawLoupe(lensCanvas, image, mx, my, size, zoom, enhancement) {
     cropContext.putImageData(pixels, 0, 0);
   }
 
-  if (lensCanvas.width !== size || lensCanvas.height !== size) {
-    lensCanvas.width = size;
-    lensCanvas.height = size;
-    lensCanvas._ctx = null;
-  }
-  const lensContext = (lensCanvas._ctx ??= lensCanvas.getContext("2d"));
   lensContext.imageSmoothingEnabled = false;
   const drawSize = cropSize * zoom;
   const offset = Math.floor((size - drawSize) / 2);
-  if (offset > 0) lensContext.clearRect(0, 0, size, size);
   lensContext.drawImage(magnifierCrop, offset, offset, drawSize, drawSize);
   return [r0, g0, b0, a0];
 }
 
 function updateMagnifierHUD(x, y, red, green, blue, alpha, announce) {
   const els = getMagnifierEls();
-  const hex = alpha
+  const hex = x == null ? "Outside image" : alpha
     ? `#${((1 << 24) | (red << 16) | (green << 8) | blue).toString(16).slice(1).toUpperCase()}`
     : "Transparent";
   const luma = Math.round(pixelLuma(red, green, blue));
-  const coords = `X: ${x}, Y: ${y}`;
-  const rgb = alpha ? `sRGB: ${red}, ${green}, ${blue} · Alpha: ${alpha}` : "Alpha: 0";
+  const coords = x == null ? "—" : `X: ${x}, Y: ${y}`;
+  const rgb = x == null ? "—" : alpha ? `sRGB: ${red}, ${green}, ${blue} · Alpha: ${alpha}` : "Alpha: 0";
   const lumaText = alpha ? `Luma: ${luma} / 255` : "Luma: —";
   const zoomText = `${state.magnifierZoom}×`;
 
@@ -2220,6 +2195,7 @@ function updateMagnifierHUD(x, y, red, green, blue, alpha, announce) {
 function toggleMagnifierLock() {
   if (!canvasSource || state.activeTab !== "tab-magnifier") return;
   state.magnifierLocked = !state.magnifierLocked;
+  if (state.magnifierLocked) renderMagnifierAtCurrentPoint();
   document.getElementById("btn-toggle-lock").setAttribute("aria-pressed", String(state.magnifierLocked));
 }
 
@@ -2737,19 +2713,37 @@ function initClientToolControls() {
   }
 
   const magnifier = document.getElementById("magnifier-canvas");
+  const magnifierView = inspectionView(magnifier);
   let pendingMagnifierMove = null;
   let magnifierMoveFrame = 0;
-  magnifier.addEventListener("pointermove", (event) => {
+  magnifierView.port.addEventListener("pointermove", (event) => {
     if (!canvasSource || state.magnifierLocked || event.pointerType === "touch") return;
     pendingMagnifierMove = { clientX: event.clientX, clientY: event.clientY };
     if (magnifierMoveFrame) return;
     magnifierMoveFrame = requestAnimationFrame(() => {
       magnifierMoveFrame = 0;
       if (!pendingMagnifierMove || !canvasSource || state.magnifierLocked) return;
-      state.magnifierLockPos = magnifierPointFromEvent(pendingMagnifierMove, magnifier);
+      const event = pendingMagnifierMove;
       pendingMagnifierMove = null;
-      renderMagnifierAtCurrentPoint();
+      const port = magnifierView.port.getBoundingClientRect();
+      const x = event.clientX - port.left, y = event.clientY - port.top;
+      const bounds = magnifier.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX >= bounds.right ||
+          event.clientY < bounds.top || event.clientY >= bounds.bottom) {
+        magnifierView.positionLoupe(x, y);
+        updateMagnifierHUD(null, null, 0, 0, 0, 0, false);
+        return;
+      }
+      const point = magnifierPointFromEvent(event, magnifier);
+      state.magnifierLockPos = point;
+      renderMagnifierLens(point.mx, point.my, false, { x, y });
     });
+  });
+  magnifierView.port.addEventListener("pointerleave", event => {
+    cancelAnimationFrame(magnifierMoveFrame);
+    magnifierMoveFrame = 0;
+    pendingMagnifierMove = null;
+    if (!state.magnifierLocked && event.pointerType !== "touch") magnifierView.loupe.hidden = true;
   });
   magnifier.addEventListener("click", (event) => {
     if (!canvasSource) return;
@@ -2766,8 +2760,7 @@ function initClientToolControls() {
     point.my = Math.max(0, Math.min(sourceImgElement.naturalHeight - 1, point.my + movement[1] * distance));
     renderMagnifierAtCurrentPoint(true);
   });
-  const magnifierResizeObserver = new ResizeObserver(() => renderMagnifierAtCurrentPoint());
-  magnifierResizeObserver.observe(magnifier);
+  magnifierView.onLayout = () => renderMagnifierAtCurrentPoint();
 
   function selectPreset(buttons, field, value) {
     for (const button of buttons) {

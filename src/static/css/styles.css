@@ -1819,6 +1819,14 @@ body.no-target #workspace-empty-state:not(.hidden) { display: flex; }
   user-select: none;
 }
 
+#tab-magnifier:has(#btn-toggle-lock[aria-pressed="false"]) .inspection-port,
+#tab-magnifier:has(#btn-toggle-lock[aria-pressed="false"]) #magnifier-canvas { cursor: none; }
+.magnifier-point {
+  position: absolute;
+  margin: -7px;
+  pointer-events: none;
+  z-index: 1;
+}
 .magnifier-lens {
   position: absolute;
   top: 0;
@@ -1828,16 +1836,14 @@ body.no-target #workspace-empty-state:not(.hidden) { display: flex; }
   border-radius: 50%;
   overflow: hidden;
   z-index: 20;
-  display: none;
-  background: var(--checkerboard);
+  background: #000;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.85);
-  will-change: transform;
   contain: layout style;
 }
-.magnifier-lens.active { display: block; }
 .magnifier-lens canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
 
 .magnifier-crosshair {
+  filter: drop-shadow(0 0 1px #000);
   position: absolute;
   top: 50%;
   left: 50%;
@@ -2290,12 +2296,12 @@ input[type="range"]:not(.slider-range):disabled {
 }
 .inspection-port.can-pan { touch-action: none; cursor: grab; }
 .inspection-port.can-pan:active { cursor: grabbing; }
-.inspection-port.with-lens { cursor: crosshair; touch-action: none; }
+.inspection-port.with-lens { cursor: none; touch-action: none; }
 .inspection-frame {
   position: absolute;
   background: var(--checkerboard);
 }
-.inspection-frame :is(img,canvas:not(#lens-canvas),.canvas-wrapper,.evidence-card-preview) {
+.inspection-frame :is(img,canvas,.canvas-wrapper,.evidence-card-preview) {
   display: block;
   width: 100% !important;
   height: 100% !important;
@@ -2337,19 +2343,6 @@ input[type="range"]:not(.slider-range):disabled {
   height: 30px;
 }
 .inspection-handle:focus-visible { outline: 3px solid var(--accent-primary); }
-.inspection-lens {
-  position: absolute;
-  top: 0;
-  left: 0;
-  pointer-events: none;
-  z-index: 2;
-  border-radius: 50%;
-  border: 2px solid white;
-  box-shadow: 0 3px 16px #0009;
-  background: var(--checkerboard);
-  will-change: transform;
-  contain: layout style;
-}
 @media (max-width: 720px) {
   .inspection-actions { gap: 6px; }
   .lightbox-header { flex-wrap: wrap; }

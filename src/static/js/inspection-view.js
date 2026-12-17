@@ -56,6 +56,29 @@ export function inspectionView(media, key = media.id) {
   return views.get(media);
 }
 
+export function magnifierLayout(width, height, x, y) {
+  const margin = 6, clearance = 20;
+  const size = Math.max(1, Math.floor(Math.min(196, Math.min(width, height) - 2 * margin,
+    Math.max(width, height) / 2 - clearance - margin)));
+  // Measure from the circular rim, not the corner of its bounding box.
+  const radius = size / 2;
+  const distance = radius + clearance;
+  const diagonal = distance / Math.SQRT2;
+  const offset = (pos, extent, step) => {
+    const min = radius + margin, max = extent - min;
+    if (pos + step <= max) return Math.max(min, pos + step);
+    if (pos - step >= min) return Math.min(max, pos - step);
+    return pos <= extent / 2 ? max : min;
+  };
+  // When the shorter axis is cramped, leave extra room on the longer axis.
+  const remaining = delta => Math.max(diagonal, Math.sqrt(Math.max(0, distance ** 2 - delta ** 2)));
+  const dx = width >= height ? remaining(offset(y, height, diagonal) - y) : diagonal;
+  const dy = height > width ? remaining(offset(x, width, diagonal) - x) : diagonal;
+  const left = offset(x, width, dx) - radius;
+  const top = offset(y, height, dy) - radius;
+  return { size, left, top };
+}
+
 class InspectionView {
   constructor(media,key) {
     this.media = media;
@@ -96,14 +119,26 @@ class InspectionView {
       </div>
       <div class="inspection-port" tabindex="0" role="group" aria-label="Image viewport. Plus or minus to zoom, arrows to pan.">
         <div class="inspection-frame"></div>
-        <canvas class="inspection-lens" width="176" height="176" hidden aria-hidden="true"></canvas>
+        <div class="inspection-loupe" hidden aria-hidden="true">
+          <svg class="magnifier-point" width="15" height="15" viewBox="0 0 15 15" fill="none">
+            <circle cx="7.5" cy="7.5" r="5.5" stroke="black" stroke-opacity=".75" stroke-width="4"/>
+            <circle cx="7.5" cy="7.5" r="5.5" stroke="white" stroke-width="2"/>
+            <path d="M6 7.5h3M7.5 6v3" stroke="white"/>
+          </svg>
+          <div class="magnifier-lens">
+            <canvas class="inspection-lens"></canvas>
+            <div class="magnifier-crosshair"></div>
+          </div>
+        </div>
       </div>`;
     byRoot.set(root,this);
     this.tools = root.querySelector(".inspection-tools");
     this.tools.remove();
     this.frame = root.querySelector(".inspection-frame");
     const port = this.port = root.querySelector(".inspection-port");
-    this.lens = root.querySelector(".inspection-lens");
+    this.loupe = root.querySelector(".inspection-loupe");
+    this.point = this.loupe.querySelector(".magnifier-point");
+    this.lens = this.loupe.querySelector("canvas");
     port.title = "Alt + wheel to zoom at pointer · Drag to pan";
     this.scaleText = this.tools.querySelector(".inspection-scale");
     host.before(root);
@@ -130,7 +165,7 @@ class InspectionView {
       for (const button of levels.children) button.setAttribute("aria-pressed", String(button === choice));
       levels.hidePopover();
       value.focus({preventScroll:true});
-      if (!this.lens.hidden) this.drawLens(this.lensX, this.lensY);
+      if (!this.loupe.hidden) this.drawLens(this.lensX, this.lensY);
     };
     this.tools.onclick = event => {
       const action = event.target.closest("[data-view]")?.dataset.view;
@@ -140,7 +175,7 @@ class InspectionView {
         value.hidden = !this.magnify;
         if (this.magnify) levels.showPopover();
         else levels.hidePopover();
-        this.lens.hidden = true;
+        this.loupe.hidden = true;
         port.classList.toggle("with-lens",this.magnify);
       } else if (action) this.changeZoom(action);
     };
@@ -229,7 +264,8 @@ class InspectionView {
     btns.in.disabled = this.scale >= 64;
     btns.out.disabled = this.scale <= Math.min(this.fit,0.01);
     this.slider?.layout();
-    this.lens.hidden = true;
+    if (this.onLayout) this.onLayout();
+    else this.loupe.hidden = true;
   }
 
   highlightRegion({ x, y, width, height }) {
@@ -333,7 +369,7 @@ class InspectionView {
     port.onpointerleave = () => {
       if (lensRaf) { cancelAnimationFrame(lensRaf); lensRaf = 0; }
       hoverRect = null;
-      this.lens.hidden = true;
+      if (this.magnify) this.loupe.hidden = true;
       drag = null;
     };
     port.addEventListener("click",event => {
@@ -344,19 +380,36 @@ class InspectionView {
     },true);
   }
 
+  positionLoupe(px, py) {
+    const { size, left, top } = magnifierLayout(this._portW, this._portH, px, py);
+    this.point.style.left = px + "px";
+    this.point.style.top = py + "px";
+    const shell = this.lens.parentElement;
+    shell.style.transform = `translate3d(${left}px,${top}px,0)`;
+    if (this.lens.width !== size) {
+      this.lens.width = this.lens.height = size;
+      shell.style.width = shell.style.height = size + "px";
+    }
+    // Clear the previous crop even when the new sample falls outside the image.
+    const ctx = (this.lensCtx ??= this.lens.getContext("2d"));
+    ctx.clearRect(0, 0, size, size);
+    this.loupe.hidden = px < 0 || py < 0 || px > this._portW || py > this._portH;
+    return size;
+  }
+
   drawLens(px,py) {
-    const {lens,slider} = this;
+    const {slider} = this;
     this.lensX = px;
     this.lensY = py;
     const x = px-this.x, y = py-this.y;
-    if (x<0 || x>=this.width || y<0 || y>=this.height) { lens.hidden = true; return; }
+    const size = this.positionLoupe(px, py), span = size/this.lensLevel;
+    if (x<0 || x>=this.width || y<0 || y>=this.height) return;
     const source = slider && !slider.overlay && px<slider.edge ? slider.original : this.media;
-    if (source instanceof HTMLImageElement && !source.naturalWidth) { lens.hidden = true; return; }
-    const ctx = (this.lensCtx ??= lens.getContext("2d"));
+    if (source instanceof HTMLImageElement && !source.naturalWidth) { this.loupe.hidden = true; return; }
+    const ctx = this.lensCtx;
     const sx = (source.naturalWidth ?? source.width)/this.width;
     const sy = (source.naturalHeight ?? source.height)/this.height;
-    const size = lens.width, span = size/this.lensLevel;
-    ctx.clearRect(0,0,size,size);
+
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(source,(x-span/2)*sx,(y-span/2)*sy,span*sx,span*sy,0,0,size,size);
     if (slider?.overlay && slider.original.naturalWidth) {
@@ -366,16 +419,5 @@ class InspectionView {
       ctx.drawImage(slider.original, (x-span/2)*ox, (y-span/2)*oy, span*ox, span*oy, 0, 0, size, size);
       ctx.globalAlpha = 1;
     }
-    ctx.strokeStyle = "#fff";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(size/2-3.5,size/2-3.5,7,7);
-    ctx.strokeStyle = "#111";
-    ctx.strokeRect(size/2-4.5,size/2-4.5,9,9);
-    lens.hidden = false;
-    const pw = this._portW || this.port.clientWidth;
-    const ph = this._portH || this.port.clientHeight;
-    const lx = clamp(px-size/2,0,Math.max(0,pw-size));
-    const ly = clamp(py-size/2,0,Math.max(0,ph-size));
-    lens.style.transform = `translate3d(${lx}px,${ly}px,0)`;
   }
 }

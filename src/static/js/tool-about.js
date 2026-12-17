@@ -166,7 +166,7 @@ export const toolAboutEntries = {
     scope: "Interactive loupe",
     summary: "Enlarges source pixels using nearest-neighbor sampling (2× to 16×) with optional real-time local contrast and edge filters to inspect fine seams, resampling halos, chromatic aberration, and 8×8 compression blocks.",
     howToRead: [
-      "Move the pointer or tap anywhere on the image to inspect pixels; live coordinates, hex color, sRGB/alpha channels, and luma appear below the image.",
+      "Hover or tap to sample a pixel. The ring marks the sampled pixel. The loupe follows below and to the right, switching sides near the edges. Outside the image the loupe is black and the readout clears.",
       "Click Lock loupe position to freeze the target pixel while switching zoom levels or filters, and use Arrow keys on the focused canvas to step 1 px (Shift + Arrow for 10 px).",
       "Try Histogram equalization or Laplacian edges to reveal subtle compositing boundaries or mismatched block noise.",
     ],
