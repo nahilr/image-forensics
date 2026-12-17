@@ -221,7 +221,10 @@ export function initSteg(refresh) {
     if (action === "range") manualHexNavigation = true;
     clearOutput();
     const settings = action === "plane" ? {
-      channels:el("channels").value, bit:Number(el("bit").value), order:el("order").value, packing:el("packing").value,
+      channels: el("channels").value,
+      bit: Number(el("bit").value),
+      order: el("order").querySelector(":checked").value,
+      packing: el("packing").querySelector(":checked").value,
     } : {offset:el("offset").valueAsNumber,length:el("length").valueAsNumber};
     el("status").textContent = "Inspecting…";
     for (const key of actions) el(key).disabled = true;

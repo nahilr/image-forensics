@@ -227,6 +227,10 @@ function initSubtabs(workspace, onSelect) {
   };
 }
 
+function selectedChoice(id) {
+  return document.getElementById(id).querySelector("input:checked");
+}
+
 function subtabMode(name) {
   return document.querySelector(`#${name}-tablist [aria-selected="true"]`)?.dataset.viewMode;
 }
@@ -789,17 +793,10 @@ function initRibbonUploads() {
       void renderQuantizedPreview();
     }
   });
-  const cloneRanges = [...cloneForm.querySelectorAll('input[type="range"]')];
-  function syncCloneRanges() {
-    for (const input of cloneRanges) {
-      const value = input.valueAsNumber;
-      cloneForm.querySelector(`output[for="${input.id}"]`).value = input.name === "blockExponent"
-        ? `${2 ** value} × ${2 ** value}`
-        : String(value);
-      syncSliderTrack(input);
-    }
-  }
-  cloneForm.addEventListener("input", syncCloneRanges);
+  const maxSide = cloneForm.elements.namedItem("maxImageSize");
+  maxSide.addEventListener("input", () => {
+    cloneForm.querySelector('output[for="clone-maxImageSize"]').value = maxSide.value;
+  });
   document.getElementById("keypoint-reference-select")?.addEventListener("change", (event) => {
     setToolComparison("keypoint", null);
     state.keypointReferenceId = event.currentTarget.value || null;
@@ -1508,8 +1505,6 @@ function syncPcaPresets(form) {
   }
   form.elements.namedItem("enhancement").disabled = anomaly;
   form.elements.namedItem("invert").disabled = anomaly;
-  document.getElementById("pca-component-value").value = `PC${options.component}`;
-  for (const range of form.querySelectorAll('input[type="range"]')) syncSliderTrack(range);
   for (const preset of form.querySelectorAll("[data-pca-component]")) {
     const selected = Number(preset.dataset.pcaComponent) === options.component
       && preset.dataset.pcaMode === options.mode
@@ -1558,7 +1553,6 @@ function initPcaPreview() {
     event.preventDefault();
     updatePreview();
   });
-  form.addEventListener("input", () => syncPcaPresets(form));
   form.addEventListener("change", updatePreview);
 }
 
@@ -2317,7 +2311,7 @@ function renderLevelSweep() {
       document.getElementById("sweep-pos-val").textContent = slider.value;
       syncSliderTrack(slider);
     }
-    channels = document.getElementById("sweep-channels").value;
+    channels = selectedChoice("sweep-channels").value;
     effectKey = `slice:${state.levelSweepPos}:${state.levelSweepWidth}:${channels}`;
     forensicCanvas.drawSweepHistogram(
       document.getElementById("histogram-preview-canvas"),
@@ -2500,8 +2494,8 @@ function renderNoiseAnalysis() {
     };
     noiseTitle.textContent = names[state.noiseMode] || "Noise analysis";
   }
-  const kernel = Number(document.getElementById("noise-kernel").value);
-  const windowSize = Number(document.getElementById("noise-window").value);
+  const kernel = Number(selectedChoice("noise-kernel").value);
+  const windowSize = Number(selectedChoice("noise-window").value);
   const regionKey = `${state.currentImage?.id || ""}:${state.noiseMode}:${kernel}:${windowSize}`;
   const collectRegions = state.noiseMode === "residual-variance" && lastNoiseRegionKey !== regionKey;
   const regions = collectRegions ? [] : null;
@@ -3104,13 +3098,13 @@ function executeAnalysis(keys, { skipGhost = false, outputName } = {}) {
       : key === "keypoint" ? readSpatialOptions()
       : key === "jpeg-compression" ? {
         skipGhost: skipGhostForRun,
-        gridSize: Number(document.getElementById("jpeg-grid-size").value),
-        gridView: document.getElementById("jpeg-grid-view").value,
+        gridSize: Number(selectedChoice("jpeg-grid-size").value),
+        gridView: selectedChoice("jpeg-grid-view").value,
         dctPalette: document.getElementById("dct-palette").value,
         ghostRange: {
           palette: document.getElementById("ghost-map-palette").value, min: readGhostValue("min"), max: readGhostValue("max"), step: readGhostValue("step") },
       }
-      : key === "statistical" ? { fftWindow: document.getElementById("fft-window-select").value, fftPalette: document.getElementById("fft-palette").value } : undefined;
+      : key === "statistical" ? { fftWindow: selectedChoice("fft-window-select").value, fftPalette: document.getElementById("fft-palette").value } : undefined;
     const options = selected ? { ...settings, outputName: selected } : settings;
     const result = await analyzeModule(key, image, references, signal, options, (name, partial) => {
       if (signal.aborted || state.analysisJob !== job) return;
@@ -3775,12 +3769,11 @@ let thumbnailOverlayImage;
 function syncThumbnailOverlayControls() {
   const slider = document.getElementById("thumbnail-opacity");
   const modeSelect = document.getElementById("thumbnail-overlay-mode");
-  const refSelect = document.getElementById("thumbnail-reference");
   const valueEl = document.getElementById("thumbnail-opacity-value");
   const labelEl = document.getElementById("thumbnail-opacity-label");
   const view = subtabMode("thumbnail");
   const mode = view === "thumbnail" || view === "primary" || view === "side-by-side" ? view : modeSelect.value;
-  const reference = refSelect?.value === "original" ? "original" : "decoded";
+  const reference = selectedChoice("thumbnail-reference").value;
   const isolated = mode === "thumbnail" || mode === "primary" || mode === "side-by-side";
   const pct = isolated ? (mode === "thumbnail" ? 100 : 0) : Number(slider?.value ?? 50);
   document.getElementById("thumbnail-compare-controls").hidden = isolated;

@@ -1935,7 +1935,8 @@ body.no-target #workspace-empty-state:not(.hidden) { display: flex; }
   transition: color 120ms ease, background-color 120ms ease;
 }
 .segmented-btn:hover:not(.active) { color: var(--text-primary); }
-.segmented-btn.active {
+.segmented-btn.active,
+.dock-choices .segmented-btn:has(:checked) {
   background: var(--bg-surface-elevated);
   color: var(--text-primary);
   box-shadow: inset 0 0 0 1px var(--border-default);
@@ -2039,11 +2040,25 @@ input[type="range"]:not(.slider-range):disabled {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
 }
-.dock-preset-grid .segmented-btn {
+.dock-preset-grid .segmented-btn,
+.dock-choices .segmented-btn {
   font-family: var(--font-sans);
   font-size: 11.5px;
   text-align: center;
   padding-inline: 6px;
+}
+
+.dock-choices .segmented-btn {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding-inline: 2px;
+  white-space: nowrap;
+}
+.param-field .dock-choices .segmented-btn { padding-inline: 10px; }
+.dock-choices .segmented-btn:has(:focus-visible) {
+  outline: 2px solid var(--text-primary);
+  outline-offset: -2px;
 }
 
 .dock-separator {

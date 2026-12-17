@@ -642,11 +642,11 @@
             <div id="thumbnail-controls-card" class="dock-card space-y-3 hidden">
               <div class="dock-card-header"><span>Thumbnail settings</span></div>
               <div id="thumbnail-reference-control" class="dock-control">
-                <label for="thumbnail-reference" class="dock-label">Reference image</label>
-                <select id="thumbnail-reference" class="select-input">
-                  <option value="decoded" selected>Decoded image</option>
-                  <option value="original">Original image</option>
-                </select>
+                <span id="thumbnail-reference-label" class="dock-label">Reference image</span>
+                <div id="thumbnail-reference" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="thumbnail-reference-label">
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="thumbnail-reference" value="decoded" checked>Decoded image</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="thumbnail-reference" value="original">Original image</label>
+                </div>
               </div>
               <div id="thumbnail-compare-controls" class="space-y-3">
                 <div class="dock-control">
@@ -720,8 +720,20 @@
                   <div class="flex flex-wrap items-end gap-2">
                     <label class="param-field">Channels<select id="steg-channels" class="select-input"></select></label>
                     <label class="param-field">Bit<select id="steg-bit" class="select-input"></select></label>
-                    <label class="param-field">Traversal<select id="steg-order" class="select-input"><option value="row">Rows first</option><option value="column">Columns first</option></select></label>
-                    <label class="param-field">First bit in byte<select id="steg-packing" class="select-input"><option value="msb">Most significant</option><option value="lsb">Least significant</option></select></label>
+                    <div class="param-field">
+                      <span id="steg-order-label" class="dock-label">Traversal</span>
+                      <div id="steg-order" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="steg-order-label">
+                        <label class="segmented-btn"><input class="sr-only" type="radio" name="steg-order" value="row" checked>Rows first</label>
+                        <label class="segmented-btn"><input class="sr-only" type="radio" name="steg-order" value="column">Columns first</label>
+                      </div>
+                    </div>
+                    <div class="param-field">
+                      <span id="steg-packing-label" class="dock-label">First bit in byte</span>
+                      <div id="steg-packing" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="steg-packing-label">
+                        <label class="segmented-btn" title="Most significant"><input class="sr-only" type="radio" name="steg-packing" value="msb" aria-label="Most significant" checked>MSB</label>
+                        <label class="segmented-btn" title="Least significant"><input class="sr-only" type="radio" name="steg-packing" value="lsb" aria-label="Least significant">LSB</label>
+                      </div>
+                    </div>
                     <button id="steg-plane" class="case-action-btn">Extract plane</button>
                   </div>
                 </div>
@@ -1015,11 +1027,11 @@
                 </div>
 
                 <div class="dock-control">
-                  <label for="sweep-channels" class="dock-label">Sweep channels</label>
-                  <select id="sweep-channels" class="select-input">
-                    <option value="rgb">RGB</option>
-                    <option value="luma">Luminance</option>
-                  </select>
+                  <span id="sweep-channels-label" class="dock-label">Sweep channels</span>
+                  <div id="sweep-channels" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="sweep-channels-label">
+                    <label class="segmented-btn"><input class="sr-only" type="radio" name="sweep-channels" value="rgb" checked>RGB</label>
+                    <label class="segmented-btn"><input class="sr-only" type="radio" name="sweep-channels" value="luma">Luminance</label>
+                  </div>
                 </div>
               </div>
               <div id="sweep-adjust-controls" class="space-y-3" role="tabpanel" aria-labelledby="sweep-tab-adjust" hidden="until-found">
@@ -1233,20 +1245,20 @@
           <aside class="studio-dock" aria-label="Noise residual controls and description">
             <div class="dock-card space-y-4">
               <div id="noise-kernel-control" class="dock-control">
-                <label for="noise-kernel" class="dock-label">Median kernel</label>
-                <select id="noise-kernel" class="select-input">
-                  <option value="3">3×3</option>
-                  <option value="5">5×5</option>
-                  <option value="7">7×7</option>
-                </select>
+                <span id="noise-kernel-label" class="dock-label">Median kernel</span>
+                <div id="noise-kernel" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="noise-kernel-label">
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="noise-kernel" value="3" checked>3×3</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="noise-kernel" value="5">5×5</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="noise-kernel" value="7">7×7</label>
+                </div>
               </div>
               <div id="noise-window-control" class="dock-control" hidden>
-                <label for="noise-window" class="dock-label">Variance window</label>
-                <select id="noise-window" class="select-input">
-                  <option value="16">16×16 px</option>
-                  <option value="32" selected>32×32 px</option>
-                  <option value="64">64×64 px</option>
-                </select>
+                <span id="noise-window-label" class="dock-label">Variance window</span>
+                <div id="noise-window" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="noise-window-label">
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="noise-window" value="16">16×16 px</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="noise-window" value="32" checked>32×32 px</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="noise-window" value="64">64×64 px</label>
+                </div>
               </div>
               <div id="noise-amp-control" class="dock-slider-row">
                 <div class="dock-slider-head">
@@ -1423,12 +1435,12 @@
             <div id="fft-window-controls" class="dock-card space-y-3 hidden">
               <div class="dock-card-header"><span>Frequency settings</span></div>
               <div class="dock-control">
-                <label for="fft-window-select" class="dock-label">FFT window</label>
-                <select id="fft-window-select" class="select-input">
-                  <option value="hann">Hann</option>
-                  <option value="hamming">Hamming</option>
-                  <option value="none">None (rectangular)</option>
-                </select>
+                <span id="fft-window-select-label" class="dock-label">FFT window</span>
+                <div id="fft-window-select" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="fft-window-select-label">
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="fft-window-select" value="hann" checked>Hann</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="fft-window-select" value="hamming">Hamming</label>
+                  <label class="segmented-btn" title="None (rectangular)"><input class="sr-only" type="radio" name="fft-window-select" value="none" aria-label="None (rectangular)">Rectangular</label>
+                </div>
               </div>
               <div id="fft-palette-control" class="dock-control">
                 <label for="fft-palette" class="dock-label">Heatmap palette</label>
@@ -1490,19 +1502,19 @@
               <summary>Block grid settings</summary>
               <p class="dock-description-text">The local phase map uses red for horizontal phase and green for vertical phase.</p>
               <div class="dock-control">
-                <label for="jpeg-grid-size" class="dock-label">Grid spacing</label>
-                <select id="jpeg-grid-size" class="select-input">
-                  <option value="4">4 px</option>
-                  <option value="8" selected>8 px</option>
-                  <option value="16">16 px</option>
-                </select>
+                <span id="jpeg-grid-size-label" class="dock-label">Grid spacing</span>
+                <div id="jpeg-grid-size" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="jpeg-grid-size-label">
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="jpeg-grid-size" value="4">4 px</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="jpeg-grid-size" value="8" checked>8 px</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="jpeg-grid-size" value="16">16 px</label>
+                </div>
               </div>
               <div class="dock-control">
-                <label for="jpeg-grid-view" class="dock-label">Grid view</label>
-                <select id="jpeg-grid-view" class="select-input">
-                  <option value="overlay">Grid overlay</option>
-                  <option value="phase">Local phase map</option>
-                </select>
+                <span id="jpeg-grid-view-label" class="dock-label">Grid view</span>
+                <div id="jpeg-grid-view" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="jpeg-grid-view-label">
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="jpeg-grid-view" value="overlay" checked>Grid overlay</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="jpeg-grid-view" value="phase">Local phase map</label>
+                </div>
               </div>
               <button type="button" class="case-action-btn w-full justify-center" data-apply-module="jpeg-compression">Apply &amp; rerun</button>
             </details>
@@ -1610,18 +1622,19 @@
                   </div>
                 </div>
                 <div class="dock-control">
-                  <label for="pca-input" class="dock-label">Input</label>
-                  <select id="pca-input" name="input" class="select-input">
-                    <option value="color">Color</option>
-                    <option value="gradient">Luminance gradient</option>
-                  </select>
-                </div>
-                <div class="dock-slider-row">
-                  <div class="dock-slider-head">
-                    <label for="pca-component" class="dock-label">Component</label>
-                    <output id="pca-component-value" for="pca-component" class="dock-val">PC1</output>
+                  <span id="pca-input-label" class="dock-label">Input</span>
+                  <div id="pca-input" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="pca-input-label">
+                    <label class="segmented-btn"><input class="sr-only" type="radio" name="input" value="color" checked>Color</label>
+                    <label class="segmented-btn"><input class="sr-only" type="radio" name="input" value="gradient">Luminance gradient</label>
                   </div>
-                  <input type="range" id="pca-component" name="component" min="1" max="3" step="1" value="1">
+                </div>
+                <div class="dock-control">
+                  <span id="pca-component-label" class="dock-label">Component</span>
+                  <div id="pca-component" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="pca-component-label">
+                    <label class="segmented-btn"><input class="sr-only" type="radio" name="component" value="1" checked>PC1</label>
+                    <label class="segmented-btn"><input class="sr-only" type="radio" name="component" value="2">PC2</label>
+                    <label class="segmented-btn"><input class="sr-only" type="radio" name="component" value="3">PC3</label>
+                  </div>
                 </div>
                 <div id="pca-mode-control" class="dock-control">
                   <label for="pca-mode" class="dock-label">Mode</label>
@@ -1730,12 +1743,15 @@
 
             <form id="clone-settings" class="dock-card space-y-3" aria-label="Spatial copy-move settings">
               <div class="dock-card-header"><span>Spatial search settings</span></div>
-              <div class="dock-slider-row">
-                <div class="dock-slider-head">
-                  <label for="clone-blockExponent" class="dock-label">Block size</label>
-                  <output class="dock-val" for="clone-blockExponent">16 × 16</output>
+              <div class="dock-control">
+                <span id="clone-blockExponent-label" class="dock-label">Block size</span>
+                <div id="clone-blockExponent" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="clone-blockExponent-label">
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="blockExponent" value="1">2×2</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="blockExponent" value="2">4×4</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="blockExponent" value="3">8×8</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="blockExponent" value="4" checked>16×16</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="blockExponent" value="5">32×32</label>
                 </div>
-                <input type="range" id="clone-blockExponent" name="blockExponent" min="1" max="5" step="1" value="4">
               </div>
               <div class="dock-slider-row">
                 <div class="dock-slider-head">
