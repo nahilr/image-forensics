@@ -1619,15 +1619,6 @@
             <div id="pca-controls-card" class="dock-card space-y-3">
               <div class="dock-card-header"><span>PCA settings</span></div>
               <form id="pca-preview-form" class="space-y-3">
-                <div id="pca-presets" class="dock-control" role="group" aria-labelledby="pca-presets-label">
-                  <span id="pca-presets-label" class="dock-label">Presets</span>
-                  <div class="segmented-group dock-preset-grid w-full">
-                    <button type="button" class="segmented-btn" data-pca-component="3" data-pca-mode="projection" aria-pressed="false">PC3 Projection</button>
-                    <button type="button" class="segmented-btn" data-pca-component="2" data-pca-mode="projection" aria-pressed="false">PC2 Projection</button>
-                    <button type="button" class="segmented-btn" data-pca-component="1" data-pca-mode="distance" aria-pressed="false">PC1 Distance</button>
-                    <button type="button" class="segmented-btn active" data-pca-component="1" data-pca-mode="projection" aria-pressed="true">PC1 Projection</button>
-                  </div>
-                </div>
                 <div class="dock-control">
                   <span id="pca-input-label" class="dock-label">Input</span>
                   <div id="pca-input" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="pca-input-label">
@@ -1646,8 +1637,8 @@
                 <div id="pca-mode-control" class="dock-control">
                   <label for="pca-mode" class="dock-label">Mode</label>
                   <select id="pca-mode" name="mode" class="select-input">
-                    <option value="distance">Distance (Color residual)</option>
-                    <option value="projection" selected>Projection</option>
+                    <option value="distance" selected>Distance (Color residual)</option>
+                    <option value="projection">Projection</option>
                     <option value="difference">Difference</option>
                     <option value="component">Component</option>
                   </select>
@@ -2025,13 +2016,17 @@
           <section class="app-info-section">
             <h2>Keyboard &amp; pointer shortcuts</h2>
             <dl class="app-info-shortcuts">
+              <div><dt><kbd>Space</kbd></dt><dd>Hold to view the original on aligned previews. Release to return to the analysis.</dd></div>
+              <div><dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>Previous or next target image</dd></div>
+              <div><dt>Scroll</dt><dd>Change magnification with the lens active</dd></div>
+              <div><dt>Values</dt><dd>Click a slider value or zoom percentage to edit. Double-click a slider to reset it or a divider to center it.</dd></div>
               <div><dt><kbd>1</kbd> – <kbd>9</kbd></dt><dd>Jump to Metadata, ELA, Noise, Copy-move, Color, PCA, Frequency, JPEG grid, or Embedded thumbnail</dd></div>
               <div><dt><kbd>+</kbd> / <kbd>-</kbd></dt><dd>Zoom in or out on active preview</dd></div>
               <div><dt><kbd>F</kbd> or <kbd>0</kbd></dt><dd>Fit preview to viewport (<kbd>0</kbd> when focused)</dd></div>
               <div><dt><kbd>1</kbd></dt><dd>1:1 actual pixels (when viewport focused)</dd></div>
               <div><dt><kbd>M</kbd></dt><dd>Toggle Lens magnifier (or open Pixel magnifier)</dd></div>
               <div><dt><kbd>C</kbd></dt><dd>Toggle split Compare against original</dd></div>
-              <div><dt><kbd>Space</kbd></dt><dd>Toggle overlay layer / map overlay</dd></div>
+              <div><dt><kbd>O</kbd></dt><dd>Toggle the analysis overlay</dd></div>
               <div><dt><kbd>E</kbd></dt><dd>Download visible output (or open Export dossier)</dd></div>
               <div><dt><kbd>Arrows</kbd></dt><dd>Pan viewport, move split divider, or step 1 px in Magnifier (<kbd>Shift</kbd> = 10 px)</dd></div>
               <div><dt><kbd>Shift</kbd> + Scroll</dt><dd>Sweep tonal slice in Tone analysis</dd></div>

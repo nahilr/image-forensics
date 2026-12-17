@@ -1,3 +1,4 @@
+import { imageDownloadName } from "./download-name.js";
 import { setRunButtonBusy, setToolBusy } from "./tool-activity.js";
 import {hexDump} from "./steg-planes.js";
 
@@ -175,7 +176,8 @@ function renderExtraction({record,preview,blob,hex}) {
   if (preview) {
     const url = URL.createObjectURL(preview);
     el("image").src = el("save-image").href = url;
-    el("save-image").download = "plane-" + sha256.slice(0,12) + ".png";
+    const output = ["plane", settings.channels, "bit"+settings.bit, settings.order, settings.packing, sha256.slice(0,12)].join("-") + ".png";
+    el("save-image").download = imageDownloadName(item.filename, output);
     el("image").hidden = el("save-image").hidden = false;
   }
   el("output").scrollIntoView({block:"nearest"});

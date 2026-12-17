@@ -1,3 +1,5 @@
+import { imageDownloadName } from "./download-name.js";
+import { addCopyButton, bindReset } from "./workbench-controls.js";
 import { runAdvancedAnalysis } from "./local-mode.js";
 import { setRunButtonBusy } from "./tool-activity.js";
 import { inspectionView } from "./inspection-view.js";
@@ -38,11 +40,11 @@ function labelField(label, field) {
 
 function numberField(name, value, min, max, step = 1) {
   const input = element("input", "field-input");
-  Object.assign(input, { type: "number", name, value, min, max, step, required: true });
+  Object.assign(input, { type: "number", name, defaultValue: value, min, max, step, required: true });
   return input;
 }
 
-function drawChart(chart) {
+function drawChart(chart, suffix, toast, sourceName) {
   const figure = element("figure", "panel-card space-y-2");
   const head = element("div", "panel-toolbar");
   const caption = element("figcaption", "text-sm", chart.series.map(series => series.label).join(" · "));
@@ -59,12 +61,13 @@ function drawChart(chart) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${chart.yLabel.toLowerCase().replace(/[^a-z0-9]+/g, "_")}.png`;
+      link.download = imageDownloadName(sourceName, `${chart.yLabel.toLowerCase().replace(/[^a-z0-9]+/g, "_")}${suffix}.png`);
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }, "image/png");
   };
   head.append(caption, downloadBtn);
+  addCopyButton(downloadBtn,canvas,toast);
   const ctx = canvas.getContext("2d");
   const { x, series } = chart;
   const colors = ["#67e8de", "#fbbf24"];
@@ -107,10 +110,16 @@ function drawChart(chart) {
   return figure;
 }
 
-function showResult(host, result) {
+function showResult(host, { result, options }, toast, sourceName) {
+  const parts = [];
+  if (options.size) parts.push("size"+options.size);
+  if (options.band) parts.push("band"+options.band);
+  if (options.tool === "regional-ghost") parts.push("offset"+options.offset.join("-"));
+  for (const point of options.points) parts.push(point.map(v => Math.round(v*1000)/10).join("-"));
+  const suffix = parts.length ? "_"+parts.join("_") : "";
   const section = element("section", "advanced-result space-y-4");
   for (const image of result.images ?? []) {
-    const fileName = `${(image.label || result.title || "analysis").toLowerCase().replace(/[^a-z0-9]+/g, "_")}.png`;
+    const fileName = `${(image.label || result.title || "analysis").toLowerCase().replace(/[^a-z0-9]+/g, "_")}${suffix}.png`;
     const card = element("article", "evidence-card");
     const body = element("div", "evidence-card-body");
     const main = element("div", "evidence-card-main");
@@ -118,7 +127,7 @@ function showResult(host, result) {
     const actions = element("div", "evidence-card-actions");
     const download = element("a", "evidence-action", "Download");
     download.href = image.url;
-    download.download = fileName;
+    download.download = imageDownloadName(sourceName, fileName);
     actions.append(download);
     body.append(main, actions);
     const preview = element("div", "evidence-card-preview");
@@ -127,10 +136,11 @@ function showResult(host, result) {
     img.alt = image.label;
     preview.append(img);
     card.append(body, preview);
+    addCopyButton(download,img,toast);
     inspectionView(img, fileName);
     section.append(card);
   }
-  for (const chart of result.charts ?? []) section.append(drawChart(chart));
+  for (const chart of result.charts ?? []) section.append(drawChart(chart, suffix, toast, sourceName));
   const summaryCard = element("div", "result-summary");
   summaryCard.append(element("h3", "panel-heading", result.title), element("p", "panel-subtext", result.summary));
   section.append(summaryCard);
@@ -303,7 +313,7 @@ function renderQuantization(host, controls, target, references) {
   host.append(output);
 }
 
-export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) {
+export function createAdvancedViews({ getContext, onStatus, showLocalSpectra, toast }) {
   let target, running = null, entries = new Map();
   const cachedResults = new Map();
 
@@ -396,20 +406,8 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) 
             labelField("JPEG grid Y offset", numberField("dy", y, 0, 7)));
           form.append(offsets);
         }
-        const run = element("button", "view-btn", "Run analysis");
-        const cancel = element("button", "view-btn", "Cancel");
-        run.type = "button";
-        run.onclick = () => form.requestSubmit();
-        cancel.type = "button";
-        cancel.onclick = () => { if (running?.id === view.id) running.controller.abort(); };
-        entry.runButton = run;
-        entry.cancelButton = cancel;
-        entry.output = output;
-        settings.append(form);
-        panel.append(output, status);
-        form.onsubmit = event => {
-          event.preventDefault();
-          if (!form.reportValidity()) return;
+        const submitForm = () => {
+          if (form.isConnected && !form.reportValidity()) return;
           const fields = new FormData(form);
           const points = Array.from({ length: view.regions ?? 0 }, (_, i) => [
             Number(fields.get(`x${i}`)) / 100, Number(fields.get(`y${i}`)) / 100,
@@ -420,7 +418,23 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) 
             levels: getContext().jpeg?.metrics?.ghost?.browser_quality_levels ?? Array.from({ length: 19 }, (_, i) => 10 + 5 * i),
           });
         };
-        if (entry.result) showResult(output, entry.result);
+        const run = element("button", "view-btn", "Run analysis");
+        const cancel = element("button", "view-btn", "Cancel");
+        run.type = "button";
+        run.onclick = () => (form.isConnected ? form.requestSubmit() : submitForm());
+        cancel.type = "button";
+        cancel.onclick = () => { if (running?.id === view.id) running.controller.abort(); };
+        entry.runButton = run;
+        entry.cancelButton = cancel;
+        entry.output = output;
+        settings.append(form);
+        bindReset(settings);
+        panel.append(output, status);
+        form.onsubmit = event => {
+          event.preventDefault();
+          submitForm();
+        };
+        if (entry.result) showResult(output, entry, toast, item.filename);
       }
     }
     if (!host.contains(entry.panel)) host.replaceChildren(entry.panel);
@@ -458,7 +472,7 @@ export function createAdvancedViews({ getContext, onStatus, showLocalSpectra }) 
       for (const image of result.images ?? []) image.url = URL.createObjectURL(image.blob);
       entry.result = result;
       entry.options = options;
-      showResult(entry.output, result);
+      showResult(entry.output, entry, toast, item.filename);
     } catch (error) {
       if (running === job) entry.error = controller.signal.aborted ? "Analysis cancelled." : error.message;
     } finally {

@@ -272,7 +272,7 @@ export const toolAboutEntries = {
     scope: "Color components",
     summary: "Performs 3×3 RGB (or luminance-gradient) covariance eigen-decomposition to separate pixel variation into three orthogonal principal axes: PC1 (dominant luminance/color axis), PC2 (secondary color axis), and PC3 (smallest-variance residual/noise axis).",
     howToRead: [
-      "Inspect PC1 Distance and PC3 Projection presets to highlight pixels whose color mix deviates from the dominant scene axes.",
+      "Start with PC1 Distance to see how far each pixel’s color falls from the dominant color axis. Try PC3 Projection to inspect subtle color variations.",
       "Review each component's explained variance percentage and eigenvalue (λ) in the stats panel below the image.",
       "Enable Linearize sRGB to undo gamma encoding before computing color covariance.",
     ],

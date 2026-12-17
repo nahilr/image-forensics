@@ -9,6 +9,8 @@ export class ComparisonSlider {
     this.original.src = url;
     this.line = document.createElement("div");
     this.line.className = "inspection-divider";
+    this.line.title = "Double-click to center the divider";
+    this.line.ondblclick = () => this.setPosition(50);
     this.handle = document.createElement("span");
     this.handle.tabIndex = 0;
     this.handle.className = "inspection-handle";

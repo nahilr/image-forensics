@@ -42,7 +42,7 @@ There is no API, database, queue, or account service. Cloudflare only serves the
 | Analysis orchestration | `src/static/js/local-mode.js` | Maps tools to workers, turns metrics into findings and review flags, builds reports. | Main thread |
 | Case store | `src/static/js/local-store.js` | IndexedDB records, inspection-version refresh, active target. | Main thread |
 | Canvas engine | `src/static/js/forensic_canvas.js` | Magnifier filters, level sweep, luminance, noise, fast ELA. | Main thread |
-| Image viewport | `src/static/js/inspection-view.js` | Shared header controls, zoom memory, pan, lens and image geometry. | Main thread |
+| Image viewport | `src/static/js/inspection-view.js`, `inspection-options.js`, `workbench-controls.js` | Shared controls, zoom and pan, lens, comparison and decoded region statistics. | Main thread |
 | Slider | `src/static/js/slider.js` | Clips the original and live output within the same frame. No canvas re-encoding on slider updates. | Main thread |
 | Service worker generator | `scripts/write-service-worker.mjs` | Builds `dist/sw.js` with a content-derived cache revision. | Build step |
 

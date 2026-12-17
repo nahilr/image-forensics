@@ -1,3 +1,6 @@
+import { imageDownloadName } from "./download-name.js";
+import { holdOriginal, releaseOriginal, setInspectionSource } from "./inspection-options.js";
+import { initWorkbenchControls, rememberTab, lastTab, refreshSettings, addCopyButton } from "./workbench-controls.js";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import { createAdvancedViews } from "./advanced-views.js";
@@ -53,6 +56,7 @@ const state = {
 };
 
 const advancedViews = createAdvancedViews({
+  toast: showToast,
   getContext: () => ({
     item: state.currentImage,
     references: [
@@ -152,6 +156,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   void registerOfflineApp();
   initClearLocalCase();
   initSidebarDrawers();
+  initWorkbenchControls(showToast);
   initKeyboardShortcuts();
   switchTab(state.activeTab);
   await restoreSession();
@@ -174,6 +179,8 @@ function initSubtabs(workspace, onSelect) {
   const panels = new Set(tabs.map(tab => document.getElementById(tab.getAttribute("aria-controls"))).filter(Boolean));
 
   const selectSubtab = (targetTab, focusTab = false, notify = true) => {
+    if (notify) rememberTab(workspace, targetTab.id);
+    releaseOriginal();
     for (const tab of tabs) {
       const selected = tab === targetTab;
       tab.setAttribute("aria-selected", String(selected));
@@ -214,7 +221,7 @@ function initSubtabs(workspace, onSelect) {
       selectSubtab(tabs[nextIdx], true);
     });
   }
-  selectSubtab(tabs.find(tab => tab.getAttribute("aria-selected") === "true") || tabs[0]);
+  selectSubtab(tabs.find(tab => tab.id === lastTab(workspace)) || tabs.find(tab => tab.getAttribute("aria-selected") === "true") || tabs[0]);
   for (const panel of panels) {
     panel.addEventListener("beforematch", () => {
       const matchingTab = tabs.find((t) => t.getAttribute("aria-controls") === panel.id);
@@ -405,6 +412,11 @@ function initTabs() {
 }
 
 function initKeyboardShortcuts() {
+  window.addEventListener("keyup", event => {
+    if (event.key === " ") releaseOriginal();
+  });
+  window.addEventListener("blur", releaseOriginal);
+  document.addEventListener("visibilitychange", releaseOriginal);
   const techniques = [
     ["metadata", "meta-tab-summary"],
     ["ela", "ela-view-ela"],
@@ -416,25 +428,46 @@ function initKeyboardShortcuts() {
     ["jpeg-compression", `output-jpeg-compression-${jpegOutputs.bag.name}`],
     ["metadata", "meta-tab-structure"],
   ];
+  techniques.forEach(([tab], index) => {
+    const button = document.getElementById("nav-tab-"+tab);
+    if (button) button.title = index === 8 ? "Metadata (1) · Embedded thumbnail (9)"
+      : button.querySelector(".nav-tab-label").textContent+" ("+(index+1)+")";
+  });
+  document.getElementById("nav-tab-magnifier").title = "Pixel magnifier (M when no lens is available)";
   const viewKeys = { "+": "in", "=": "in", "-": "out", f: "fit", m: "lens" };
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
-        isTextEntry(event.target)) return;
+        (isTextEntry(event.target) && !event.target.matches("input:is([type=range],[type=radio],[type=checkbox])"))) return;
     const key = event.key.toLowerCase();
-    if (key === " " && event.target.closest?.("button, a, summary, [role='button'], [role='slider']")) return;
     const modal = document.querySelector("dialog[open]");
     const workspace = modal || document.getElementById(state.activeTab);
     let control;
+    if (key === " ") {
+      // Keep native Space activation on controls unless inspecting the image.
+      if (event.target.closest?.("input, button, a, summary, [role='button'], [role='slider']") &&
+          !workspace.querySelector(".inspection-port:hover")) return;
+      if (holdOriginal(workspace, event.repeat)) event.preventDefault();
+      return;
+    }
+    if (!modal && (key === "[" || key === "]") && !state.intakeBusy) {
+      const targets = state.sessionImages.filter(item => item.role === "suspect");
+      const index = targets.indexOf(state.currentImage);
+      if (index >= 0 && targets.length > 1 && !event.repeat) {
+        event.preventDefault();
+        selectSessionImage(targets[(index + (key === "]" ? 1 : -1) + targets.length) % targets.length]);
+      }
+      return;
+    }
     if (viewKeys[key]) {
       control = workspace.querySelector(`.inspection-slot [data-view="${viewKeys[key]}"]`);
       if (!control && key === "m" && !modal) control = document.getElementById("nav-tab-magnifier");
     } else if (key === "e" && !event.repeat) {
-      control = [...workspace.querySelectorAll("a[download][href]")].find(link => link.getClientRects().length);
+      control = [...workspace.querySelectorAll("a[download][href], button.evidence-action[id*=download], .copy-image + button")].find(link => link.getClientRects().length);
       const canvas = [...workspace.querySelectorAll("canvas.analysis-canvas:not([hidden]), #magnifier-canvas:not([hidden])")]
         .find(candidate => candidate.getClientRects().length);
       if (!control && canvas && state.currentImage) {
         event.preventDefault();
-        const filename = `${state.currentImage.filename}_${canvas.id.replace(/-canvas$/, "")}.png`;
+        const filename = imageDownloadName(state.currentImage.filename, canvas.id.replace(/-canvas$/, "") + ".png");
         canvas.toBlob(blob => {
           if (blob) downloadBlob(filename, blob);
           else showToast("The image preview could not be exported.");
@@ -444,7 +477,7 @@ function initKeyboardShortcuts() {
       if (!control && !modal) control = document.getElementById("nav-tab-export");
     } else if (!modal) {
       if (key === "c") control = workspace.querySelector(".btn-toggle-compare:not(:disabled)");
-      else if (key === " ") control = workspace.querySelector("[data-show-overlay], .btn-toggle-map-overlay:not(:disabled)");
+      else if (key === "o" && !event.repeat) control = workspace.querySelector("[data-show-overlay], .btn-toggle-map-overlay:not(:disabled)");
       else if (/^[1-9]$/.test(key)) {
         const [tab, detailId, value] = techniques[Number(key) - 1];
         document.getElementById(`nav-tab-${tab}`)?.click();
@@ -709,6 +742,7 @@ function syncStegSubtab(tab = document.querySelector("#steg-tablist [aria-select
 }
 
 function switchTab(targetId) {
+  releaseOriginal();
   state.activeTab = targetId;
   updateWorkspaceEmptyState();
 
@@ -940,6 +974,7 @@ async function renderQuantizedPreview() {
       const dl = document.getElementById("clone-quantized-download");
       if (dl) {
         dl.href = url;
+        dl.download = imageDownloadName(item.filename, "quantized_"+analysisSuffix("",settings)+".png");
         dl.classList.remove("hidden");
       }
     }
@@ -1288,7 +1323,7 @@ function readPcaOptions() {
   const form = document.getElementById("pca-preview-form");
   const raw = form ? Object.fromEntries(new FormData(form)) : {};
   const component = Number(raw.component) || 1;
-  const mode = subtabMode("pca") === "anomaly" ? "anomaly" : raw.mode || "projection";
+  const mode = subtabMode("pca") === "anomaly" ? "anomaly" : raw.mode || "distance";
   const enhancement = raw.enhancement || "equalize";
   const linearize = Boolean(raw.linearize);
   const invert = Boolean(raw.invert);
@@ -1312,7 +1347,7 @@ function formatPcaSummary(options) {
   if (options.invert && options.mode !== "anomaly") parts.push("Inverted");
   return {
     statusText: parts.join(" · "),
-    filename: `pca_pc${options.component}_${options.mode}.png`,
+    filename: `pca_pc${options.component}_${options.mode}_${options.input}_${options.mode === "anomaly" ? options.palette : options.enhancement}${options.linearize ? "_linear" : ""}${options.invert && options.mode !== "anomaly" ? "_inverted" : ""}.png`,
     optionsKey: JSON.stringify(options),
   };
 }
@@ -1412,7 +1447,7 @@ function syncPcaCardUi(imageId) {
     zoom?.classList.remove("hidden");
     if (download) {
       download.href = cached.url;
-      download.download = cached.filename;
+      download.download = imageDownloadName(state.currentImage?.filename, cached.filename);
       download.classList.remove("hidden");
     }
     if (status) status.textContent = cached.statusText;
@@ -1496,23 +1531,15 @@ function runPcaPreview(item = state.currentImage) {
   worker.postMessage({ id: requestId, key: "pca-preview", imageId: item.id, file: item.inspection.previewBlob || item.file, options });
 }
 
-function syncPcaPresets(form) {
+function syncPcaControls(form) {
   const options = readPcaOptions();
   const anomaly = options.mode === "anomaly";
   document.getElementById("pca-palette-control").hidden = !anomaly;
-  for (const id of ["pca-presets", "pca-mode-control", "pca-enhancement-control", "pca-invert-control"]) {
+  for (const id of ["pca-mode-control", "pca-enhancement-control", "pca-invert-control"]) {
     document.getElementById(id).hidden = anomaly;
   }
   form.elements.namedItem("enhancement").disabled = anomaly;
   form.elements.namedItem("invert").disabled = anomaly;
-  for (const preset of form.querySelectorAll("[data-pca-component]")) {
-    const selected = Number(preset.dataset.pcaComponent) === options.component
-      && preset.dataset.pcaMode === options.mode
-      && options.enhancement === "equalize" && options.input === "color"
-      && !options.linearize && !options.invert;
-    preset.classList.toggle("active", selected);
-    preset.setAttribute("aria-pressed", String(selected));
-  }
 }
 
 let selectPcaSubtab;
@@ -1521,7 +1548,7 @@ function restorePcaOptions(imageId) {
   const form = document.getElementById("pca-preview-form");
   form.reset();
   const options = pcaCache.get(imageId)?.options;
-  selectPcaSubtab(options?.mode === "anomaly" ? "anomaly" : "decomposition");
+  if (options) selectPcaSubtab(options.mode === "anomaly" ? "anomaly" : "decomposition");
   for (const [name, value] of Object.entries(options ?? {})) {
     if ((name === "mode" && value === "anomaly") || name === "opacity") continue;
     const input = form.elements.namedItem(name);
@@ -1529,26 +1556,17 @@ function restorePcaOptions(imageId) {
     if (input.type === "checkbox") input.checked = value;
     else input.value = value;
   }
-  syncPcaPresets(form);
+  syncPcaControls(form);
 }
 
 function initPcaPreview() {
   const form = document.getElementById("pca-preview-form");
   if (!form) return;
-  const presets = form.querySelectorAll("[data-pca-component]");
   const updatePreview = () => {
-    syncPcaPresets(form);
+    syncPcaControls(form);
     runPcaPreview();
   };
   selectPcaSubtab = initSubtabs("pca", updatePreview);
-  for (const preset of presets) {
-    preset.addEventListener("click", () => {
-      form.reset();
-      form.elements.namedItem("component").value = preset.dataset.pcaComponent;
-      form.elements.namedItem("mode").value = preset.dataset.pcaMode;
-      updatePreview();
-    });
-  }
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     updatePreview();
@@ -1794,40 +1812,47 @@ function initCompareButtons() {
       if (current && !current.overlay) setToolComparison(key, null);
       else if (layer) setToolComparison(key, layer, "split");
     });
+    const options = document.createElement("div");
+    options.className = "options-slot";
+    button.after(options);
     if (canvasComparisons[key]) continue;
 
-    const overlay = document.createElement("button");
-    overlay.type = "button";
-    overlay.className = "view-btn btn-toggle-map-overlay";
-    overlay.dataset.tool = key;
-    overlay.textContent = "Overlay";
-    overlay.disabled = true;
-    const opacityWrap = document.createElement("div");
-    opacityWrap.className = "map-overlay-control";
-    opacityWrap.hidden = true;
-    const opacity = document.createElement("input");
-    opacity.type = "range";
-    opacity.className = "map-overlay-opacity";
-    opacity.min = "0";
-    opacity.max = "100";
-    opacity.value = "60";
-    opacity.setAttribute("aria-label", "Analysis overlay opacity");
-    const opacityOut = document.createElement("output");
-    opacityOut.className = "dock-val";
-    opacityOut.textContent = "60%";
-    opacityWrap.append(opacity, opacityOut);
-    overlay.addEventListener("click", () => {
-      const current = state.activeSliders[key];
-      const layer = comparisonLayer(key);
-      if (current?.overlay) setToolComparison(key, null);
-      else if (layer) setToolComparison(key, layer, "overlay");
-    });
-    opacity.addEventListener("input", () => {
-      state.activeSliders[key]?.setOverlay(opacity.valueAsNumber);
-      opacityOut.textContent = `${opacity.value}%`;
-      syncSliderTrack(opacity);
-    });
-    button.after(overlay, opacityWrap);
+    const card = document.createElement("div");
+    card.id = "overlay-controls-" + key;
+    card.className = "dock-card";
+    card.hidden = true;
+    card.innerHTML = `
+      <div class="dock-slider-row">
+        <label class="dock-checkbox-row mb-1" title="Toggle overlay (O)">
+          <input type="checkbox" class="btn-toggle-map-overlay" checked>
+          <span>Show overlay</span>
+        </label>
+        <div class="dock-slider-head">
+          <label for="map-opacity-${key}" class="dock-label">Layer opacity</label>
+          <output for="map-opacity-${key}" class="dock-val">100%</output>
+        </div>
+        <input id="map-opacity-${key}" type="range" min="0" max="100" value="100">
+      </div>`;
+    const overlay = card.querySelector(".btn-toggle-map-overlay");
+    const opacity = card.querySelector("input[type=range]");
+    // At full opacity the output itself is the preview. Load the original only
+    // when the user blends the layers or hides the analysis.
+    const applyOverlay = () => {
+      const amount = overlay.checked ? opacity.valueAsNumber : 0;
+      const slider = state.activeSliders[key];
+      opacity.disabled = !overlay.checked;
+      card.querySelector("output").value = opacity.value + "%";
+      if (amount === 100) {
+        if (slider) setToolComparison(key, null);
+      } else if (slider?.overlay) {
+        slider.setOverlay(amount);
+      } else {
+        setToolComparison(key, comparisonLayer(key), "overlay");
+      }
+    };
+    overlay.addEventListener("change", applyOverlay);
+    opacity.addEventListener("input", applyOverlay);
+    button.closest(".studio-view").querySelector(".dock-description-card").before(card);
   }
 }
 
@@ -1843,6 +1868,19 @@ function getDisplayedAnalysis(key, analyses = state.analysisResults?.analyses) {
     if (ids.length !== result.references.length || ids.some((id, index) => id !== result.references[index].id)) return null;
   }
   return result;
+}
+
+function analysisSuffix(name, options) {
+  if (!options) return "";
+  if (name === statisticalOutputs.fft.name) return [options.fftWindow,options.fftPalette].join("_");
+  if (name === jpegOutputs.bag.name) return [options.gridSize+"px",options.gridView].join("_");
+  if (name === jpegOutputs.dct.name) return options.dctPalette;
+  if (options.ghostRange && name.startsWith("browser_jpeg_ghost")) {
+    const { palette, min, max, step } = options.ghostRange;
+    return [palette, ...[min,max,step].map(value => Number.isFinite(value) ? value : "auto")].join("_");
+  }
+  if (options.blockExponent) return "block"+(2 ** options.blockExponent)+"_"+(options.fullResolution ? "full" : "max"+options.maxImageSize);
+  return "";
 }
 
 function comparisonLayer(key) {
@@ -1873,22 +1911,19 @@ function updateComparisonControls() {
     button.disabled = !open && !comparisonLayer(key);
     button.setAttribute("aria-pressed", String(open));
     button.classList.toggle("active", open);
-    button.title = open ? "Exit comparison" : "Compare original and analysis";
-    const overlay = button.nextElementSibling;
-    if (!overlay?.classList.contains("btn-toggle-map-overlay")) continue;
-    const overlaid = Boolean(state.activeSliders[key]?.overlay);
-    overlay.disabled = !overlaid && !comparisonLayer(key);
-    overlay.setAttribute("aria-pressed", String(overlaid));
-    const opacityWrap = overlay.nextElementSibling;
-    opacityWrap.hidden = !overlaid;
-    if (overlaid) {
-      const opacity = opacityWrap.querySelector("input");
-      const opacityOut = opacityWrap.querySelector("output");
-      opacity.value = state.activeSliders[key].opacity;
-      if (opacityOut) opacityOut.textContent = `${opacity.value}%`;
+    button.title = open ? "Exit comparison (C)" : "Compare original and analysis (C)";
+    const card = document.getElementById("overlay-controls-" + key);
+    if (!card) continue;
+    const overlay = card.querySelector(".btn-toggle-map-overlay");
+    const opacity = card.querySelector("input[type=range]");
+    card.hidden = overlay.disabled = button.disabled;
+    if (!state.activeSliders[key]?.overlay) overlay.checked = !open;
+    if (!state.activeSliders[key] && opacity.value !== opacity.defaultValue) {
+      opacity.value = opacity.defaultValue;
+      card.querySelector("output").value = opacity.value + "%";
       syncSliderTrack(opacity);
     }
-
+    opacity.disabled = !overlay.checked;
   }
 }
 
@@ -1910,7 +1945,11 @@ function setToolComparison(key, layer, mode) {
   if (media && originalSrc) {
     const view = inspectionView(media);
     state.activeSliders[key] = new ComparisonSlider(view, originalSrc, layer.label, previous?.split);
-    if (overlay) state.activeSliders[key].setOverlay(previous?.opacity ?? 60);
+    if (overlay) {
+      const card = document.getElementById("overlay-controls-" + key);
+      const enabled = card.querySelector(".btn-toggle-map-overlay").checked;
+      state.activeSliders[key].setOverlay(enabled ? card.querySelector("input[type=range]").valueAsNumber : 0);
+    }
     state.comparingTools.add(key);
     if (layer.canvas) state.canvasComparisonTools.add(key);
   }
@@ -2001,7 +2040,7 @@ function setupClientCanvasTools(imageUrl) {
   const estimatedQuality = metadata?.jpeg_structure?.estimated_quality;
   state.elaQuality = Number.isFinite(estimatedQuality) ? Math.max(1, Math.min(100, Math.round(estimatedQuality))) : 90;
   const elaQSlider = document.getElementById("ela-quality-slider");
-  elaQSlider.value = state.elaQuality;
+  elaQSlider.defaultValue = elaQSlider.value = state.elaQuality;
   syncSliderTrack(elaQSlider);
   document.getElementById("ela-quality-val").textContent = state.elaQuality;
   document.getElementById("ela-auto-gain").checked = true;
@@ -2030,6 +2069,8 @@ function setupClientCanvasTools(imageUrl) {
       jpeg: Boolean(metadata?.jpeg_structure),
       jpegOrientation: metadata?.jpeg_structure ? metadata.orientation : null,
     };
+    setInspectionSource(image,pixels);
+    refreshSettings();
     document.getElementById("sweep-auto-levels").disabled = false;
     updateELAControls(canvasSource.transparent);
     initMagnifier();
@@ -2263,6 +2304,32 @@ const canvasDownloadSpecs = [
     suffix: () => "hidden_pixels.png" },
 ];
 
+function outputFilename(spec) {
+  const value = id => document.getElementById(id).value;
+  const checked = id => document.getElementById(id).checked;
+  const settings = [];
+  if (spec.tool === "level-sweep") {
+    if (subtabMode("sweep") === "adjust") {
+      for (const name of ["brightness","contrast","gamma"]) settings.push(name + value("sweep-"+name+"-slider"));
+    } else settings.push(selectedChoice("sweep-channels").value,"pos"+state.levelSweepPos,"width"+state.levelSweepWidth);
+  } else if (spec.tool === "noise") {
+    settings.push("gain"+state.noiseAmplitude);
+    if (["median","residual-variance"].includes(state.noiseMode)) settings.push("kernel"+selectedChoice("noise-kernel").value);
+    if (state.noiseMode === "residual-variance") settings.push("window"+selectedChoice("noise-window").value);
+    if (state.noiseEqualize) settings.push("equalized");
+  } else if (spec.tool === "ela") {
+    settings.push("gain"+state.elaScale);
+    if (state.elaDisplayMode === "ghost") settings.push(value("ghost-palette"));
+  } else if (spec.tool === "luminance" && subtabMode("color") === "gradient") {
+    settings.push("gain"+state.luminanceIntensity);
+    if (checked("luminance-normalize")) settings.push("normalized");
+    if (checked("luminance-equalize")) settings.push("equalized");
+  }
+  if (canvasComparisons[spec.tool]) settings.push("opacity"+Math.round(layerOpacity(spec.tool)*100));
+  const output = [spec.suffix().replace(/\.png$/,""),...settings].join("_")+".png";
+  return imageDownloadName(state.currentImage?.filename, output);
+}
+
 function syncCanvasDownloads(onlyTool) {
   for (const spec of canvasDownloadSpecs) {
     if (onlyTool && spec.tool !== onlyTool) continue;
@@ -2279,13 +2346,13 @@ function initCanvasDownloadButtons() {
     button.addEventListener("click", () => {
       const canvas = document.getElementById(spec.canvasId);
       if (!canvas || canvas.hidden || !canvas.toBlob) return;
-      const base = (state.currentImage?.filename || "image").replace(/\.[^.]+$/, "");
+      const filename = outputFilename(spec);
       canvas.toBlob((blob) => {
         if (!blob) return;
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.download = `${base}_${spec.suffix()}`;
+        link.download = filename;
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }, "image/png");
@@ -2778,6 +2845,10 @@ function initClientToolControls() {
   }
 
   const zoomButtons = document.querySelectorAll("[data-zoom]");
+  magnifierView.scrollMagnifier = direction => {
+    const current = [...zoomButtons].findIndex(b => Number(b.dataset.zoom) === state.magnifierZoom);
+    zoomButtons[current + direction]?.click();
+  };
   for (const button of zoomButtons) {
     button.addEventListener("click", () => {
       state.magnifierZoom = Number(button.dataset.zoom) || 4;
@@ -3121,9 +3192,19 @@ function executeAnalysis(keys, { skipGhost = false, outputName } = {}) {
       }
       : key === "statistical" ? { fftWindow: selectedChoice("fft-window-select").value, fftPalette: document.getElementById("fft-palette").value } : undefined;
     const options = selected ? { ...settings, outputName: selected } : settings;
+    // A streamed preview may keep its download link after the final result arrives.
+    function nameOutputs(result) {
+      for (const file of result.evidence_files || []) {
+        const suffix = analysisSuffix(file.name, settings);
+        if (suffix) file.downloadName = file.name.replace(/\.png$/i, "_"+suffix+".png");
+      }
+    }
     const result = await analyzeModule(key, image, references, signal, options, (name, partial) => {
       if (signal.aborted || state.analysisJob !== job) return;
-      if (partial) drafts.set(key, { ...partial, skipGhost: skipGhostForRun });
+      if (partial) {
+        nameOutputs(partial);
+        drafts.set(key, { ...partial, skipGhost: skipGhostForRun });
+      }
       setToolBusy(key, true, "analysis", name ? [`output-${key}-${name}`] : []);
       renderDeepDiveModules(state.analysisResults?.analyses, key);
     }, progress => {
@@ -3143,6 +3224,7 @@ function executeAnalysis(keys, { skipGhost = false, outputName } = {}) {
       showToast(result.findings[0]);
       return;
     }
+    nameOutputs(result);
     const replaced = selected ? previous?.evidence_files.filter(file => file.name === selected) : previous?.evidence_files;
     if (replaced?.length) closeLightbox(replaced);
     releaseEvidence({ evidence_files: replaced });
@@ -3368,7 +3450,7 @@ function buildOutputTabs(groups, tool = "") {
 function findActiveOutputTab(filterKey, groups) {
   const tabs = buildOutputTabs(groups, filterKey);
   if (!tabs.length) return { tabs, activeTab: null };
-  const currentId = state.outputFilters[filterKey];
+  const currentId = state.outputFilters[filterKey] ?? lastTab("output."+filterKey);
   const activeTab = tabs.find((tab) => tab.id === currentId || (tab.fileName && tab.fileName === currentId)) || tabs[0];
   return { tabs, activeTab };
 }
@@ -3833,6 +3915,8 @@ function drawThumbnailOverlay() {
     ? sourceImgElement
     : null;
   renderThumbnailProofOverlay(canvas, thumbnailOverlayImage, pct, mode, referenceImage);
+  document.getElementById("thumbnail-download").download = imageDownloadName(
+    state.currentImage?.filename, `thumbnail_${reference}_${mode}_${pct}.png`);
 }
 
 function renderThumbnailOverlay(url) {
@@ -3841,7 +3925,7 @@ function renderThumbnailOverlay(url) {
   if (download) {
     if (url) {
       download.href = url;
-      download.download = "thumbnail_vs_primary.png";
+      download.download = imageDownloadName(state.currentImage?.filename, "thumbnail_vs_primary.png");
       download.classList.remove("hidden");
     } else {
       download.removeAttribute("href");
@@ -3869,6 +3953,14 @@ function renderThumbnailOverlay(url) {
   };
   image.src = url;
 }
+document.getElementById("thumbnail-download").addEventListener("click", event => {
+  event.preventDefault();
+  const filename = event.currentTarget.download;
+  document.getElementById("thumbnail-overlay").toBlob(blob => {
+    if (blob) downloadBlob(filename,blob);
+    else showToast("The thumbnail preview could not be exported.");
+  });
+});
 document.getElementById("thumbnail-opacity")?.addEventListener("input", drawThumbnailOverlay);
 document.getElementById("thumbnail-opacity")?.addEventListener("change", drawThumbnailOverlay);
 document.getElementById("thumbnail-overlay-mode")?.addEventListener("change", drawThumbnailOverlay);
@@ -3887,6 +3979,8 @@ function renderOutputSwitcher(mount, tabs, activeId, filterKey) {
   const reuse = mount.children.length === tabs.length && tabs.every((tab, i) => mount.children[i].id === tabId(tab));
   if (!reuse) mount.replaceChildren();
   const select = (tab) => {
+    releaseOriginal();
+    rememberTab("output."+filterKey, tab.id);
     state.outputFilters[filterKey] = tab.id;
     renderDeepDiveModules(state.analysisResults?.analyses);
   };
@@ -4083,7 +4177,7 @@ function renderResultSummary(entry, options = {}) {
     download.textContent = "Download metrics JSON";
     download.addEventListener("click", () => {
       const tool = options.filterKey || options.tool || entry.key || "analysis";
-      const output = options.activeTab?.fileName?.replace(/\.[^.]+$/, "");
+      const output = options.activeTab?.fileName?.replace(/^browser_/, "").replace(/\.[^.]+$/, "");
       downloadFile(`${[state.currentImage?.filename, tool, output, "metrics"].filter(Boolean).join("_")}.json`, json);
     });
     actionsRow.append(download);
@@ -4234,7 +4328,7 @@ function createEvidenceCard(file, category, tool, compact = false, allowCompare 
     compare.className = "evidence-action";
     compare.textContent = "Compare";
     compare.addEventListener("click", () => {
-      setToolComparison(tool, state.comparingTools.has(tool) ? null : file);
+      setToolComparison(tool, state.activeSliders[tool] && !state.activeSliders[tool].overlay ? null : file, "split");
       document.querySelector(`.btn-toggle-compare[data-tool="${tool}"]`)?.focus({preventScroll:true});
     });
     actions.append(compare);
@@ -4242,7 +4336,7 @@ function createEvidenceCard(file, category, tool, compact = false, allowCompare 
   if (file.url) {
     const download = document.createElement("a");
     download.href = file.url;
-    download.download = file.name;
+    download.download = imageDownloadName(state.currentImage?.filename, file.downloadName || file.name);
     download.textContent = "Download";
     download.className = "evidence-action";
     download.setAttribute("aria-label", `Download ${titleText}`);
@@ -4263,6 +4357,9 @@ function createEvidenceCard(file, category, tool, compact = false, allowCompare 
     img.className = "evidence-card-img";
     preview.append(img);
     card.append(preview);
+    if (file.comparable && !file.originalUrl) img.dataset.comparable = "true";
+    const link = actions.querySelector("a[download]");
+    if (link) addCopyButton(link,img,showToast);
     inspectionView(img, tool + "-" + file.name);
   } else if (!file.url) {
     const placeholder = document.createElement("div");

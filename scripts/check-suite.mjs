@@ -116,7 +116,7 @@ try {
       assert.equal(await page.evaluate(() => window.requestedChecks.filter(key => key === "pca-preview").length), 1);
       await page.locator("#nav-tab-pca").click();
       await page.locator("#pca-preview-image").waitFor();
-      assert.equal(await page.locator("#pca-preview-download").getAttribute("download"), "pca_pc1_projection.png");
+      assert.equal(await page.locator("#pca-preview-download").getAttribute("download"), "forensic-target_pca_pc1_distance_color_equalize.png");
       await page.locator("#nav-tab-statistical").click();
       assert.equal(await page.getByRole("tab", { name: "Interactive PCA", exact: true }).count(), 0);
       await page.getByRole("tab", { name: "Frequency (2D FFT)", exact: true }).click();
@@ -182,7 +182,8 @@ try {
       const peakPanel = page.locator("[data-peak-inspector]");
       await page.locator("#statistical-advanced-controls").getByLabel("Measured peak").selectOption("1");
       await peakPanel.locator(".peak-source-tile").waitFor();
-      assert.equal(await page.locator("#statistical-evidence-gallery .evidence-card-img").count(), 1);
+      assert.equal(await page.locator("#statistical-evidence-gallery .evidence-card-img:not([data-peak-inspector] *)").count(), 1);
+      assert.equal(await peakPanel.locator(".evidence-card-img").count(), 1);
       await page.getByText(/cycles\/pixel.*repeat spacing/).first().waitFor();
       await page.getByRole("tab", { name: "Multiscale detail map", exact: true }).click();
       await page.getByRole("img", { name: "Detail response by scale" }).waitFor();
@@ -198,11 +199,15 @@ try {
       assert.equal(await page.locator("#metadata-tablist .subtab-flag-dot").count(), 0);
       assert.equal(await page.locator("#meta-tab-tags").getAttribute("aria-description"), null);
       await page.locator("#nav-tab-pca").click();
-      await page.getByRole("button", { name: "PC1 Distance", exact: true }).click();
       await wait(() => document.querySelector("#pca-preview-status").textContent.startsWith("PC1 · Distance"));
+      assert.equal(await page.locator("#pca-presets, [data-pca-component]").count(), 0);
+      await page.locator("#pca-component").getByText("PC3", { exact: true }).click();
+      await page.locator("#pca-mode").selectOption("projection");
+      await wait(() => document.querySelector("#pca-preview-status").textContent.startsWith("PC3 · Projection"));
       await page.locator("button[data-ribbon-image]").filter({ hasText: "forensic-target.jpg" }).click();
       assert.equal(await page.locator("#pca-preview-image").getAttribute("src"), originalPca);
-      assert.equal(await page.getByRole("button", { name: "PC1 Projection", exact: true }).getAttribute("aria-pressed"), "true");
+      assert.equal(await page.locator("#pca-mode").inputValue(), "distance");
+      assert.equal(await page.locator("#pca-component :checked").inputValue(), "1");
       await page.locator("#nav-tab-statistical").click();
       const cachedScan = page.getByRole("tab", { name: "Resampling periodicity map", exact: true });
       assert.doesNotMatch(await cachedScan.getAttribute("class"), /is-on-demand/);

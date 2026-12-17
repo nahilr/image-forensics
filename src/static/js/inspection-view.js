@@ -1,3 +1,4 @@
+import { bindOptions, resetInspectionOptions } from "./inspection-options.js";
 // Display-only geometry. Never resize the source canvas or write into image data.
 const views = new WeakMap();
 const byRoot = new WeakMap();
@@ -16,6 +17,7 @@ function layoutVisibleViews() {
 }
 
 export function setInspectionTarget(id) {
+  resetInspectionOptions();
   targetId = id;
   zoom = id ? readZoom(id) : 0;
   centers.clear();
@@ -24,6 +26,7 @@ export function setInspectionTarget(id) {
     if (view) {
       view.cx = view.cy = 0.5;
       view.clearRegion();
+      view.resetOptions();
     }
   }
   layoutVisibleViews();
@@ -90,26 +93,25 @@ class InspectionView {
     root.innerHTML = `
       <div class="inspection-tools" role="group" aria-label="Image view">
         <div class="zoom-stepper" role="group" aria-label="Zoom">
-          <button class="view-btn" type="button" data-view="out" aria-label="Zoom out" title="Zoom out">
+          <button class="view-btn" type="button" data-view="out" aria-label="Zoom out" title="Zoom out (−)">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
           </button>
-          <span class="inspection-scale" aria-live="polite"></span>
-          <button class="view-btn" type="button" data-view="in" aria-label="Zoom in" title="Zoom in">
+          <label class="inspection-scale" title="Enter zoom percentage (1–6400)"><input type="number" min="1" max="6400" step="any" aria-label="Zoom percentage">%</label>
+          <button class="view-btn" type="button" data-view="in" aria-label="Zoom in" title="Zoom in (+)">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>
           </button>
         </div>
-        <button class="view-btn" type="button" data-view="fit" aria-label="Fit image to viewport" title="Fit image to viewport">
+        <button class="view-btn" type="button" data-view="fit" aria-label="Fit image to viewport" title="Fit image to viewport (F)">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/><rect x="8" y="9" width="8" height="6" rx="1"/></svg>
           <span>Fit</span>
         </button>
-        <button class="view-btn" type="button" data-view="actual" title="One image pixel per CSS pixel">1:1</button>
+        <button class="view-btn" type="button" data-view="actual" title="One image pixel per CSS pixel (1 when focused)">1:1</button>
         <div class="lens-control">
-          <button class="view-btn" type="button" data-view="lens" aria-label="Lens" aria-pressed="false" title="Magnify under the pointer">
+          <button class="view-btn" type="button" data-view="lens" aria-label="Lens" aria-pressed="false" title="Magnify under the pointer (M · Scroll to change magnification)">
             <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg>
             <span>Lens</span>
           </button>
-          <button hidden type="button" class="lens-value" aria-label="Change lens magnification" title="Change lens magnification">
-            <span>4×</span>
+          <button hidden type="button" class="lens-value" aria-label="Change lens magnification, 4×" title="Change lens magnification">
             <svg aria-hidden="true" viewBox="0 0 12 12"><path d="m2 4 4 4 4-4"/></svg>
           </button>
           <div popover="auto" class="lens-levels" role="group" aria-label="Lens magnification">
@@ -140,12 +142,25 @@ class InspectionView {
     this.point = this.loupe.querySelector(".magnifier-point");
     this.lens = this.loupe.querySelector("canvas");
     port.title = "Alt + wheel to zoom at pointer · Drag to pan";
-    this.scaleText = this.tools.querySelector(".inspection-scale");
+    const percent = this.scaleText = this.tools.querySelector(".inspection-scale input");
+    percent.onfocus = () => percent.select();
+    percent.onkeydown = event => {
+      if (event.key === "Escape") percent.value = percent.defaultValue;
+      if (event.key === "Enter" || event.key === "Escape") {
+        event.preventDefault();
+        percent.blur();
+      }
+    };
+    percent.onblur = () => {
+      if (percent.value && percent.value !== percent.defaultValue) this.changeZoom(clamp(percent.valueAsNumber,1,6400)/100);
+      percent.value = percent.defaultValue;
+    };
     host.before(root);
     this.frame.append(host);
     media.draggable = false;
     const lensButton = this.tools.querySelector('[data-view="lens"]');
     this.lensLevel = 4;
+    const lensLabel = lensButton.querySelector("span");
     const value = this.tools.querySelector(".lens-value");
     const levels = this.tools.querySelector(".lens-levels");
     if (key === "magnifier-canvas") lensButton.parentElement.remove();
@@ -156,27 +171,34 @@ class InspectionView {
       levels.style.left = clamp(anchor.right - 184, 8, window.innerWidth - 192) + "px";
       levels.style.top = anchor.bottom + 6 + "px";
     });
-    levels.onclick = event => {
-      const choice = event.target.closest("[data-level]");
+    const setLevel = choice => {
       if (!choice) return;
       this.lensLevel = Number(choice.dataset.level);
-      value.querySelector("span").textContent = choice.textContent;
+      lensLabel.textContent = choice.textContent;
       value.setAttribute("aria-label", "Change lens magnification, " + choice.textContent);
       for (const button of levels.children) button.setAttribute("aria-pressed", String(button === choice));
+      if (!this.loupe.hidden) this.drawLens(this.lensX, this.lensY);
+    };
+    levels.onclick = event => {
+      setLevel(event.target.closest("[data-level]"));
       levels.hidePopover();
       value.focus({preventScroll:true});
-      if (!this.loupe.hidden) this.drawLens(this.lensX, this.lensY);
     };
     this.tools.onclick = event => {
       const action = event.target.closest("[data-view]")?.dataset.view;
       if (action === "lens") {
         this.magnify = !this.magnify;
         lensButton.setAttribute("aria-pressed",String(this.magnify));
+        if (levels.matches(":popover-open")) levels.hidePopover();
         value.hidden = !this.magnify;
-        if (this.magnify) levels.showPopover();
-        else levels.hidePopover();
-        this.loupe.hidden = true;
+        lensLabel.textContent = this.magnify ? this.lensLevel+"×" : "Lens";
         port.classList.toggle("with-lens",this.magnify);
+        this.loupe.hidden = true;
+        // M can enable the lens without a pointermove to paint the first frame.
+        if (this.magnify && this.hoverPoint && port.matches(":hover")) {
+          const rect = port.getBoundingClientRect();
+          this.drawLens(this.hoverPoint.x - rect.left, this.hoverPoint.y - rect.top);
+        }
       } else if (action) this.changeZoom(action);
     };
     port.onkeydown = event => {
@@ -189,7 +211,15 @@ class InspectionView {
       else this.pan(...motion);
     };
     port.addEventListener("wheel",event => {
-      if (!event.altKey || !event.deltaY) return;
+      if (!event.deltaY || event.ctrlKey || event.shiftKey) return;
+      if (!event.altKey && (this.magnify || this.scrollMagnifier)) {
+        event.preventDefault();
+        const direction = Math.sign(-event.deltaY);
+        if (this.scrollMagnifier) this.scrollMagnifier(direction);
+        else setLevel(levels.children[clamp(Math.log2(this.lensLevel)-1+direction,0,3)]);
+        return;
+      }
+      if (!event.altKey) return;
       event.preventDefault();
       const rect = port.getBoundingClientRect();
       this.changeZoom(event.deltaY < 0 ? "in" : "out",event.clientX-rect.left,event.clientY-rect.top);
@@ -199,15 +229,15 @@ class InspectionView {
       this.activate();
     });
     port.addEventListener("focusin", () => this.activate());
+    bindOptions(this);
     this.bindPointer();
     const layout = () => {
-      if (!centers.has(key)) this.cx = this.cy = 0.5;
       root.hidden = media.hidden || host.classList.contains("hidden") ||
         (media instanceof HTMLImageElement && !media.hasAttribute("src"));
       this.layout();
     };
     const observer = new MutationObserver(layout);
-    observer.observe(media,{attributes:true,attributeFilter:["width","height","hidden","src"]});
+    observer.observe(media,{attributes:true,attributeFilter:["width","height","hidden","src","data-comparable"]});
     if (host !== media) observer.observe(host,{attributes:true,attributeFilter:["class"]});
     media.addEventListener("load",layout);
     new ResizeObserver(layout).observe(port);
@@ -218,7 +248,9 @@ class InspectionView {
     const workspace = this.root.closest(".studio-view, .evidence-lightbox");
     if (!workspace || !this.port.clientWidth) return;
     const slot = workspace.querySelector(".inspection-slot");
-    if (slot.firstChild !== this.tools) slot.replaceChildren(this.tools);
+    if (slot.firstChild === this.tools) return;
+    slot.replaceChildren(this.tools);
+    workspace.querySelector(".options-slot")?.replaceChildren(this.optionsButton);
   }
 
   layout() {
@@ -229,6 +261,7 @@ class InspectionView {
       // A gallery can be rebuilt while another output is already visible.
       const workspace = this.tools.closest(".studio-view, .evidence-lightbox");
       this.tools.remove();
+      if (this.optionsButton.parentElement !== this.tools) this.optionsButton.remove();
       if (workspace) {
         const next = [...workspace.querySelectorAll(".inspection-view")]
           .find(root => root !== this.root && root.clientWidth);
@@ -237,8 +270,12 @@ class InspectionView {
       return;
     }
     if (!this.tools.isConnected) this.activate();
+    this.aligned = media.dataset.comparable === "true" || media.id === "pca-preview-image" || media.id === "magnifier-canvas";
+    [this.cx,this.cy] = centers.get(this.aligned ? "target" : this.key) ?? [0.5,0.5];
     this.fit = Math.min(pw/w,ph/h,64);
     this.scale = zoom || this.fit;
+    frame.classList.toggle("pixel-grid",this.grid.checked && this.scale >= 8);
+    frame.style.setProperty("--grid-step",this.scale+"px");
     this.width = w*this.scale;
     this.height = h*this.scale;
     this._portW = pw;
@@ -248,11 +285,12 @@ class InspectionView {
     this.y = origin(this.height,ph,this.cy);
     this.cx = (pw/2-this.x)/this.width;
     this.cy = (ph/2-this.y)/this.height;
-    centers.set(this.key,[this.cx,this.cy]);
+
     Object.assign(frame.style,{width:this.width+"px",height:this.height+"px",left:this.x+"px",top:this.y+"px"});
     frame.classList.toggle("pixelated",this.scale > 1);
     port.classList.toggle("can-pan",this.width > pw+0.01 || this.height > ph+0.01);
-    this.scaleText.textContent = Number((this.scale*100).toFixed(1))+"%";
+    this.scaleText.defaultValue = String(Number((this.scale*100).toFixed(2)));
+    if (document.activeElement !== this.scaleText) this.scaleText.value = this.scaleText.defaultValue;
     const btns = (this._viewBtns ??= {
       actual: this.tools.querySelector('[data-view="actual"]'),
       fit: this.tools.querySelector('[data-view="fit"]'),
@@ -266,6 +304,10 @@ class InspectionView {
     this.slider?.layout();
     if (this.onLayout) this.onLayout();
     else this.loupe.hidden = true;
+  }
+
+  rememberCenter() {
+    centers.set(this.aligned ? "target" : this.key,[this.cx,this.cy]);
   }
 
   highlightRegion({ x, y, width, height }) {
@@ -286,6 +328,7 @@ class InspectionView {
     });
     this.cx = (x + width / 2) / imageWidth;
     this.cy = (y + height / 2) / imageHeight;
+    this.rememberCenter();
     this.layout();
     this.port.scrollIntoView({ block: "nearest" });
   }
@@ -297,11 +340,12 @@ class InspectionView {
 
   changeZoom(action,px=this.port.clientWidth/2,py=this.port.clientHeight/2) {
     if (!this.scale) return;
-    const next = action === "fit" ? 0 : action === "actual" ? 1 :
+    const next = typeof action === "number" ? action : action === "fit" ? 0 : action === "actual" ? 1 :
       clamp(this.scale * (action === "in" ? 1.5 : 1/1.5),Math.min(this.fit,0.01),64);
     const ratio = next/this.scale;
     this.cx = next ? (px-this.x+(this.port.clientWidth/2-px)/ratio)/this.width : 0.5;
     this.cy = next ? (py-this.y+(this.port.clientHeight/2-py)/ratio)/this.height : 0.5;
+    this.rememberCenter();
     zoom = next;
     if (targetId) {
       preferences.set(targetId,next);
@@ -312,8 +356,9 @@ class InspectionView {
 
   pan(dx,dy) {
     if (!this.width) return;
-    this.cx += dx/this.width;
-    this.cy += dy/this.height;
+    this.cx = clamp(this.cx + dx/this.width,0,1);
+    this.cy = clamp(this.cy + dy/this.height,0,1);
+    this.rememberCenter();
     this.layout();
   }
 
@@ -335,6 +380,7 @@ class InspectionView {
     };
     port.onpointermove = event => {
       if (!event.isPrimary || !this.width) return;
+      if (event.pointerType !== "touch") this.hoverPoint = {x:event.clientX, y:event.clientY};
       const rect = drag?.rect ?? hoverRect ?? (hoverRect = port.getBoundingClientRect());
       const x = event.clientX-rect.left, y = event.clientY-rect.top;
       if (drag && event.buttons) {
@@ -347,7 +393,8 @@ class InspectionView {
           drag.y = event.clientY;
           moved = true;
         }
-        if (moved || drag.split || this.magnify) port.setPointerCapture(event.pointerId);
+        if (drag.split) this.slider?.line.setPointerCapture(event.pointerId);
+        else if (moved || this.magnify) port.setPointerCapture(event.pointerId);
       }
       if (this.magnify) {
         if (drag) {
@@ -367,6 +414,7 @@ class InspectionView {
     };
     port.onpointerup = port.onpointercancel = () => { drag = null; };
     port.onpointerleave = () => {
+      this.hoverPoint = null;
       if (lensRaf) { cancelAnimationFrame(lensRaf); lensRaf = 0; }
       hoverRect = null;
       if (this.magnify) this.loupe.hidden = true;
@@ -404,7 +452,8 @@ class InspectionView {
     const x = px-this.x, y = py-this.y;
     const size = this.positionLoupe(px, py), span = size/this.lensLevel;
     if (x<0 || x>=this.width || y<0 || y>=this.height) return;
-    const source = slider && !slider.overlay && px<slider.edge ? slider.original : this.media;
+    const flash = this.original && !this.original.hidden;
+    const source = flash ? this.original : slider && !slider.overlay && px<slider.edge ? slider.original : this.media;
     if (source instanceof HTMLImageElement && !source.naturalWidth) { this.loupe.hidden = true; return; }
     const ctx = this.lensCtx;
     const sx = (source.naturalWidth ?? source.width)/this.width;
@@ -412,7 +461,7 @@ class InspectionView {
 
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(source,(x-span/2)*sx,(y-span/2)*sy,span*sx,span*sy,0,0,size,size);
-    if (slider?.overlay && slider.original.naturalWidth) {
+    if (!flash && slider?.overlay && slider.original.naturalWidth) {
       const ox = slider.original.naturalWidth / this.width;
       const oy = slider.original.naturalHeight / this.height;
       ctx.globalAlpha = (100 - slider.opacity) / 100;

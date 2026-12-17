@@ -32,12 +32,17 @@ try {
       }
       assert.equal(await page.locator(".studio-header .btn-toggle-compare:not(.inspection-actions *)").count(),0);
       const switchTool = key => page.locator(`[data-target="tab-${key}"]`).evaluate(node => node.click());
+      await page.setViewportSize({width:1920,height:1080});
+      await switchTool("jpeg-compression");
+      const jpegTabs = page.locator("#jpeg-compression-output-switcher .output-switcher-btn");
+      await jpegTabs.nth(7).waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      assert.equal(await jpegTabs.evaluateAll(tabs => new Set(tabs.map(tab => tab.offsetTop)).size),1);
       for (const width of [1440,390]) {
         await page.setViewportSize({width,height:850});
-        for (const key of ["magnifier","level-sweep","luminance","noise","ela","statistical"]) {
+        for (const key of ["magnifier","level-sweep","luminance","noise","ela","pca"]) {
           await switchTool(key);
-          if (key === "statistical") {
-            await page.getByRole("tab", { name: "Interactive PCA", exact: true }).click();
+          if (key === "pca") {
             await page.locator("#pca-preview-image").evaluate(async image => {
               if (!image.getAttribute("src")) {
                 await new Promise(resolve => image.addEventListener("load", resolve, { once: true }));
@@ -50,16 +55,45 @@ try {
           const action = name => controls.locator(`[data-view="${name}"]`).click();
           const frame = view.locator(".inspection-frame");
           const bounds = () => frame.boundingBox();
-          await controls.locator(".inspection-scale").filter({hasText:"%"}).waitFor();
+          const percent = controls.getByRole("spinbutton",{name:"Zoom percentage"});
+          await percent.fill("825");
+          await percent.press("Enter");
+          await view.locator(".pixel-grid").waitFor();
+          assert.ok(Math.abs((await bounds()).width - 81*8.25) < 0.01);
           await action("actual");
           assert.equal((await bounds()).width,81);
           await action("fit");
           await action("in");
           if (key === "magnifier") continue;
           const port = view.locator(".inspection-port");
-          const before = await bounds();
           const toggle = page.locator(`.btn-toggle-compare[data-tool="${key}"]`);
+          const header = page.locator(`#tab-${key} .studio-header`);
+          const options = header.getByRole("button", {name:"View options"});
+          assert.equal(await header.locator(".btn-toggle-map-overlay").count(),0);
+          assert.ok(await options.evaluate(el => el === [...el.closest(".inspection-actions").querySelectorAll("button")].at(-1)));
+          const dock = page.locator(`#tab-${key} .studio-dock`);
+          const overlay = dock.getByRole("checkbox", {name:"Show overlay"});
+          const opacity = dock.locator("[data-layer-opacity], [id^=map-opacity-]");
+          assert.ok(await overlay.isChecked());
+          assert.equal(await opacity.inputValue(),"100");
+          assert.ok(await opacity.isEnabled());
+          if (key === "pca") {
+            await opacity.fill("60");
+            const original = view.locator(".inspection-original");
+            assert.equal(await original.evaluate(el => el.style.opacity),"0.4");
+            await overlay.uncheck();
+            assert.equal(await original.evaluate(el => el.style.opacity),"1");
+            await overlay.check();
+            assert.equal(await original.evaluate(el => el.style.opacity),"0.4");
+            await dock.locator("#overlay-controls-pca .reset-settings").click();
+            assert.equal(await opacity.inputValue(),"100");
+            assert.ok(await overlay.isChecked());
+            // On phones the settings are below the image.
+            await port.scrollIntoViewIfNeeded();
+          }
+          const before = await bounds();
           await toggle.click();
+          if (key === "pca") assert.equal(await overlay.isChecked(),false);
           await view.locator(".inspection-original").evaluate(img => img.decode());
           assert.deepEqual(await bounds(),before);
           assert.deepEqual(await view.locator(".inspection-original").boundingBox(),before);
@@ -79,12 +113,28 @@ try {
           await page.mouse.move(box.x + box.width/4,y,{steps:5});
           await page.mouse.up();
           assert.equal(await handle.getAttribute("aria-valuenow"),"25");
+          await handle.dblclick();
+          assert.equal(await handle.getAttribute("aria-valuenow"),"50");
+          const lens = controls.locator('[data-view="lens"]');
+          const picker = controls.locator(".lens-value");
+          assert.ok(await picker.isHidden());
+          assert.equal(await lens.innerText(),"Lens");
+          const hitArea = await lens.boundingBox();
+          const icon = await lens.locator("svg").boundingBox();
           await action("lens");
-          await level.waitFor();
+          assert.ok(await picker.isVisible());
+          assert.deepEqual(await lens.boundingBox(),hitArea);
+          assert.deepEqual(await lens.locator("svg").boundingBox(),icon);
+          assert.ok(await level.isHidden());
+          await page.mouse.click(hitArea.x+hitArea.width/2,hitArea.y+hitArea.height/2);
+          assert.equal(await lens.getAttribute("aria-pressed"),"false");
+          await port.hover({position:{x:80,y:110}});
+          await page.keyboard.press("m");
+          await view.locator(".inspection-lens").waitFor();
           for (const factor of ["2","4","8","16"]) {
-            if (!await level.isVisible()) await controls.locator(".lens-value").click();
+            await picker.click();
             await level.getByRole("button",{name:factor+"×",exact:true}).click();
-            assert.equal(await controls.locator(".lens-value span").textContent(),factor+"×");
+            assert.equal(await lens.innerText(),factor+"×");
             assert.ok(await level.isHidden());
             await port.hover({position:{x:80+Number(factor),y:110}});
             await view.locator(".inspection-lens").waitFor();
@@ -92,6 +142,8 @@ try {
           }
           await action("lens");
           assert.ok(await level.isHidden());
+          assert.ok(await picker.isHidden());
+          assert.equal(await lens.innerText(),"Lens");
           const prior = await bounds();
           await toggle.click();
           assert.deepEqual(await bounds(),prior);
@@ -103,7 +155,7 @@ try {
       const noise = page.locator("#tab-noise");
       await noise.locator('[data-view="in"]').click();
       await noise.locator('[data-view="in"]').click();
-      const scale = await noise.locator(".inspection-scale").textContent();
+      const scale = await noise.locator(".inspection-scale input").inputValue();
       const port = noise.locator(".inspection-port");
       const frame = noise.locator(".inspection-frame");
       const before = await frame.boundingBox();
@@ -115,15 +167,27 @@ try {
       const moved = await frame.boundingBox();
       assert.equal(moved.x-before.x,50);
       assert.equal(moved.y-before.y,20);
+      const layer = noise.locator("[data-show-overlay]");
+      await page.keyboard.down("o");
+      await page.keyboard.down("o");
+      await page.keyboard.up("o");
+      assert.equal(await layer.isChecked(),false);
+      await page.keyboard.press("o");
+      assert.ok(await layer.isChecked());
+      await page.keyboard.down("Space");
+      await noise.locator(".show-original .original-flash").waitFor();
+      await page.keyboard.up("Space");
+      assert.ok(await layer.isChecked());
+      assert.equal(await noise.locator(".show-original").count(),0);
       await page.click('[data-tool="noise"].btn-toggle-compare');
       assert.deepEqual(await frame.boundingBox(),moved);
       await page.reload();
       await ready();
       await switchTool("noise");
-      await noise.locator(".inspection-scale").filter({hasText:scale}).waitFor();
+      await noise.locator(`.inspection-scale input[value="${scale}"]`).waitFor();
       assert.equal((await frame.boundingBox()).width,before.width);
       await switchTool("luminance");
-      await page.locator("#tab-luminance .inspection-scale").filter({hasText:scale}).waitFor();
+      await page.locator(`#tab-luminance .inspection-scale input[value="${scale}"]`).waitFor();
       await page.locator('#tab-luminance [data-view="actual"]').click();
       await switchTool("noise");
       await noise.locator('[data-view="actual"][aria-pressed="true"]').waitFor();
@@ -137,7 +201,7 @@ try {
       await page.locator(".ribbon-card").filter({hasText:"default.jpg"}).click();
       await noise.locator('[data-view="actual"][aria-pressed="true"]').waitFor();
       await page.locator(".ribbon-card").filter({hasText:"small-steg.bmp"}).click();
-      await noise.locator(".inspection-scale").filter({hasText:"150%"}).waitFor();
+      await noise.locator('.inspection-scale input[value="150"]').waitFor();
       assert.deepEqual(errors,[]);
       console.log(engine,"pan and persisted zoom passed");
     } finally {
