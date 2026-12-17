@@ -215,6 +215,7 @@ export const toolAboutEntries = {
     scope: "Color channels",
     summary: "Isolates individual RGB channels (Red, Green, Blue) or YCbCr components (Luminance Y, Chroma blue Cb, Chroma red Cr) and shows the histogram under the channel selector. Mean intensity and standard deviation appear below the preview.",
     howToRead: [
+      "Show in color isolates red, green or blue. Cb ranges from yellow to blue and Cr from green to red. Neutral chroma is gray. Turn it off for grayscale intensity. Luminance always uses grayscale.",
       "Check Cb and Cr chroma channels for pasted objects with mismatched color noise, chroma bleeding, or blocky subsampling boundaries.",
       "Compare channel histograms and standard deviations when inspecting color-cast adjustments or hidden channel anomalies.",
     ],

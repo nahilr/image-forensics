@@ -7,7 +7,7 @@ import { jpegOutputs, statisticalOutputs } from "./statistical-outputs.js";
 import { setRunButtonBusy, setToolBusy, syncTabBusy } from "./tool-activity.js";
 import {initSteg, selectStegTarget, inspectStegOffset, ensureStegScan} from "./steg-view.js";
 import { cloneSettings } from "./clone-settings.js";
-import { ForensicCanvasEngine, hasTransparency, pixelLuma, blendPixels, adjustTones, autoToneLevels, initialElaGain, initialSweepPosition, renderThumbnailProofOverlay } from "./forensic_canvas.js";
+import { ForensicCanvasEngine, channelPalette, hasTransparency, pixelLuma, blendPixels, adjustTones, autoToneLevels, initialElaGain, initialSweepPosition, renderThumbnailProofOverlay } from "./forensic_canvas.js";
 import { inspectionView, setInspectionTarget, clearInspectionTargets, forgetInspectionTarget } from "./inspection-view.js";
 import { ComparisonSlider } from "./slider.js";
 import { displayImageBytes, inspectLocalFile } from "./local-inspector.js";
@@ -2220,7 +2220,7 @@ function paintCanvasTool(tool, transform, effectKey = null) {
   const context = (canvas._ctx ??= canvas.getContext("2d"));
   const output = (canvas._outputImageData ||= context.createImageData(pixels.width, pixels.height));
   const opacity = layerOpacity(tool);
-  if (opacity <= 0) {
+  if (opacity <= 0 && tool !== "luminance") {
     output.data.set(pixels.data);
   } else if (effectKey && canvas._effectKey === effectKey && canvas._effectBuffer?.length === output.data.length) {
     output.data.set(canvas._effectBuffer);
@@ -2248,7 +2248,11 @@ const canvasDownloadSpecs = [
   { tool: "level-sweep", buttonId: "download-level-sweep", canvasId: "level-sweep-canvas",
     suffix: () => subtabMode("sweep") === "adjust" ? "tone_adjustments.png" : "level_sweep.png" },
   { tool: "luminance", buttonId: "download-luminance", canvasId: "luminance-canvas",
-    suffix: () => subtabMode("color") === "channels" ? `color_${document.getElementById("color-view").value}.png` : "luminance_gradient.png" },
+    suffix: () => {
+      if (subtabMode("color") !== "channels") return "luminance_gradient.png";
+      const view = selectedChoice("color-view").value;
+      return `color_${view}${showChannelColor(view) ? "_rgb" : ""}.png`;
+    } },
   { tool: "noise", buttonId: "download-noise", canvasId: "noise-canvas",
     suffix: () => `noise_${state.noiseMode}.png` },
   { tool: "ela", buttonId: "download-ela", canvasId: "ela-canvas",
@@ -2332,28 +2336,35 @@ function renderLevelSweep() {
   }, effectKey);
 }
 
+function showChannelColor(view) {
+  return view !== "luma" && document.getElementById("channel-color").checked;
+}
+
 function renderLuminanceGradient() {
   if (!canvasSource) return;
   const gradient = subtabMode("color") === "gradient";
-  const viewSelect = document.getElementById("color-view");
-  const view = viewSelect.value;
+  const channel = selectedChoice("color-view");
+  const view = channel.value;
+  const channelName = channel.getAttribute("aria-label");
+  const color = !gradient && showChannelColor(view);
+  document.getElementById("channel-color-control").hidden = view === "luma";
   const lumTitle = document.getElementById("luminance-card-title");
   if (lumTitle) {
-    const channelLabel = viewSelect.selectedOptions[0]?.textContent || view;
-    lumTitle.textContent = gradient ? "Luminance gradient" : `Color channel · ${channelLabel}`;
+    lumTitle.textContent = gradient ? "Luminance gradient" : `Color channel · ${channelName}`;
   }
   document.getElementById("color-statistics").hidden = gradient || !canvasSource;
   const norm = document.getElementById("luminance-normalize").checked;
   const eq = document.getElementById("luminance-equalize").checked;
   const effectKey = gradient
     ? `grad:${state.luminanceIntensity}:${norm ? 1 : 0}:${eq ? 1 : 0}`
-    : `chan:${view}`;
+    : `chan:${view}:${color}`;
   paintCanvasTool("luminance", (pixels, output) => {
     if (gradient) {
       forensicCanvas.processLuminanceGradient(pixels, output, state.luminanceIntensity, norm, eq);
       return;
     }
     forensicCanvas.processNoiseAnalysis(pixels, output, 1, false, view);
+    const palette = color ? channelPalette(view) : null;
     const histogram = document.getElementById("color-histogram");
     const context = histogram.getContext("2d");
     const bins = new Uint32Array(256);
@@ -2362,6 +2373,11 @@ function renderLuminanceGradient() {
     for (let index = 0; index < outData.length; index += 4) {
       if (!outData[index + 3]) continue;
       const value = outData[index];
+      if (palette) {
+        outData[index] = palette[value * 3];
+        outData[index + 1] = palette[value * 3 + 1];
+        outData[index + 2] = palette[value * 3 + 2];
+      }
       bins[value]++;
       sum += value;
       squares += value * value;
@@ -2377,7 +2393,6 @@ function renderLuminanceGradient() {
     }
     const mean = count ? sum / count : 0;
     const deviation = count ? Math.sqrt(Math.max(0, squares / count - mean * mean)) : 0;
-    const channelName = viewSelect.selectedOptions[0]?.textContent || view;
     document.getElementById("color-statistics-text").textContent = count
       ? `Mean ${mean.toFixed(1)} · Standard deviation ${deviation.toFixed(1)}`
       : "No visible pixels.";
@@ -2855,7 +2870,9 @@ function initClientToolControls() {
     if (state.activeTab === "tab-luminance") schedule(renderLuminanceGradient);
   });
   initSubtabs("thumbnail", drawThumbnailOverlay);
-  document.getElementById("color-view").addEventListener("change", () => schedule(renderLuminanceGradient));
+  for (const id of ["color-view", "channel-color"]) {
+    document.getElementById(id).addEventListener("change", () => schedule(renderLuminanceGradient));
+  }
   const luminanceButtons = document.querySelectorAll(".lum-preset-btn");
   const luminanceRange = bindRange("luminance-intensity", "luminanceIntensity", (value) => {
     selectPreset(luminanceButtons, "lum", value);

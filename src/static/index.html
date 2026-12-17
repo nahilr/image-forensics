@@ -1136,16 +1136,20 @@
             <div class="dock-card space-y-4">
               <div id="color-channel-controls" class="space-y-3" hidden>
                 <div class="dock-control">
-                  <label for="color-view" class="dock-label">Channel</label>
-                  <select id="color-view" class="select-input">
-                    <option value="red">Red</option>
-                    <option value="green">Green</option>
-                    <option value="blue">Blue</option>
-                    <option value="luma">Luminance (Y)</option>
-                    <option value="cb" selected>Chroma blue (Cb)</option>
-                    <option value="cr">Chroma red (Cr)</option>
-                  </select>
+                  <span id="color-view-label" class="dock-label">Channel</span>
+                  <div id="color-view" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="color-view-label">
+                    <label class="segmented-btn" title="Red"><input class="sr-only" type="radio" name="color-view" value="red" aria-label="Red">R</label>
+                    <label class="segmented-btn" title="Green"><input class="sr-only" type="radio" name="color-view" value="green" aria-label="Green">G</label>
+                    <label class="segmented-btn" title="Blue"><input class="sr-only" type="radio" name="color-view" value="blue" aria-label="Blue">B</label>
+                    <label class="segmented-btn" title="Luminance (Y)"><input class="sr-only" type="radio" name="color-view" value="luma" aria-label="Luminance (Y)">Y</label>
+                    <label class="segmented-btn" title="Chroma blue (Cb)"><input class="sr-only" type="radio" name="color-view" value="cb" aria-label="Chroma blue (Cb)" checked>Cb</label>
+                    <label class="segmented-btn" title="Chroma red (Cr)"><input class="sr-only" type="radio" name="color-view" value="cr" aria-label="Chroma red (Cr)">Cr</label>
+                  </div>
                 </div>
+                <label class="dock-checkbox-row" id="channel-color-control">
+                  <input type="checkbox" id="channel-color" checked>
+                  <span>Show in color</span>
+                </label>
                 <canvas id="color-histogram" class="histogram-preview-canvas w-full" width="256" height="68" role="img" aria-label="Selected channel histogram" aria-describedby="color-statistics-text"></canvas>
               </div>
               <div id="color-gradient-controls" class="space-y-4">

@@ -5,6 +5,7 @@ import {
   adjustTones,
   autoToneLevels,
   blendPixels,
+  channelPalette,
   compareThumbnailLuminance,
   hasTransparency,
   initialElaGain,
@@ -261,4 +262,17 @@ test("compareThumbnailLuminance reports null correlation on constant images and 
   assert.equal(diff.mean_difference, 20);
   assert.equal(diff.max_difference, 40);
   assert.equal(diff.above_threshold_pct, 50);
+});
+
+test("channel palettes isolate RGB and keep neutral chroma gray", () => {
+  const rgb = (channel, v) => [...channelPalette(channel).slice(3 * v, 3 * v + 3)];
+  assert.deepEqual(rgb("red", 112), [112, 0, 0]);
+  assert.deepEqual(rgb("green", 74), [0, 74, 0]);
+  assert.deepEqual(rgb("blue", 221), [0, 0, 221]);
+  assert.deepEqual(rgb("luma", 91), [91, 91, 91]);
+  for (const channel of ["cb", "cr"]) assert.deepEqual(rgb(channel, 128), [128, 128, 128]);
+  assert.deepEqual(rgb("cb", 0), [128, 172, 0]);
+  assert.deepEqual(rgb("cb", 255), [128, 84, 255]);
+  assert.deepEqual(rgb("cr", 0), [0, 219, 128]);
+  assert.deepEqual(rgb("cr", 255), [255, 37, 128]);
 });

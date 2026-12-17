@@ -33,6 +33,30 @@ export function adjustTones({ data: source }, { data: output }, brightness, cont
   }
 }
 
+// Display only. For chroma, hold Y and the other chroma component at 128.
+export function channelPalette(channel) {
+  const palette = new Uint8ClampedArray(256 * 3);
+  const component = ["red", "green", "blue"].indexOf(channel);
+  for (let value = 0; value < 256; value++) {
+    const i = value * 3;
+    const delta = value - 128;
+    if (component >= 0) {
+      palette[i + component] = value;
+    } else if (channel === "cb") {
+      palette[i] = 128;
+      palette[i + 1] = 128 - 0.344136 * delta;
+      palette[i + 2] = 128 + 1.772 * delta;
+    } else if (channel === "cr") {
+      palette[i] = 128 + 1.402 * delta;
+      palette[i + 1] = 128 - 0.714136 * delta;
+      palette[i + 2] = 128;
+    } else {
+      palette.fill(value, i, i + 3);
+    }
+  }
+  return palette;
+}
+
 export function blendPixels(output, original, opacity) {
   if (opacity >= 1) return;
   const out = output.data;
