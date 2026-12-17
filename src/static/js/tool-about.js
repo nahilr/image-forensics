@@ -180,7 +180,7 @@ export const toolAboutEntries = {
     summary: "Stretches a narrow tonal window (controlled by Slice position and Window width over RGB or Luminance) across the full 0–255 display range, exposing faint transitions, shadow detail, banding, and hidden watermarks.",
     howToRead: [
       "Hold Shift and scroll the mouse wheel over the image to sweep smoothly across brightness levels.",
-      "Watch the Luma histogram below the image to track where the active window sits across shadows, midtones, and highlights.",
+      "Watch the luma histogram under Window width to track where the active window sits across shadows, midtones, and highlights.",
       "Look for abrupt noise discontinuities, rectangular patch boundaries, or mismatched gradients inside uniform areas.",
     ],
     limits: [
@@ -213,7 +213,7 @@ export const toolAboutEntries = {
   },
   "color-view-channels": {
     scope: "Color channels",
-    summary: "Isolates individual RGB channels (Red, Green, Blue) or YCbCr components (Luminance Y, Chroma blue Cb, Chroma red Cr) and computes the channel's histogram, mean intensity, and standard deviation below the preview.",
+    summary: "Isolates individual RGB channels (Red, Green, Blue) or YCbCr components (Luminance Y, Chroma blue Cb, Chroma red Cr) and shows the histogram under the channel selector. Mean intensity and standard deviation appear below the preview.",
     howToRead: [
       "Check Cb and Cr chroma channels for pasted objects with mismatched color noise, chroma bleeding, or blocky subsampling boundaries.",
       "Compare channel histograms and standard deviations when inspecting color-cast adjustments or hidden channel anomalies.",
@@ -293,10 +293,10 @@ export const toolAboutEntries = {
 
   "ela-view-ela": {
     scope: "Difference",
-    summary: "Re-encodes the preview as a JPEG in your browser at the chosen Quality (1–100) and amplifies per-channel absolute pixel differences. Baseline statistics, observations, method limits, and the Q15–Q100 curve appear below the preview.",
+    summary: "Re-encodes the preview as a JPEG in your browser at the chosen Quality (1–100) and amplifies per-channel absolute pixel differences. The quality curve sits under JPEG quality. Statistics and observations appear below the preview.",
     howToRead: [
       "Regions saved once at a uniform quality tend to settle at similar error levels across comparable textures; regions with a different compression history may appear brighter or darker.",
-      "Run or inspect the Q15–Q100 curve below to find the lowest global MSE quality, and click any point on the curve to jump the quality slider there.",
+      "Inspect the Q15–Q100 curve in the sidebar to find the lowest global MSE quality, and click any point on the curve to jump the quality slider there.",
       "Click any 32×32 block in the Error level by region table below to highlight it on the canvas.",
     ],
     limits: [
@@ -309,7 +309,7 @@ export const toolAboutEntries = {
     summary: "Applies a false-color palette (Default, Viridis, Inferno, Magma, Jet, or Grayscale) to the live JPEG recompression differences so subtle regional intensity gradients are easier to read than raw RGB ELA.",
     howToRead: [
       "Low-error areas map to the cool/dark end of the selected palette and high-error areas map to the warm/bright end.",
-      "Use the Q15–Q100 curve and the 32×32 region table below to compare mean error across areas of similar visual texture.",
+      "Use the sidebar quality curve and the 32×32 region table below the preview to compare mean error across areas of similar visual texture.",
     ],
     limits: [
       "Color-mapped intensity reflects edge contrast and scene detail just like standard ELA and depends on the browser JPEG encoder.",

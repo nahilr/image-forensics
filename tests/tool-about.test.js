@@ -73,19 +73,26 @@ test("renderAboutTool populates structured summary, guidance, limits, and scope"
   }
 });
 
-test("right sidebars contain only controls and about cards, with outputs moved to main view", async () => {
+test("right sidebars group charts with controls and keep text results under the previews", async () => {
   const html = await readFile(new URL("../src/static/index.html", import.meta.url), "utf8");
   const docks = [...html.matchAll(/<aside class="studio-dock"[\s\S]*?<\/aside>/g)].map((m) => m[0]);
   assert.equal(docks.length, 13);
+  for (const [control, chart] of [
+    ["sweep-width-slider", "histogram-preview-canvas"],
+    ["color-view", "color-histogram"],
+    ["ela-quality-slider", "ela-curve-canvas"],
+  ]) {
+    const dock = docks.find(html => html.includes(`id="${control}"`));
+    assert.ok(dock?.includes(`id="${chart}"`), `${chart} belongs beside ${control}`);
+    assert.equal(html.split(`id="${chart}"`).length, 2);
+  }
   for (const dock of docks) {
     assert.ok(dock.includes("dock-description-card"), "each studio-dock includes an About this tool card");
     assert.ok(!dock.includes("outputs-"), "outputs mounts are not inside studio-dock");
     assert.ok(!dock.includes("magnifier-hud"), "magnifier-hud is not inside studio-dock");
-    assert.ok(!dock.includes("histogram-preview-canvas"), "histogram-preview-canvas is not inside studio-dock");
-    assert.ok(!dock.includes("color-statistics"), "color-statistics is not inside studio-dock");
+    assert.ok(!dock.includes('id="color-statistics"'), "color-statistics is not inside studio-dock");
     assert.ok(!dock.includes("noise-regions"), "noise-regions is not inside studio-dock");
     assert.ok(!dock.includes("ela-regions"), "ela-regions is not inside studio-dock");
-    assert.ok(!dock.includes("ela-curve-box"), "ela-curve-box is not inside studio-dock");
     assert.ok(!dock.includes("pca-metrics"), "pca-metrics is not inside studio-dock");
   }
 });

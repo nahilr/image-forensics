@@ -2323,7 +2323,7 @@ function renderLevelSweep() {
     if (sweepSummary) {
       const lower = Math.round(state.levelSweepPos * (255 - state.levelSweepWidth));
       const upper = Math.min(255, lower + state.levelSweepWidth);
-      sweepSummary.textContent = `Slice ${lower}–${upper} / 255 · Width ${state.levelSweepWidth}`;
+      sweepSummary.textContent = `${lower}–${upper}`;
     }
   }
   paintCanvasTool("level-sweep", (pixels, output) => {
@@ -2378,8 +2378,6 @@ function renderLuminanceGradient() {
     const mean = count ? sum / count : 0;
     const deviation = count ? Math.sqrt(Math.max(0, squares / count - mean * mean)) : 0;
     const channelName = viewSelect.selectedOptions[0]?.textContent || view;
-    const channelBadge = document.getElementById("color-channel-label");
-    if (channelBadge) channelBadge.textContent = channelName;
     document.getElementById("color-statistics-text").textContent = count
       ? `Mean ${mean.toFixed(1)} · Standard deviation ${deviation.toFixed(1)}`
       : "No visible pixels.";
@@ -2818,8 +2816,7 @@ function initClientToolControls() {
       document.querySelector(`[data-run-module="${button.dataset.applyModule}"]`)?.click();
     });
   }
-  initSubtabs("sweep", (tab) => {
-    document.getElementById("sweep-histogram-card").hidden = tab.id === "sweep-tab-adjust";
+  initSubtabs("sweep", () => {
     if (state.activeTab === "tab-level-sweep") schedule(renderLevelSweep);
   });
   document.getElementById("sweep-auto-levels").addEventListener("click", () => {
@@ -2932,7 +2929,7 @@ function initClientToolControls() {
         forensicCanvas.drawQualityCurve(curveCanvas, data.curve, state.elaQuality);
       }
       const minPt = data.curve.reduce((best, pt) => (pt.mse < best.mse ? pt : best), data.curve[0]);
-      if (curveStatus) curveStatus.textContent = `Lowest global MSE at Q${minPt.quality} (${minPt.mse}). Click curve to jump quality.`;
+      if (curveStatus) curveStatus.textContent = `Lowest MSE: ${minPt.mse} at Q${minPt.quality}. Click the curve to set quality.`;
     };
     worker.onerror = () => {
       worker.terminate();
@@ -2947,8 +2944,9 @@ function initClientToolControls() {
   });
   document.getElementById("ela-curve-canvas")?.addEventListener("click", (event) => {
     if (!elaGhostCurve?.curve?.length) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left - 8) / Math.max(1, rect.width - 16)));
+    const canvas = event.currentTarget;
+    const x = event.offsetX * canvas.width / canvas.clientWidth;
+    const ratio = Math.max(0, Math.min(1, (x - 8) / (canvas.width - 16)));
     const targetQ = 15 + ratio * 85;
     const closest = elaGhostCurve.curve.reduce((best, pt) =>
       Math.abs(pt.quality - targetQ) < Math.abs(best.quality - targetQ) ? pt : best, elaGhostCurve.curve[0]);

@@ -997,14 +997,6 @@
                 <canvas id="level-sweep-canvas" class="analysis-canvas" role="img" aria-label="Tone Analysis preview"></canvas>
               </div>
             </article>
-
-            <section id="sweep-histogram-card" class="panel-card space-y-3">
-              <div class="panel-toolbar">
-                <h3 class="panel-heading">Luma histogram &amp; active sweep interval</h3>
-                <span id="sweep-range-summary" class="text-xs font-mono text-zinc-400"></span>
-              </div>
-              <canvas id="histogram-preview-canvas" width="512" height="88" class="histogram-preview-canvas w-full" role="img" aria-label="Luma histogram and active sweep interval"></canvas>
-            </section>
           </div>
 
           <aside class="studio-dock" aria-label="Tone Analysis controls and description">
@@ -1024,6 +1016,14 @@
                     <span id="sweep-width-val" class="dock-val">32</span>
                   </div>
                   <input type="range" id="sweep-width-slider" aria-label="Luminance slice width" min="8" max="128" step="1" value="32">
+                </div>
+
+                <div class="space-y-2">
+                  <div class="dock-slider-head">
+                    <span class="dock-label">Luma histogram</span>
+                    <output id="sweep-range-summary" class="dock-val" for="sweep-pos-slider sweep-width-slider"></output>
+                  </div>
+                  <canvas id="histogram-preview-canvas" width="256" height="68" class="histogram-preview-canvas w-full" role="img" aria-label="Luma histogram and active sweep interval"></canvas>
                 </div>
 
                 <div class="dock-control">
@@ -1125,10 +1125,8 @@
 
             <section id="color-statistics" class="panel-card space-y-3" hidden>
               <div class="panel-toolbar">
-                <h3 class="panel-heading">Channel distribution</h3>
-                <span id="color-channel-label" class="count-pill">Chroma blue (Cb)</span>
+                <h3 class="panel-heading">Channel statistics</h3>
               </div>
-              <canvas id="color-histogram" class="histogram-preview-canvas w-full" width="256" height="80" role="img" aria-label="Selected channel histogram"></canvas>
               <dl id="color-statistics-metrics" class="result-metrics"></dl>
               <p id="color-statistics-text" class="sr-only"></p>
             </section>
@@ -1148,6 +1146,7 @@
                     <option value="cr">Chroma red (Cr)</option>
                   </select>
                 </div>
+                <canvas id="color-histogram" class="histogram-preview-canvas w-full" width="256" height="68" role="img" aria-label="Selected channel histogram" aria-describedby="color-statistics-text"></canvas>
               </div>
               <div id="color-gradient-controls" class="space-y-4">
                 <div class="dock-control">
@@ -1337,14 +1336,6 @@
               </article>
             </div>
 
-            <section id="ela-curve-box" class="panel-card space-y-3" hidden>
-              <div class="panel-toolbar">
-                <h3 class="panel-heading">Recompression error vs JPEG quality</h3>
-                <span id="ela-curve-status" class="text-xs font-mono text-zinc-400 hidden" role="status"></span>
-              </div>
-              <canvas id="ela-curve-canvas" width="512" height="96" class="histogram-preview-canvas w-full hidden cursor-pointer" role="img" aria-label="Recompression error vs JPEG quality curve"></canvas>
-            </section>
-
             <div id="outputs-ela" class="outputs-mount"></div>
             <details id="ela-regions" class="panel-card hidden" open><summary>Error level by region</summary><div></div></details>
           </div>
@@ -1369,6 +1360,15 @@
                   <span id="ela-quality-val" class="dock-val">90</span>
                 </div>
                 <input type="range" id="ela-quality-slider" min="1" max="100" step="1" value="90">
+              </div>
+
+              <div id="ela-curve-box" class="space-y-2" hidden>
+                <div class="dock-slider-head">
+                  <span class="dock-label">Recompression error</span>
+                  <span class="dock-val">Q15–100</span>
+                </div>
+                <canvas id="ela-curve-canvas" width="256" height="68" class="histogram-preview-canvas w-full hidden cursor-pointer" role="img" aria-label="Recompression error vs JPEG quality curve" title="Click to select JPEG quality"></canvas>
+                <p id="ela-curve-status" class="text-xs text-zinc-400 hidden" role="status"></p>
               </div>
 
               <div class="dock-slider-row">
