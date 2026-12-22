@@ -67,7 +67,7 @@ const advancedViews = createAdvancedViews({
     canRun: !state.intakeBusy && !state.analysisJob,
   }),
   onStatus: () => {
-    renderDeepDiveModules(state.analysisResults?.analyses);
+    renderDeepDiveModules(state.analysisResults?.analyses, TAB_TOOL_MAP[state.activeTab] || undefined);
     updateCaseControls();
   },
   showLocalSpectra: () => {
@@ -2012,6 +2012,8 @@ function clearClientCanvasTools() {
     canvas._outputImageData = null;
     canvas._effectBuffer = null;
     canvas._effectKey = null;
+    canvas._rawNoiseBuffer = null;
+    canvas._rawNoiseKey = null;
     canvas.width = 1;
     canvas.height = 1;
     canvas.hidden = true;
@@ -2430,20 +2432,37 @@ function renderLuminanceGradient() {
       forensicCanvas.processLuminanceGradient(pixels, output, state.luminanceIntensity, norm, eq);
       return;
     }
-    forensicCanvas.processNoiseAnalysis(pixels, output, 1, false, view);
     const palette = color ? channelPalette(view) : null;
     const histogram = document.getElementById("color-histogram");
     const context = histogram.getContext("2d");
     const bins = new Uint32Array(256);
     let sum = 0, squares = 0, count = 0;
+    const srcData = pixels.data;
     const outData = output.data;
-    for (let index = 0; index < outData.length; index += 4) {
-      if (!outData[index + 3]) continue;
-      const value = outData[index];
+    const len = srcData.length;
+    const mode = view === "red" ? 0 : view === "green" ? 1 : view === "blue" ? 2 : view === "luma" ? 3 : view === "cb" ? 4 : 5;
+    for (let index = 0; index < len; index += 4) {
+      const alpha = srcData[index + 3];
+      outData[index + 3] = alpha;
+      if (!alpha) continue;
+      let raw;
+      if (mode < 3) {
+        raw = srcData[index + mode];
+      } else if (mode === 3) {
+        raw = 0.299 * srcData[index] + 0.587 * srcData[index + 1] + 0.114 * srcData[index + 2];
+      } else if (mode === 4) {
+        raw = 128 - 0.168736 * srcData[index] - 0.331264 * srcData[index + 1] + 0.5 * srcData[index + 2];
+      } else {
+        raw = 128 + 0.5 * srcData[index] - 0.418688 * srcData[index + 1] - 0.081312 * srcData[index + 2];
+      }
+      const value = raw <= 0 ? 0 : raw >= 255 ? 255 : (raw + 0.5) | 0;
       if (palette) {
-        outData[index] = palette[value * 3];
-        outData[index + 1] = palette[value * 3 + 1];
-        outData[index + 2] = palette[value * 3 + 2];
+        const pi = value * 3;
+        outData[index] = palette[pi];
+        outData[index + 1] = palette[pi + 1];
+        outData[index + 2] = palette[pi + 2];
+      } else {
+        outData[index] = outData[index + 1] = outData[index + 2] = value;
       }
       bins[value]++;
       sum += value;
@@ -2579,13 +2598,52 @@ function renderNoiseAnalysis() {
   const regionKey = `${state.currentImage?.id || ""}:${state.noiseMode}:${kernel}:${windowSize}`;
   const collectRegions = state.noiseMode === "residual-variance" && lastNoiseRegionKey !== regionKey;
   const regions = collectRegions ? [] : null;
-  const effectKey = `${state.noiseMode}:${kernel}:${windowSize}:${state.noiseAmplitude}:${state.noiseEqualize ? 1 : 0}`;
-  paintCanvasTool("noise", (pixels, output) =>
+  const noiseCanvas = document.getElementById("noise-canvas");
+  const rawNoiseKey = `${state.currentImage?.id || ""}:${state.noiseMode}:${kernel}:${windowSize}`;
+  const effectKey = `${rawNoiseKey}:${state.noiseAmplitude}:${state.noiseEqualize ? 1 : 0}`;
+  const cacheableRaw = state.noiseMode === "median";
+  paintCanvasTool("noise", (pixels, output) => {
+    if (cacheableRaw && noiseCanvas._rawNoiseKey === rawNoiseKey && noiseCanvas._rawNoiseBuffer?.length === output.data.length) {
+      const raw = noiseCanvas._rawNoiseBuffer;
+      const out = output.data;
+      const amp = state.noiseAmplitude;
+      for (let i = 0; i < out.length; i += 4) {
+        const a = raw[i + 3];
+        out[i + 3] = a;
+        if (!a) continue;
+        out[i] = raw[i] * amp;
+        out[i + 1] = raw[i + 1] * amp;
+        out[i + 2] = raw[i + 2] * amp;
+      }
+      if (state.noiseEqualize) forensicCanvas.equalizeRGB(output);
+      return;
+    }
+    if (cacheableRaw) {
+      forensicCanvas.processNoiseAnalysis(pixels, output, 1, false, state.noiseMode, { kernel, window: windowSize });
+      if (!noiseCanvas._rawNoiseBuffer || noiseCanvas._rawNoiseBuffer.length !== output.data.length) {
+        noiseCanvas._rawNoiseBuffer = new Uint8Array(output.data.length);
+      }
+      noiseCanvas._rawNoiseBuffer.set(output.data);
+      noiseCanvas._rawNoiseKey = rawNoiseKey;
+      const out = output.data;
+      const amp = state.noiseAmplitude;
+      if (amp !== 1) {
+        for (let i = 0; i < out.length; i += 4) {
+          if (!out[i + 3]) continue;
+          out[i] = out[i] * amp;
+          out[i + 1] = out[i + 1] * amp;
+          out[i + 2] = out[i + 2] * amp;
+        }
+      }
+      if (state.noiseEqualize) forensicCanvas.equalizeRGB(output);
+      return;
+    }
     forensicCanvas.processNoiseAnalysis(pixels, output, state.noiseAmplitude, state.noiseEqualize, state.noiseMode, {
       kernel,
       window: windowSize,
       onRegion: regions ? region => regions.push(region) : undefined,
-    }), regions ? null : effectKey);
+    });
+  }, regions ? null : effectKey);
   if (lastNoiseRegionKey !== regionKey) {
     lastNoiseRegionKey = regionKey;
     const measurements = strongestRegions(regions || []);
@@ -2655,18 +2713,34 @@ async function renderFastELA() {
   const { width, height } = source.pixels;
   const quality = state.elaQuality;
   if (elaPreview?.source !== source || elaPreview.quality !== quality) {
-    setCanvasComparable("ela", canvas, false);
-    canvas.hidden = true;
-    status.textContent = "Rendering JPEG recompression preview…";
-    renderRegionMeasurements("ela-regions", null);
-    const preview = { source, quality };
-    elaPreview = preview;
-    setToolBusy("ela", true, preview);
-    preview.result = elaRenderQueue.then(() => {
-      if (preview !== elaPreview) return null;
-      return forensicCanvas.processFastELA(source.preview, source.pixels, quality, source.jpegOrientation);
-    }).finally(() => setToolBusy("ela", false, preview));
-    elaRenderQueue = preview.result.catch(() => {});
+    source.elaCache ??= new Map();
+    const cached = source.elaCache.get(quality);
+    if (cached) {
+      source.elaCache.delete(quality);
+      source.elaCache.set(quality, cached);
+      elaPreview = cached;
+    } else {
+      setCanvasComparable("ela", canvas, false);
+      canvas.hidden = true;
+      status.textContent = "Rendering JPEG recompression preview…";
+      renderRegionMeasurements("ela-regions", null);
+      const preview = { source, quality };
+      elaPreview = preview;
+      setToolBusy("ela", true, preview);
+      preview.result = elaRenderQueue.then(() => {
+        if (preview !== elaPreview) return null;
+        return forensicCanvas.processFastELA(source.preview, source.pixels, quality, source.jpegOrientation);
+      }).then((differences) => {
+        if (differences) {
+          source.elaCache.set(quality, preview);
+          if (source.elaCache.size > 4) {
+            source.elaCache.delete(source.elaCache.keys().next().value);
+          }
+        }
+        return differences;
+      }).finally(() => setToolBusy("ela", false, preview));
+      elaRenderQueue = preview.result.catch(() => {});
+    }
   }
   const preview = elaPreview;
   try {

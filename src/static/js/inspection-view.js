@@ -354,18 +354,35 @@ class InspectionView {
     layoutVisibleViews();
   }
 
+  updatePosition() {
+    const pw = this._portW || this.port.clientWidth;
+    const ph = this._portH || this.port.clientHeight;
+    if (!pw || !ph || !this.width || !this.height) return;
+    const origin = (size, space, center) => size <= space ? (space - size) / 2 : clamp(space / 2 - center * size, space - size, 0);
+    this.x = origin(this.width, pw, this.cx);
+    this.y = origin(this.height, ph, this.cy);
+    this.cx = (pw / 2 - this.x) / this.width;
+    this.cy = (ph / 2 - this.y) / this.height;
+    this.frame.style.left = this.x + "px";
+    this.frame.style.top = this.y + "px";
+    this.slider?.layout();
+    if (this.onLayout) this.onLayout();
+    else this.loupe.hidden = true;
+  }
+
   pan(dx,dy) {
     if (!this.width) return;
     this.cx = clamp(this.cx + dx/this.width,0,1);
     this.cy = clamp(this.cy + dy/this.height,0,1);
     this.rememberCenter();
-    this.layout();
+    this.updatePosition();
   }
 
   bindPointer() {
     const {port} = this;
     let drag, moved = false;
     let lensRaf = 0, pendingLensX = 0, pendingLensY = 0;
+    let panRaf = 0, pendingPanDx = 0, pendingPanDy = 0;
     let hoverRect = null;
     port.addEventListener("pointerenter", () => {
       if (this.magnify) hoverRect = port.getBoundingClientRect();
@@ -388,7 +405,17 @@ class InspectionView {
         if (drag.split && this.slider) {
           this.slider.setPosition(100*(x-this.slider.start)/this.slider.span);
         } else if (!this.magnify && (moved || Math.hypot(dx,dy)>3)) {
-          this.pan(dx,dy);
+          pendingPanDx += dx;
+          pendingPanDy += dy;
+          if (!panRaf) {
+            panRaf = requestAnimationFrame(() => {
+              panRaf = 0;
+              const pdx = pendingPanDx, pdy = pendingPanDy;
+              pendingPanDx = 0;
+              pendingPanDy = 0;
+              if (pdx || pdy) this.pan(pdx, pdy);
+            });
+          }
           drag.x = event.clientX;
           drag.y = event.clientY;
           moved = true;
@@ -412,7 +439,17 @@ class InspectionView {
         }
       }
     };
-    port.onpointerup = port.onpointercancel = () => { drag = null; };
+    port.onpointerup = port.onpointercancel = () => {
+      if (panRaf) {
+        cancelAnimationFrame(panRaf);
+        panRaf = 0;
+        const pdx = pendingPanDx, pdy = pendingPanDy;
+        pendingPanDx = 0;
+        pendingPanDy = 0;
+        if (pdx || pdy) this.pan(pdx, pdy);
+      }
+      drag = null;
+    };
     port.onpointerleave = () => {
       this.hoverPoint = null;
       if (lensRaf) { cancelAnimationFrame(lensRaf); lensRaf = 0; }

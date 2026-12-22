@@ -6,8 +6,11 @@ const IMAGE_STORE = "images";
 const CASE_STORE = "case";
 const ACTIVE_TARGET_KEY = "active-target";
 
+let cachedDbPromise = null;
+
 function openDatabase() {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise((resolve, reject) => {
     if (!globalThis.indexedDB) {
       reject(new Error("This browser does not provide local case storage."));
       return;
@@ -30,7 +33,11 @@ function openDatabase() {
         db.close();
         return;
       }
-      db.onversionchange = () => db.close();
+      db.onversionchange = () => {
+        cachedDbPromise = null;
+        db.close();
+      };
+      db.onclose = () => { cachedDbPromise = null; };
       resolve(db);
     };
     request.onblocked = () => {
@@ -38,28 +45,28 @@ function openDatabase() {
       reject(new Error("Close other tabs running this app to open updated local case storage."));
     };
     request.onerror = () => reject(request.error || new Error("Could not open local case storage."));
+  }).catch((error) => {
+    cachedDbPromise = null;
+    throw error;
   });
+  return cachedDbPromise;
 }
 
 async function withStores(names, mode, operation) {
   const db = await openDatabase();
-  try {
-    return await new Promise((resolve, reject) => {
-      const transaction = db.transaction(names, mode);
-      let request;
-      let failure;
-      transaction.oncomplete = () => resolve(request?.result);
-      transaction.onabort = () => reject(failure || transaction.error || new Error("Local case storage was cancelled."));
-      try {
-        request = operation(transaction);
-      } catch (error) {
-        failure = error;
-        transaction.abort();
-      }
-    });
-  } finally {
-    db.close();
-  }
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(names, mode);
+    let request;
+    let failure;
+    transaction.oncomplete = () => resolve(request?.result);
+    transaction.onabort = () => reject(failure || transaction.error || new Error("Local case storage was cancelled."));
+    try {
+      request = operation(transaction);
+    } catch (error) {
+      failure = error;
+      transaction.abort();
+    }
+  });
 }
 
 export function saveLocalImages(items) {
@@ -99,10 +106,12 @@ export async function listLocalImages() {
   // Each refresh reads and hashes a whole image. Keep older cases from starting all the inspection workers at once.
   for (const record of records) {
     if (record.role !== "suspect" && !targetIds.has(record.targetId)) continue;
-    const file = new File([record.file], record.name, {
-      type: record.file.type,
-      lastModified: record.lastModified ?? 0,
-    });
+    const file = record.file instanceof File && record.file.name === record.name && record.file.lastModified === (record.lastModified ?? 0)
+      ? record.file
+      : new File([record.file], record.name, {
+        type: record.file.type,
+        lastModified: record.lastModified ?? 0,
+      });
     let inspection = record.inspection;
     if (inspectionNeedsRefresh(inspection)) {
       try {
