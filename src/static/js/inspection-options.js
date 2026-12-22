@@ -1,17 +1,74 @@
 // Measurements use decoded target coordinates, never display pixels.
-let source, holding;
+let source, holding, sharedRegion = null;
+const registeredViews = new Set();
+const regionListeners = new Set();
+
+export function getSharedRegion() {
+  return sharedRegion ? { ...sharedRegion } : null;
+}
+
+export function onSharedRegionChange(listener) {
+  regionListeners.add(listener);
+  return () => regionListeners.delete(listener);
+}
+
+function notifyRegionListeners() {
+  const snapshot = getSharedRegion();
+  for (const listener of regionListeners) {
+    try { listener(snapshot); } catch { /* Listener errors must not break sampling. */ }
+  }
+}
+
 export function resetInspectionOptions() {
   releaseOriginal();
   source = null;
+  sharedRegion = null;
+  for (const view of registeredViews) {
+    if (!view.root.isConnected) {
+      registeredViews.delete(view);
+      continue;
+    }
+    view.boxEl && (view.boxEl.hidden = true);
+    view.stats && (view.stats.hidden = true);
+  }
+  notifyRegionListeners();
 }
+
 export function setInspectionSource(image, pixels) { source = { image, pixels }; }
 
-export function regionStats({ data, width }, box) {
+function syncSharedRegionToView(view) {
+  if (!view.boxEl || !view.stats) return;
+  if (!sharedRegion || !source || !view.aligned) {
+    view.boxEl.hidden = true;
+    view.stats.hidden = true;
+    return;
+  }
+  place(view.boxEl, sharedRegion);
+  displayStats(view, sharedRegion);
+}
+
+export function setSharedRegion(box) {
+  sharedRegion = box ? { ...box } : null;
+  for (const view of registeredViews) {
+    if (!view.root.isConnected) {
+      registeredViews.delete(view);
+      continue;
+    }
+    syncSharedRegionToView(view);
+  }
+  notifyRegionListeners();
+}
+
+export function regionStats({ data, width, height }, box) {
   const bins = Array.from({ length: 3 }, () => new Uint32Array(256));
+  const x0 = Math.max(0, box.x);
+  const y0 = Math.max(0, box.y);
+  const x1 = Math.min(width, box.x + box.width);
+  const y1 = height != null ? Math.min(height, box.y + box.height) : box.y + box.height;
   let count = 0;
-  for (let y = box.y; y < box.y + box.height; y++) {
-    let i = 4 * (y * width + box.x);
-    for (let x = 0; x < box.width; x++, i += 4) {
+  for (let y = y0; y < y1; y++) {
+    let i = 4 * (y * width + x0);
+    for (let x = x0; x < x1; x++, i += 4) {
       if (!data[i + 3]) continue;
       count++;
       bins[0][data[i]]++;
@@ -107,10 +164,15 @@ export function bindOptions(view) {
   stats.innerHTML = '<button type="button" aria-label="Close region statistics">×</button><strong></strong><pre></pre><canvas width="256" height="60" aria-label="RGB histograms"></canvas><small>Excludes fully transparent pixels</small>';
   stats.hidden = true;
   port.before(stats);
-  const boxEl = document.createElement("div");
+  const boxEl = view.boxEl = document.createElement("div");
   boxEl.className = "sample-box";
   boxEl.hidden = true;
   frame.append(boxEl);
+  for (const existing of registeredViews) {
+    if (!existing.root.isConnected) registeredViews.delete(existing);
+  }
+  registeredViews.add(view);
+  syncSharedRegionToView(view);
   const indicator = document.createElement("span");
   indicator.className = "original-label";
   indicator.textContent = "Original";
@@ -128,11 +190,12 @@ export function bindOptions(view) {
   }
   view.clearSample = () => {
     cancel();
-    boxEl.hidden = stats.hidden = true;
+    setSharedRegion(null);
   };
   stats.querySelector("button").onclick = hint.onclick = view.clearSample;
   view.resetOptions = () => {
-    view.clearSample();
+    cancel();
+    boxEl.hidden = stats.hidden = true;
     view.original?.remove();
     view.original = null;
     if (menu.matches(":popover-open")) menu.hidePopover();
@@ -141,7 +204,7 @@ export function bindOptions(view) {
     releaseOriginal();
     menu.hidePopover();
     if (view.magnify) tools.querySelector('[data-view="lens"]').click();
-    view.clearSample();
+    cancel();
     hint.textContent = "Drag a rectangle · Cancel ×";
     hint.hidden = false;
     view.loupe.hidden = true;
@@ -178,7 +241,7 @@ export function bindOptions(view) {
       width:Math.abs(end.x-start.x)+1, height:Math.abs(end.y-start.y)+1 };
     place(boxEl,box);
     if (e.type !== "pointerup") return;
-    displayStats(view,box);
+    setSharedRegion(box);
     cancel();
   }
   for (const name of ["pointerdown","pointermove","pointerup","pointercancel"]) port.addEventListener(name,sample,true);

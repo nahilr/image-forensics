@@ -115,7 +115,7 @@ class InspectionView {
             <svg aria-hidden="true" viewBox="0 0 12 12"><path d="m2 4 4 4 4-4"/></svg>
           </button>
           <div popover="auto" class="lens-levels" role="group" aria-label="Lens magnification">
-            ${[2,4,8,16].map(level => `<button type="button" data-level="${level}" aria-pressed="${level === 4}">${level}×</button>`).join("")}
+            ${[2,4,8,16,32,64].map(level => `<button type="button" data-level="${level}" aria-pressed="${level === 4}">${level}×</button>`).join("")}
           </div>
         </div>
       </div>
@@ -216,7 +216,7 @@ class InspectionView {
         event.preventDefault();
         const direction = Math.sign(-event.deltaY);
         if (this.scrollMagnifier) this.scrollMagnifier(direction);
-        else setLevel(levels.children[clamp(Math.log2(this.lensLevel)-1+direction,0,3)]);
+        else setLevel(levels.children[clamp(Math.log2(this.lensLevel)-1+direction,0,levels.children.length-1)]);
         return;
       }
       if (!event.altKey) return;
@@ -378,6 +378,16 @@ class InspectionView {
     this.cy = clamp(this.cy + dy/this.height,0,1);
     this.rememberCenter();
     this.updatePosition();
+    if (!this.aligned && !this.key) return;
+    for (const root of document.querySelectorAll(".inspection-view")) {
+      const sibling = byRoot.get(root);
+      if (!sibling || sibling === this || !root.clientWidth) continue;
+      if ((this.aligned && sibling.aligned) || (this.key && sibling.key === this.key)) {
+        sibling.cx = this.cx;
+        sibling.cy = this.cy;
+        sibling.updatePosition();
+      }
+    }
   }
 
   bindPointer() {
