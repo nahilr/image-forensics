@@ -168,7 +168,7 @@ function renderToolMetrics(key, metrics = {}) {
     }
     if (metrics.entropy_bits) {
       rows.push(["Luminance entropy", Number.isFinite(metrics.entropy_bits.luminance) ? `${metrics.entropy_bits.luminance.toFixed(3)} bits` : null]);
-      for (const [label, prop] of [["Red entropy", "r"], ["Green entropy", "g"], ["Blue entropy", "b"]]) {
+      for (const [label, prop] of [["Red entropy", "red"], ["Green entropy", "green"], ["Blue entropy", "blue"]]) {
         if (Number.isFinite(metrics.entropy_bits[prop])) rows.push([label, `${metrics.entropy_bits[prop].toFixed(3)} bits`]);
       }
     }

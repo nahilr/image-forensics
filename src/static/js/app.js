@@ -22,6 +22,7 @@ import { displayImageBytes, inspectLocalFile } from "./local-inspector.js";
 import { metadataGroups } from "./metadata-sources.js";
 import { renderAboutTool } from "./tool-about.js";
 import { createPortableReportControl } from "./portable-report.js";
+import { renderAnalysisDetails, renderLsbGauge, renderPcaDetails } from "./analysis-details.js";
 import { clearContentCredentials, ensureContentCredentials, showContentCredentials } from "./c2pa-view.js";
 import { openStreetMapUrls } from "./gps-preview.js";
 import { fetchRemoteImage } from "./remote-image.js";
@@ -1581,22 +1582,30 @@ function syncPcaCardUi(imageId) {
     head.append(badge, titleMeta);
     metrics.append(head);
 
-    const rows = document.createElement("dl");
-    rows.className = "result-metrics";
-    cached.metrics.variance_pct.forEach((variance, index) => {
-      const row = document.createElement("div");
-      row.className = "result-metric";
-      const dt = document.createElement("dt");
-      dt.className = "result-metric-label";
-      dt.textContent = `PC${index + 1} variance`;
-      const dd = document.createElement("dd");
-      dd.className = "result-metric-value";
-      dd.textContent = `${variance}% (λ ${cached.metrics.eigenvalues[index]})`;
-      row.append(dt, dd);
-      rows.append(row);
-    });
+    const pcaDetails = renderPcaDetails(cached.metrics);
+    if (pcaDetails) {
+      metrics.append(pcaDetails);
+    } else {
+      const rows = document.createElement("dl");
+      rows.className = "result-metrics";
+      cached.metrics.variance_pct.forEach((variance, index) => {
+        const row = document.createElement("div");
+        row.className = "result-metric";
+        const dt = document.createElement("dt");
+        dt.className = "result-metric-label";
+        dt.textContent = `PC${index + 1} variance`;
+        const dd = document.createElement("dd");
+        dd.className = "result-metric-value";
+        dd.textContent = `${variance}% (λ ${cached.metrics.eigenvalues[index]})`;
+        row.append(dt, dd);
+        rows.append(row);
+      });
+      metrics.append(rows);
+    }
     const anomaly = cached.metrics.anomaly;
     if (anomaly) {
+      const anomalyRows = document.createElement("dl");
+      anomalyRows.className = "result-metrics";
       const row = document.createElement("div");
       row.className = "result-metric";
       const dt = document.createElement("dt");
@@ -1606,9 +1615,9 @@ function syncPcaCardUi(imageId) {
       dd.className = "result-metric-value";
       dd.textContent = `${anomaly.flagged} / ${anomaly.measured} blocks`;
       row.append(dt, dd);
-      rows.append(row);
+      anomalyRows.append(row);
+      metrics.append(anomalyRows);
     }
-    metrics.append(rows);
     if (anomaly?.regions.length) {
       const details = document.createElement("details");
       details.open = true;
@@ -4290,10 +4299,12 @@ const statisticalDockConfigs = {
     description: "Maps DCT coefficient energy and checks stored AC coefficients for periodicity.",
     metrics: (m) => ({
       dct: m.dct ? {
+        available: m.dct.available,
         blocks_analyzed: m.dct.blocks_analyzed,
         leading_period: m.dct.leading_period ?? m.dct.detected_period,
         periodicity_ratio: m.dct.periodicity_ratio,
         populated_bands: m.dct.periodicity_bands_eligible,
+        periodicity_scores: m.dct.periodicity_scores,
         palette: m.dct.palette,
       } : undefined,
     }),
@@ -4318,6 +4329,11 @@ const statisticalDockConfigs = {
       analyzed_width: m.analyzed_width,
       analyzed_height: m.analyzed_height,
       entropy_bits: m.entropy_bits,
+      channel_means: m.channel_means,
+      channel_stddev: m.channel_stddev,
+      channel_correlations: m.channel_correlations,
+      luminance_p95: m.luminance_p95,
+      includes_transparent_pixels: m.includes_transparent_pixels,
       mean_neighbor_difference: m.mean_neighbor_difference,
       fft: m.fft,
     }),
@@ -4357,7 +4373,7 @@ function scopeToolEntryForTab(tool, key, entry, activeTab) {
 
   if (tool === "keypoint" && key === "keypoint" && activeTab) {
     const isRegions = activeTab.id === "Feature matching";
-    const scopedMetrics = isRegions ? (entry.metrics?.regions || {}) : entry.metrics;
+    const scopedMetrics = isRegions ? { regions: entry.metrics?.regions } : entry.metrics;
     const obsId = isRegions ? "repeated_features" : "repeated_regions";
     return {
       ...entry,
@@ -4621,7 +4637,8 @@ function renderDeepDiveModules(analyses, onlyTool) {
       ).join("");
       const reason = document.createElement("p");
       reason.textContent = lsb.reason ?? "Blue-channel LSB statistics are unavailable for this image.";
-      card.append(heading, lsb.available ? metrics : reason);
+      const gauge = lsb.available ? renderLsbGauge(lsb) : null;
+      card.append(heading, ...(gauge ? [gauge] : []), lsb.available ? metrics : reason);
       mount.append(card);
     }
   }
@@ -5024,7 +5041,8 @@ function renderResultSummary(entry, options = {}) {
   const unavailable = files.length - available;
   const flags = entry.observations?.length || 0;
   const observations = entry.observations || [];
-  const rows = collectMetricRows(entry.metrics || {});
+  const richBlocks = renderAnalysisDetails(entry, options);
+  const rows = richBlocks.length ? [] : collectMetricRows(entry.metrics || {});
   const status = statusLabels[entry.status] || entry.status || "Complete";
   const statusClass = entry.status === "complete" ? "badge-clean"
     : entry.status === "unavailable" ? "badge-neutral" : "badge-warning";
@@ -5060,6 +5078,10 @@ function renderResultSummary(entry, options = {}) {
     ${!options.switcherId && categories.length > 1 ? `<div class="result-output-links">${categories.map((category) => `
       <button type="button" class="result-output-link" data-output-category="${escapeHtml(category)}">${escapeHtml(category)}</button>`).join("")}</div>` : ""}
   `;
+  const detailsMount = summary.querySelector(".analysis-details-mount");
+  if (detailsMount && richBlocks.length) detailsMount.replaceChildren(...richBlocks);
+  else detailsMount?.remove();
+
   const gridRegions = entry.metrics?.bag?.regions;
   if (options.tool === "jpeg-compression" && gridRegions?.length) {
     const details = document.createElement("details");

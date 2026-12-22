@@ -92,7 +92,7 @@ test("portable report renders rich metadata, structure, metrics, steganography, 
       metrics: {
         analyzed_width: 1200,
         analyzed_height: 800,
-        entropy_bits: { luminance: 7.123, r: 7.1, g: 7.0, b: 6.9 },
+        entropy_bits: { luminance: 7.123, red: 7.1, green: 7.0, blue: 6.9 },
         mean_neighbor_difference: 4.567,
         fft: { peak_count: 12, jpeg_grid_strength_horizontal: 2.34, jpeg_grid_strength_vertical: 1.98 },
         pca: { variance_pct: [88.5, 9.2, 2.3] },
@@ -171,6 +171,7 @@ test("portable report renders rich metadata, structure, metrics, steganography, 
   // Structured tool metrics & PCA bars
   assert.match(html, /pca-bars/);
   assert.match(html, /88\.50%/);
+  assert.match(html, /7\.100 bits/);
   assert.match(html, /Q90/);
   assert.match(html, /3\.210/);
 
