@@ -1,6 +1,7 @@
 import exifr from "exifr";
 import { createMD5, createSHA1, createSHA256 } from "hash-wasm";
 import { photoshopPresets } from "./photoshop-presets.js";
+import { computePerceptualHashesFromBitmap } from "./perceptual-hash.js";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_IMAGE_PIXELS = 40_000_000;
@@ -926,15 +927,30 @@ export async function inspectFile(file, onProgress = () => {}) {
     : bytes;
 
   const decoded = format === "TIFF"
-    ? import("./tiff-preview.js").then(({ decodeTiffPreview }) => decodeTiffPreview(bytes.buffer, MAX_IMAGE_PIXELS))
+    ? import("./tiff-preview.js").then(async ({ decodeTiffPreview }) => {
+      const preview = await decodeTiffPreview(bytes.buffer, MAX_IMAGE_PIXELS);
+      let perceptual = { ahash: null, dhash: null, phash: null };
+      if (preview.previewBlob && typeof createImageBitmap === "function") {
+        try {
+          const bitmap = await createImageBitmap(preview.previewBlob);
+          try { perceptual = computePerceptualHashesFromBitmap(bitmap); } finally { bitmap.close(); }
+        } catch { /* Perceptual hashes remain unavailable if bitmap readback fails. */ }
+      }
+      return { ...preview, perceptual };
+    })
     : createImageBitmap(file.slice(0, file.size, MIME_TYPES[format])).then((bitmap) => {
-      const dims = { width: bitmap.width, height: bitmap.height };
-      bitmap.close();
-      return dims;
+      try {
+        const dims = { width: bitmap.width, height: bitmap.height };
+        let perceptual = { ahash: null, dhash: null, phash: null };
+        try { perceptual = computePerceptualHashesFromBitmap(bitmap); } catch { /* Optional in non-canvas environments. */ }
+        return { ...dims, perceptual };
+      } finally {
+        bitmap.close();
+      }
     }).catch(() => {
       throw new Error(`This browser could not decode the selected ${format} image. The format may be unsupported or the file may be damaged.`);
     });
-  const [{ width, height, previewBlob }, { tags, thumbnailBlob }] = await Promise.all([
+  const [{ width, height, previewBlob, perceptual }, { tags, thumbnailBlob }] = await Promise.all([
     decoded,
     readMetadata(metadataBytes, format, format === "WEBP" ? structure : null),
   ]);
@@ -948,6 +964,7 @@ export async function inspectFile(file, onProgress = () => {}) {
     size_bytes: file.size,
     ...tags,
     hashes,
+    perceptual_hashes: perceptual,
     container_layout: structure ? {
       chunks: structure.chunks, count: structure.chunk_count,
       image: structure.image_bytes, metadata: structure.metadata_bytes,

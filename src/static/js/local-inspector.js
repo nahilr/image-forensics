@@ -1,4 +1,4 @@
-export const INSPECTION_VERSION = 4;
+export const INSPECTION_VERSION = 5;
 
 // Pixel tools can use a locally decoded preview while byte-level tools keep the original file.
 export function displayImageBytes({ file, inspection }) {
