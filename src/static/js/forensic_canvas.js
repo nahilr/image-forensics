@@ -1230,7 +1230,7 @@ export async function alignThumbnailProof(thumbnail, primary, beforeOrientation 
           aspectDistance,
           thumbnail: thumb,
           primary: mainEntry.main,
-          metrics: { ...metrics, rotation_degrees: angle, mirrored, thumbnail_aspect_ratio: width / height, primary_aspect_ratio: aspect },
+          metrics: { ...metrics, thumbnail_width: width, thumbnail_height: height, primary_width: primary.width, primary_height: primary.height, rotation_degrees: angle, mirrored, thumbnail_aspect_ratio: width / height, primary_aspect_ratio: aspect },
         };
       }
     }

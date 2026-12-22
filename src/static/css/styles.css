@@ -3310,3 +3310,53 @@ dialog::backdrop {
 }
 .original-label { display: none; position: absolute; top: 8px; left: 8px; z-index: 3; pointer-events: none; font-size: 11px; padding: 3px 7px; border-radius: 4px; background: #111c; color: white; }
 .show-original .original-label { display: block; }
+
+.jpeg-overview, .jpeg-facts, .jpeg-tables { display: grid; gap: 10px; }
+.jpeg-facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); }
+.jpeg-facts > div { border-left: 2px solid var(--border-subtle); padding-left: 10px; }
+.jpeg-facts strong, .jpeg-overview summary { display: block; color: var(--text-primary); font-size: 14px; }
+.jpeg-overview summary { display: list-item; cursor: pointer; }
+.jpeg-overview input { width: 100%; margin: 10px 0; padding: 6px; border: 1px solid var(--border-subtle); border-radius: 5px; }
+.jpeg-markers { max-height: 19rem; overflow: auto; }
+.jpeg-markers > div { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); }
+.jpeg-markers code { color: var(--text-primary); }
+.jpeg-tables { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.jpeg-tables:empty { display: none; }
+.jpeg-tables > div { min-width: 0; overflow: auto; }
+.jpeg-dqt-matrix span { text-align: center; padding: 5px 0; border-radius: 3px; }
+.jpeg-dqt-matrix { grid-template-columns: repeat(8, minmax(max-content, 1fr)); }
+
+.inspection-summary { display: grid; gap: 12px; min-width: 0; }
+.inspection-summary h4 { padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.inspection-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 12px; }
+.inspection-facts > div { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.inspection-facts strong { display: block; margin-top: 4px; color: var(--text-primary); font: 500 13px/1.5 var(--font-mono); }
+.byte-bar, .byte-key, .string-bars { display: flex; }
+.byte-bar { height: 9px; border-radius: 4px; overflow: hidden; }
+.byte-key { flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--text-secondary); }
+.byte-key span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--segment); }
+.byte-bar span { background: var(--segment); }
+:is(.byte-bar,.byte-key) span:nth-child(1) { --segment: #45cfbe; }
+:is(.byte-bar,.byte-key) span:nth-child(2) { --segment: #82abf8; }
+:is(.byte-bar,.byte-key) span:nth-child(3) { --segment: #ab94ec; }
+:is(.byte-bar,.byte-key) span:nth-child(4) { --segment: #fbbf24; }
+#thumbnail-facts:empty, #icc-facts:empty, #string-chart:empty { display: none; }
+#icc-facts:not(:empty) { padding: 12px; display: grid; gap: 8px; }
+.channel-change { display: grid; align-items: center; gap: 8px; grid-template-columns: 1em 1fr 7ch; font-size: 12px; }
+.channel-change meter { width: 100%; }
+.string-bars { height: 54px; gap: 2px; margin-bottom: 6px; }
+.string-bars button { display: flex; flex: 1; align-items: end; background: var(--bg-input); min-width: 0; padding: 0; }
+.string-bars span { width: 100%; background: #45cfbe; }
+.string-bars button:is(:focus-visible,:hover) span { background: #fbbf24; }
+#steg-entropy { cursor: crosshair; touch-action: none; }
+#steg-selection { display: block; font-variant-numeric: tabular-nums; }
+.date-track { gap: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.date-track > div { position: relative; padding: 10px 8px 0 0; }
+.date-track > div:first-child { border-top: 1px solid var(--border-subtle); }
+.date-track > div::before { content: ""; position: absolute; top: -4px; left: 0; width: 8px; height: 8px; border-radius: 50%; background: #45cfbe; }
+.date-track > div:last-child::before { top: -3px; background: #82abf8; }
+
+#shared-tags > section { border-top: 1px solid var(--border-subtle); padding-top: 10px; }
+.tag-comparison-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; font-weight: 600; }
+.tag-comparison-heading span { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 400; color: var(--text-secondary); }
+.tag-difference::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: #c6a368; }

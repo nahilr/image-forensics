@@ -11,6 +11,7 @@ const sections = {
 };
 const actions = Object.keys(sections);
 let item, worker, page = 0, manualHexNavigation = false;
+let clearEntropySelection;
 const links = ["save","save-image","image"];
 
 function clearOutput() {
@@ -103,12 +104,59 @@ function renderScan({structure,stats,planes,alpha,carrier,carrierReason,sha256})
   const canvas = el("entropy");
   canvas.width = Math.max(1,entropy.length * 3);
   const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#213143";
-  ctx.fillRect(0,0,canvas.width,96);
-  ctx.fillStyle = "#45cfbe";
-  entropy.forEach((value,i) => ctx.fillRect(i*3,96,3,-12*value));
+  function drawBlocks(lo = -1, hi = -1) {
+    ctx.fillStyle = "#213143";
+    ctx.fillRect(0, 0, canvas.width, 96);
+    entropy.forEach((value, i) => {
+      ctx.fillStyle = i >= lo && i <= hi ? "#fbbf24" : "#45cfbe";
+      ctx.fillRect(i * 3, 96, 3, -12 * value);
+    });
+  }
+  drawBlocks();
   el("blocks").textContent = entropy.length + " consecutive blocks of up to " + blockSize +
     " bytes, left to right. Compressed images often have high entropy.";
+  const manual = new Option("Custom byte range", "custom");
+  manual.disabled = true;
+  const output = el("selection");
+  output.textContent = "Select a block or drag across blocks to inspect the corresponding bytes.";
+  const blockAt = event => Math.max(0, Math.min(entropy.length - 1,
+    Math.floor(event.offsetX / canvas.clientWidth * entropy.length)));
+  let anchor = null;
+  function select(first, last, commit) {
+    const lo = Math.min(first, last), hi = Math.max(first, last);
+    const start = lo * blockSize, end = Math.min(size, (hi + 1) * blockSize);
+    const values = entropy.slice(lo, hi + 1);
+    output.textContent = "Bytes " + start + "–" + (end - 1) + " · " + Math.min(...values).toFixed(3) +
+      (hi > lo ? "–" + Math.max(...values).toFixed(3) : "") + " bits/byte";
+    if (anchor == null && !commit) return;
+    drawBlocks(lo, hi);
+    if (!commit) return;
+    manualHexNavigation = true;
+    manual.selected = true;
+    el("offset").value = start;
+    el("length").value = end - start;
+    void showPage(start);
+  }
+  canvas.onpointerdown = event => {
+    canvas.setPointerCapture(event.pointerId);
+    anchor = blockAt(event);
+    select(anchor, anchor, false);
+  };
+  const prompt = output.textContent;
+  let selectedText = prompt;
+  clearEntropySelection = () => {
+    anchor = null;
+    drawBlocks();
+    selectedText = output.textContent = prompt;
+  };
+  canvas.onpointermove = event => select(anchor ?? blockAt(event), blockAt(event), false);
+  canvas.onpointerleave = () => { if (anchor === null) output.textContent = selectedText; };
+  canvas.onpointercancel = clearEntropySelection;
+  canvas.onpointerup = event => {
+    if (anchor !== null) select(anchor, blockAt(event), true);
+    selectedText = output.textContent;
+    anchor = null;
+  };
   const ranges = [new Option("Start of original", "0")];
   const list = el("range-list");
   list.replaceChildren();
@@ -133,9 +181,17 @@ function renderScan({structure,stats,planes,alpha,carrier,carrierReason,sha256})
   if (trailing) add("Trailing data",end,trailing);
   for (const chunk of ancillary) add("PNG " + chunk.type,chunk.offset,chunk.length);
   for (const hit of signatures) add(hit.type + " signature",hit.offset);
+  const filter = el("filter");
+  filter.value = "";
+  filter.hidden = ranges.length === 1;
+  filter.oninput = () => {
+    const query = filter.value.trim().toLowerCase();
+    for (const row of list.rows) row.hidden = !row.cells[0].textContent.toLowerCase().includes(query);
+  };
   el("ranges").hidden = ranges.length === 1;
   el("no-ranges").hidden = ranges.length > 1;
-  el("jump").replaceChildren(...ranges);
+  el("jump").replaceChildren(...ranges, manual);
+  manual.selected = manualHexNavigation;
   if (!manualHexNavigation) jump();
   el("planes").hidden = !planes;
   el("carrier").hidden = !carrier;
@@ -143,6 +199,7 @@ function renderScan({structure,stats,planes,alpha,carrier,carrierReason,sha256})
 }
 
 function jump() {
+  clearEntropySelection?.();
   const option = el("jump").selectedOptions[0];
   const offset = Number(option.value);
   el("offset").value = offset;
@@ -150,11 +207,13 @@ function jump() {
   void showPage(offset);
 }
 
-export function inspectStegOffset(offset) {
+export function inspectStegOffset(offset, length = 256) {
   if (!item || offset >= item.file.size) return;
   manualHexNavigation = true;
+  el("jump").value = "custom";
   el("offset").value = offset;
-  el("length").value = Math.min(256, item.file.size - offset);
+  el("length").value = Math.min(length, item.file.size - offset);
+  clearEntropySelection?.();
   openSection("hex");
   void showPage(offset);
 }
@@ -194,6 +253,7 @@ export function ensureStegScan() {
 export function selectStegTarget(target) {
   stop("");
   clearOutput();
+  clearEntropySelection = null;
   item = target;
   page = 0;
   manualHexNavigation = false;
@@ -214,7 +274,14 @@ export function selectStegTarget(target) {
 export function initSteg(refresh) {
   el("bit").replaceChildren(...Array.from({length:8},(_,i)=>new Option(String(i),i)));
   el("jump").onchange = () => { manualHexNavigation = true; jump(); };
-  el("offset").oninput = () => { manualHexNavigation = true; void showPage(el("offset").valueAsNumber); };
+  for (const field of ["offset", "length"]) {
+    el(field).oninput = () => {
+      manualHexNavigation = true;
+      el("jump").value = "custom";
+      clearEntropySelection?.();
+      if (field === "offset") void showPage(el("offset").valueAsNumber);
+    };
+  }
   el("prev").onclick = () => { manualHexNavigation = true; void showPage(Math.max(0,page-256)); };
   el("next").onclick = () => { manualHexNavigation = true; void showPage(page+256); };
   el("cancel").onclick = () => stop("Cancelled.");

@@ -1,3 +1,5 @@
+import { summary, compareTags, thumbnailFacts, chunkExplorer, profileFacts, stringChart } from "./inspection-details.js";
+import { jpegOverview } from "./jpeg-details.js";
 import { imageDownloadName } from "./download-name.js";
 import { holdOriginal, releaseOriginal, setInspectionSource } from "./inspection-options.js";
 import { initWorkbenchControls, rememberTab, lastTab, refreshSettings, addCopyButton } from "./workbench-controls.js";
@@ -196,11 +198,12 @@ function initSubtabs(workspace, onSelect) {
         panel.removeAttribute("tabindex");
       }
     }
+    if (targetTab.id === "meta-tab-jpeg") showPendingChunks();
     if (targetTab.id === "meta-tab-pixels") ensureIccInspection();
     if (targetTab.id === "meta-tab-c2pa") void ensureContentCredentials().finally(updateCaseControls);
     if (targetTab.id === "meta-tab-structure") drawThumbnailOverlay();
     const about = document.getElementById(workspace + "-about-text");
-    if (about) renderAboutTool(about, targetTab.id);
+    if (about) renderAboutTool(about, targetTab.dataset.about || targetTab.id);
     if (notify) onSelect?.(targetTab);
     if (focusTab) {
       targetTab.focus();
@@ -1686,6 +1689,7 @@ function applyLoadedImage(item) {
 }
 
 function resetPixelInspections() {
+  document.getElementById("icc-facts").replaceChildren();
   iccInspection?.cancel?.();
   iccInspection = null;
   for (const mode of ["hidden","color"]) {
@@ -1777,9 +1781,8 @@ async function inspectPixelDetails(mode) {
       canvas.width = result.width; canvas.height = result.height;
       canvas.getContext("2d").putImageData(new ImageData(result.data, result.width, result.height), 0, 0);
       canvas.setAttribute("aria-label", "Left: unconverted RGB. Center: embedded profile converted to sRGB. Right: eight times the color difference.");
-      const info = result.profileInfo;
-      const profileSummary = info ? ` Profile: ${info.description || "Embedded"} (${info.colorSpace}→${info.pcs}, v${info.version}, ${info.intent}${info.creator ? `, ${info.creator}` : ""}).` : "";
-      status.textContent = `Left: unconverted RGB. Center: embedded ICC profile converted to sRGB. Right: difference amplified 8×. ${result.changed.toLocaleString()} visible preview pixels differ.${profileSummary} Browser decoding and transparency can change sampled RGB; this does not reproduce any particular application's color settings.`;
+      profileFacts(result);
+      status.textContent = "Left to right · Unconverted RGB, converted sRGB, difference amplified 8×. Browser decoding and transparency can affect sampled RGB.";
     }
     canvas.hidden = false;
     frame?.classList.remove("hidden");
@@ -3809,6 +3812,7 @@ function renderDeepDiveModules(analyses, onlyTool) {
 
     const { tabs, activeTab } = findActiveOutputTab(key, groups);
     if (tool === "metadata") {
+      thumbnailFacts(entry?.metrics?.thumbnail);
       const status = document.getElementById("metadata-thumbnail-status");
       status.classList.toggle("hidden", files.length > 0 || Boolean(activeTab?.pending));
       status.textContent = state.currentImage?.inspection?.thumbnailBlob
@@ -4475,63 +4479,56 @@ function renderQuickMetadata(meta) {
   const container = document.getElementById("quick-metadata-tbody");
   if (!container) return;
 
-  container.innerHTML = "";
   const rows = [
-    ["Capture Device / Camera", escapeHtml(meta.camera || "Not recorded in Exif")],
-    ["Editing Software Tag", escapeHtml(meta.software || "None declared")],
-    ["Date / Time Original", escapeHtml(meta.date_original || "Absent")],
-    ["Date / Time Modified", escapeHtml(meta.date_modified || "Absent")],
-    ["GPS Coordinates", meta.has_gps ? `<span class="text-zinc-100 font-mono">${escapeHtml(meta.gps.formatted)}</span>` : "No GPS geotags"],
-    ["Image Dimensions", meta.dimensions ? `${meta.dimensions.width} × ${meta.dimensions.height} px` : "-"],
-    ["File Size", meta.size_bytes ? `${(meta.size_bytes / 1024).toFixed(1)} KiB` : "-"],
+    ["Camera", meta.camera || "Not recorded in Exif"],
+    ["Software tag", meta.software || "None declared"],
+    ["GPS Coordinates", meta.has_gps ? meta.gps.formatted : "No GPS geotags"],
   ];
 
-  // Sprint 1 additions
   if (meta.jpeg_structure) {
     const q = meta.jpeg_structure.estimated_quality;
     const qc = meta.jpeg_structure.estimated_quality_chroma;
     const numTables = meta.jpeg_structure.quantization_tables?.length || 0;
     const qStr = q != null ? `~${q}${qc ? ` (Chroma ~${qc})` : ""} [from ${numTables} DQT tables]` : "No unambiguous standard quality estimate";
-    rows.push(["JPEG Quality (DQT)", `<span class="text-zinc-200 font-mono">${escapeHtml(qStr)}</span>`]);
+    rows.push(["JPEG Quality (DQT)", qStr]);
     const streamParts = [meta.jpeg_structure.coding_mode, meta.jpeg_structure.subsampling ? `Subsampling ${meta.jpeg_structure.subsampling}` : null, meta.jpeg_structure.scan_count ? `${meta.jpeg_structure.scan_count} scan${meta.jpeg_structure.scan_count === 1 ? "" : "s"}` : null].filter(Boolean);
-    if (streamParts.length) rows.push(["JPEG Stream", escapeHtml(streamParts.join(" · "))]);
+    if (streamParts.length) rows.push(["JPEG Stream", streamParts.join(" · ")]);
   }
   if (meta.service_info?.candidates?.length) {
-    rows.push(["Service / Encoder Heuristics", `<span class="text-zinc-200 font-mono">${escapeHtml(meta.service_info.candidates.join("; "))}</span>`]);
+    rows.push(["Service / Encoder Heuristics", meta.service_info.candidates.join("; ")]);
   }
 
   if (meta.trailing_bytes > 0) {
-    const desc = meta.trailing_payload_type ? ` (${escapeHtml(meta.trailing_payload_type)})` : "";
-    rows.push(["Bytes after image terminator", `<span class="text-zinc-100 font-semibold font-mono">${meta.trailing_bytes.toLocaleString()} bytes${desc}</span>`]);
+    const desc = meta.trailing_payload_type ? ` (${meta.trailing_payload_type})` : "";
+    rows.push(["Bytes after image terminator", `${meta.trailing_bytes.toLocaleString()} bytes${desc}`]);
   } else if (meta.image_end_found === true) {
     rows.push(["Bytes after image terminator", "0 bytes"]);
   }
-  if (meta.structure_warning) rows.push(["Container parsing", escapeHtml(meta.structure_warning)]);
-  if (meta.parser_warning) rows.push(["Metadata parsing", escapeHtml(meta.parser_warning)]);
+  if (meta.structure_warning) rows.push(["Container parsing", meta.structure_warning]);
+  if (meta.parser_warning) rows.push(["Metadata parsing", meta.parser_warning]);
 
   if (meta.c2pa_present) {
     const c2 = meta.c2pa_details || {};
-    rows.push(["Content Credentials", `<span class="text-zinc-100 font-mono">C2PA manifest store, unverified (${c2.segments || 1} seg)</span>`]);
+    rows.push(["Content Credentials", `C2PA manifest store, unverified (${c2.segments || 1} seg)`]);
   }
 
   if (meta.ai_provenance && meta.ai_provenance.length > 0) {
     const aiLabels = meta.ai_provenance.map(a => `${a.label} (${a.source})`).join(", ");
-    rows.push(["Generation-related metadata", `<span class="text-zinc-100 font-mono font-semibold">${escapeHtml(aiLabels)}</span>`]);
+    rows.push(["Generation-related metadata", aiLabels]);
   }
 
   if (meta.thumbnail_present) {
-    rows.push(["Embedded Exif thumbnail", `<span class="text-zinc-200 font-mono">Present (${(meta.thumbnail_bytes || 0).toLocaleString()} bytes)</span>`]);
+    rows.push(["Embedded Exif thumbnail", `Present (${(meta.thumbnail_bytes || 0).toLocaleString()} bytes)`]);
   }
 
-  rows.forEach(([k, v]) => {
-    const tr = document.createElement("tr");
-    tr.className = "border-b border-zinc-800/40 text-xs";
-    tr.innerHTML = `
-      <th scope="row" class="py-2.5 px-3 text-left font-medium text-zinc-400">${k}</th>
-      <td class="py-2.5 px-3 text-zinc-200 font-mono">${v}</td>
-    `;
-    container.appendChild(tr);
-  });
+  summary(meta, rows, container);
+}
+
+let pendingChunks = null;
+function showPendingChunks() {
+  if (!pendingChunks) return;
+  chunkExplorer(document.getElementById("jpeg-details-content"), pendingChunks);
+  pendingChunks = null;
 }
 
 function renderJpegDetails(jpeg, meta = null) {
@@ -4539,10 +4536,22 @@ function renderJpegDetails(jpeg, meta = null) {
   const content = document.getElementById("jpeg-details-content");
   if (!section || !content) return;
   const serviceInfo = meta?.service_info;
-  const hasDetails = Boolean(jpeg || serviceInfo?.candidates?.length || serviceInfo?.signals?.length);
+  const hasChunks = Boolean(meta?.container_layout?.chunks);
+  const format = hasChunks ? (meta.format === "WEBP" ? "WebP" : "PNG") : "JPEG";
+  const tab = document.getElementById("meta-tab-jpeg");
+  tab.textContent = format + " structure";
+  tab.dataset.about = hasChunks ? "container-chunks" : tab.id;
+  if (tab.getAttribute("aria-selected") === "true") renderAboutTool("metadata-about-text", tab.dataset.about);
+  document.getElementById("jpeg-details-heading").textContent = hasChunks ? format + " chunks" : "JPEG encoding";
+  const hasDetails = Boolean(hasChunks || jpeg || serviceInfo?.candidates?.length || serviceInfo?.signals?.length);
   section.classList.toggle("hidden", !hasDetails);
   document.getElementById("jpeg-details-empty").classList.toggle("hidden", hasDetails);
   content.replaceChildren();
+  pendingChunks = hasChunks ? meta : null;
+  if (hasChunks) {
+    if (tab.getAttribute("aria-selected") === "true") showPendingChunks();
+    return;
+  }
   if (serviceInfo?.candidates?.length || serviceInfo?.signals?.length) {
     const serviceCard = document.createElement("div");
     serviceCard.className = "jpeg-dqt-card space-y-1";
@@ -4555,22 +4564,17 @@ function renderJpegDetails(jpeg, meta = null) {
   }
   if (!jpeg) return;
 
-  const streamCard = document.createElement("div");
-  streamCard.className = "jpeg-dqt-card";
-  streamCard.textContent = [
-    jpeg.coding_mode ? `Coding: ${jpeg.coding_mode}` : null,
-    jpeg.subsampling ? `Subsampling: ${jpeg.subsampling}` : null,
-    jpeg.scan_count ? `Scans (SOS): ${jpeg.scan_count}` : null,
-    jpeg.dht_count ? `DHT segments: ${jpeg.dht_count}` : null,
-    jpeg.restart_interval != null ? `Restart interval (DRI): ${jpeg.restart_interval}` : null,
-    jpeg.app_segments?.length ? `APP markers: ${jpeg.app_segments.join(", ")}` : null,
-  ].filter(Boolean).join(" · ");
-  if (streamCard.textContent) content.append(streamCard);
-
-  const markersCard = document.createElement("div");
-  markersCard.className = "jpeg-dqt-card";
-  markersCard.textContent = `Markers (${jpeg.marker_count || 0}): ${(jpeg.markers || []).map(m => `FF${m.marker} @ ${m.offset}`).join(" → ") || "None recorded"}${jpeg.marker_count > jpeg.markers?.length ? " (first 4096 shown)" : ""}`;
-  content.append(markersCard);
+  content.prepend(jpegOverview(jpeg));
+  const tables = jpeg.quantization_tables || [];
+  if (tables.length) {
+    const guide = document.createElement("p");
+    guide.textContent = "Quantization · Stronger shading means coarser steps. Frequency increases right and down. Quality is an estimate and varies by encoder.";
+    content.append(guide);
+  }
+  const matrices = document.createElement("div");
+  matrices.className = "jpeg-tables";
+  content.append(matrices);
+  const peak = Math.max(1, ...tables.map(t => Math.max(...t.table)));
 
   if (jpeg.photoshop_compatible_presets?.length) {
     const presetCard = document.createElement("div");
@@ -4587,13 +4591,17 @@ function renderJpegDetails(jpeg, meta = null) {
     head.textContent = `Table ${table.id}: ${table.classification || "unclassified"}${table.quality != null ? ` (quality ~${table.quality})` : ""}`;
     const grid = document.createElement("div");
     grid.className = "jpeg-dqt-matrix";
-    for (const val of table.table) {
+    const ids = jpeg.frame_components?.filter(c => c.table_id === table.id).map(c => c.id);
+    if (ids?.length) head.append(document.createTextNode(" · Component IDs " + ids.join(", ")));
+    for (const [index, val] of table.table.entries()) {
       const cell = document.createElement("span");
       cell.textContent = String(val);
+      cell.title = 'Horizontal ' + index % 8 + ', vertical ' + Math.floor(index / 8) + ' · Step ' + val;
+      cell.style.backgroundColor = 'rgb(45 180 170 / ' + (0.04 + 0.4 * val / peak) + ')';
       grid.append(cell);
     }
     card.append(head, grid);
-    content.append(card);
+    matrices.append(card);
   }
   if (!jpeg.quantization_tables?.length) {
     const empty = document.createElement("p");
@@ -4613,6 +4621,7 @@ function renderJpegDetails(jpeg, meta = null) {
 }
 
 function renderRawMetadataTable(rawTags) {
+  const filterShared = compareTags(rawTags);
   const container = document.getElementById("metadata-sources");
   const count = document.getElementById("exif-tag-count");
   const search = document.getElementById("exif-search-input");
@@ -4663,6 +4672,7 @@ function renderRawMetadataTable(rawTags) {
 
   search.oninput = () => {
     const query = search.value.trim().toLowerCase();
+    filterShared(query);
     let total = 0, visible = 0;
     for (const { section, sections, title, badge } of groups) {
       const sourceMatch = title.includes(query);
@@ -4819,6 +4829,7 @@ function renderStringsRows(tbody, status, previous, next, items, total) {
 }
 
 function renderStringsTab(stringsData) {
+  stringChart(stringsData.distribution, state.currentImage?.file?.size, inspectStegOffset);
   const countEl = document.getElementById("strings-count-badge");
   const tbody = document.getElementById("strings-tbody");
   const status = document.getElementById("strings-page");

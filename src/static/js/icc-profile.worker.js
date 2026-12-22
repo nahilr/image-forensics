@@ -30,7 +30,8 @@ self.onmessage = async ({ data: file }) => {
     const stride = width * 4;
     const stride2 = width * 8;
     const outStride = width * 12;
-    let changed = 0;
+    let changed = 0, visible = 0;
+    const sums = [0, 0, 0];
     for (let y = 0; y < height; y++) {
       const rowPix = y * width * 4;
       const rowSrc = y * width * 3;
@@ -59,9 +60,15 @@ self.onmessage = async ({ data: file }) => {
         output[r + 1] = d1 > 31 ? 255 : d1 << 3;
         output[r + 2] = d2 > 31 ? 255 : d2 << 3;
         output[r + 3] = 255;
-        if (alpha && (a0 !== b0 || a1 !== b1 || a2 !== b2)) changed++;
+        if (alpha) {
+          visible++;
+          sums[0] += d0;
+          sums[1] += d1;
+          sums[2] += d2;
+          if (d0 || d1 || d2) changed++;
+        }
       }
     }
-    self.postMessage({ width: width * 3, height, data: output, changed, profileInfo }, [output.buffer]);
+    self.postMessage({ width: width * 3, height, data: output, changed, visible, sums, profileInfo }, [output.buffer]);
   } catch (error) { self.postMessage({ error: error.message || 'ICC comparison failed.' }); }
 };

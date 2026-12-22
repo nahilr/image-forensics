@@ -194,6 +194,7 @@ function appSegmentLabel(marker, bytes, start, end) {
 
 export function parseJPEGStructure(bytes) {
   const result = {
+    image_bytes: 0, metadata_bytes: 0,
     is_jpeg: matches(bytes, 0, [0xff, 0xd8]),
     quantization_tables: [],
     markers: [],
@@ -232,6 +233,7 @@ export function parseJPEGStructure(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let offset = 2;
   let inScan = false;
+  let scanStart = 0;
   let manifest = null;
   let manifestCount = 0;
   const quantizationTables = new Map();
@@ -254,6 +256,7 @@ export function parseJPEGStructure(bytes) {
       offset += 2;
       continue;
     }
+    if (inScan) result.image_bytes += offset - scanStart;
     recordMarker(marker, offset);
     if (marker === 0xd9) {
       result.eoi_offset = offset;
@@ -280,6 +283,7 @@ export function parseJPEGStructure(bytes) {
       break;
     }
 
+    if (marker === 0xfe || (marker >= 0xe0 && marker <= 0xef)) result.metadata_bytes += length - 2;
     if (marker === 0xfe) {
       // shortcut: comments are capped at 100 entries and 4096 bytes, add paging for full comment export.
       if (result.comments.length < 100) result.comments.push(WINDOWS_1252_DECODER.decode(bytes.subarray(start, Math.min(end, start + 4096))));
@@ -344,6 +348,7 @@ export function parseJPEGStructure(bytes) {
       }
     }
 
+    scanStart = end;
     inScan = marker === 0xda || (inScan && marker === 0xdc); // DNL can interrupt a scan.
     offset = end;
   }
@@ -373,8 +378,19 @@ export function parseJPEGStructure(bytes) {
   return result;
 }
 
+const imageChunks = new Set(["IDAT", "fdAT", "VP8 ", "VP8L", "ALPH", "ANMF"]);
+const metadataChunks = new Set(["iCCP", "eXIf", "tEXt", "iTXt", "zTXt", "caBX", "ICCP", "EXIF", "XMP ", "C2PA"]);
+
+function recordChunk(result, type, offset, length) {
+  result.chunk_count++;
+  if (result.chunks.length < 4096) result.chunks.push({ type, offset, length });
+  if (imageChunks.has(type)) result.image_bytes += length;
+  else if (metadataChunks.has(type)) result.metadata_bytes += length;
+}
+
 export function parseNonJPEGStructure(bytes) {
   const result = {
+    chunks: [], chunk_count: 0, image_bytes: 0, metadata_bytes: 0,
     is_png: matches(bytes, 0, PNG_SIGNATURE),
     frame_dimensions: null,
     c2pa_present: false,
@@ -397,6 +413,7 @@ export function parseNonJPEGStructure(bytes) {
     const next = end + 4;
     if (length > 0x7fffffff || next > bytes.length) break;
 
+    recordChunk(result, type, offset, length);
     if (offset === 8) {
       if (type !== "IHDR" || length !== 13) break;
       const width = view.getUint32(start);
@@ -481,6 +498,7 @@ export function extractStrings(bytes) {
   const flagged = [];
   const normal = [];
   const initialPage = [];
+  const distribution = Array(48).fill(0);
   let total = 0;
   let flaggedCount = 0;
   const len = bytes.length;
@@ -502,6 +520,7 @@ export function extractStrings(bytes) {
     while (s < e && bytes[s] === 0x20) s++;
     while (e > s && bytes[e - 1] === 0x20) e--;
     if (s >= e) continue;
+    distribution[Math.floor(s * distribution.length / len)]++;
     total++;
     const fullLen = e - s;
     const sampleEnd = fullLen > 512 ? s + 512 : e;
@@ -522,7 +541,7 @@ export function extractStrings(bytes) {
     total_extracted: total,
     flagged_count: flaggedCount,
     sample_strings: flagged.concat(normal.slice(0, 300 - flagged.length)),
-    initial_page: initialPage,
+    initial_page: initialPage, distribution,
   };
 }
 
@@ -768,8 +787,9 @@ async function readMetadata(bytes, format, webpMetadata) {
   };
 }
 
-function readWebP(bytes) {
+export function readWebP(bytes) {
   const result = {
+    chunks: [], chunk_count: 0, image_bytes: 0, metadata_bytes: 0,
     exif: null, xmp: null, frame_dimensions: null, c2pa_present: false, c2pa_segments: 0, c2pa_bytes: 0,
     eoi_offset: -1, trailing_bytes: 0, trailing_payload_type: null, structure_warning: null,
   };
@@ -789,6 +809,7 @@ function readWebP(bytes) {
     const chunkEnd = start + length;
     const next = chunkEnd + (length & 1);
     if (next > end) break;
+    recordChunk(result, type, offset, length);
     if (type === "VP8X" && length === 10 && !result.frame_dimensions) {
       const width = 1 + (view.getUint32(start + 4, true) & 0xffffff);
       const height = 1 + (view.getUint32(start + 6, true) >>> 8);
@@ -927,6 +948,10 @@ export async function inspectFile(file, onProgress = () => {}) {
     size_bytes: file.size,
     ...tags,
     hashes,
+    container_layout: structure ? {
+      chunks: structure.chunks, count: structure.chunk_count,
+      image: structure.image_bytes, metadata: structure.metadata_bytes,
+    } : null,
     jpeg_structure: format === "JPEG" ? structure : null,
     structure_warning: structure?.structure_warning || null,
     image_end_found: structure ? structure.eoi_offset >= 0 : null,

@@ -42,6 +42,12 @@ export const toolAboutEntries = {
       "Low correlation or visual differences commonly arise from ordinary cropping, camera preview pipelines, or edited metadata rather than localized tampering.",
     ],
   },
+  "container-chunks": {
+    scope: "PNG and WebP structure",
+    summary: "Lists top-level chunks in file order. Offsets start at zero. Payload sizes exclude chunk headers, PNG checksums and WebP padding.",
+    howToRead: ["Filter by chunk name or byte offset. Repeated image chunks are common."],
+    limits: ["The list stops at an unreadable boundary and retains up to 4,096 entries. Chunk presence alone does not validate the contents."],
+  },
   "meta-tab-jpeg": {
     scope: "JPEG structure",
     summary: "Walks the raw JPEG marker stream—reporting coding mode, chroma subsampling, scan count, DHT segments, restart intervals, APP markers, comments, zigzag quantization tables (DQT), and service/encoder compatibility heuristics.",
@@ -154,6 +160,7 @@ export const toolAboutEntries = {
     scope: "Hex & entropy",
     summary: "Plots Shannon byte entropy (0–8 bits per byte) across sequential file blocks from start to finish and provides a 256-byte hexadecimal and ASCII viewer at exact decimal offsets.",
     howToRead: [
+      "Select a block or drag across the chart to set the offset and length. The readout shows the range of block entropies.",
       "Use the jump selector to inspect container boundaries, trailing payloads, PNG chunks, or signature matches, or enter any decimal offset and byte length.",
       "Use Previous 256 / Next 256 to step sequentially through raw container headers and trailers.",
     ],

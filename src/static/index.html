@@ -526,12 +526,7 @@
             <div role="tabpanel" id="meta-panel-summary" aria-labelledby="meta-tab-summary" tabindex="0">
               <div class="metadata-summary-grid">
                 <div class="panel-card">
-                  <h3 class="panel-heading mb-3">File and metadata summary</h3>
-                  <div class="overflow-x-auto">
-                    <table class="data-table">
-                      <tbody id="quick-metadata-tbody"></tbody>
-                    </table>
-                  </div>
+                  <div id="quick-metadata-tbody" class="inspection-summary"></div>
                 </div>
 
                 <section id="gps-card" class="panel-card gps-card" aria-labelledby="gps-heading" hidden>
@@ -572,12 +567,14 @@
                   <input type="search" id="exif-search-input" aria-label="Filter metadata tags" placeholder="Filter by source, category, tag or value…" class="field-input w-full sm:w-72">
                 </div>
               </div>
+              <section id="shared-tags" class="panel-card mt-4 space-y-3" hidden></section>
               <div id="metadata-sources" class="mt-4 space-y-4"></div>
             </div>
 
             <!-- Embedded thumbnail -->
             <div role="tabpanel" id="meta-panel-structure" aria-labelledby="meta-tab-structure" hidden="until-found">
               <div class="space-y-4">
+                <div id="thumbnail-facts"></div>
                 <p id="metadata-thumbnail-status" class="panel-card" role="status"></p>
                 <div id="metadata-proof-container" class="space-y-4 hidden">
                   <div id="thumbnail-tablist" class="output-switcher" aria-label="Thumbnail views">
@@ -610,9 +607,9 @@
             </div>
 
             <div role="tabpanel" id="meta-panel-jpeg" aria-labelledby="meta-tab-jpeg" hidden="until-found">
-              <p id="jpeg-details-empty" class="panel-card">JPEG structure is available for JPEG files with readable marker data.</p>
+              <p id="jpeg-details-empty" class="panel-card">Structure details are available for JPEG, PNG and WebP files.</p>
               <section id="jpeg-details" class="panel-card hidden" aria-labelledby="jpeg-details-heading">
-                <h3 id="jpeg-details-heading" class="panel-heading mb-3">JPEG structure and quantization tables</h3>
+                <h3 id="jpeg-details-heading" class="panel-heading mb-3">JPEG encoding</h3>
                 <div id="jpeg-details-content" class="jpeg-details-grid"></div>
               </section>
             </div>
@@ -631,6 +628,7 @@
                 <div id="icc-inspection-frame" class="evidence-card-preview hidden">
                   <canvas id="icc-inspection-canvas" class="analysis-canvas" role="img" aria-label="Pixel inspection result" hidden></canvas>
                 </div>
+                <div id="icc-facts"></div>
                 <p id="icc-inspection-status" class="evidence-card-caption" role="status">Compare embedded profile conversion with unconverted RGB.</p>
               </article>
             </div>
@@ -770,6 +768,7 @@
             <div role="tabpanel" class="space-y-4" id="steg-panel-embedded" aria-labelledby="steg-tab-embedded" hidden="until-found">
               <section class="panel-card space-y-3" data-steg-scan hidden>
                 <h3 class="panel-heading">Container ranges and signatures</h3>
+                <input type="search" class="field-input" id="steg-filter" placeholder="Filter ranges and signatures" aria-label="Filter ranges and signatures">
                 <p id="steg-no-ranges">No additional ranges or signature candidates were identified.</p>
                 <div class="table-scroll-box">
                   <table class="data-table" id="steg-ranges">
@@ -795,6 +794,7 @@
                   </div>
                 </div>
 
+                <div id="string-chart"></div>
                 <p id="strings-jpeg-markers" class="panel-subtext" hidden></p>
                 <div class="table-scroll-box" tabindex="0" role="region" aria-label="Extracted strings">
                   <table class="data-table">
@@ -835,6 +835,7 @@
               <section class="panel-card space-y-3" data-steg-scan hidden>
                 <h4 class="font-semibold">Byte entropy · 0–8 bits per byte</h4>
                 <canvas id="steg-entropy" height="96" class="w-full h-24" aria-label="Byte entropy over successive file blocks"></canvas>
+                <output id="steg-selection" class="panel-subtext"></output>
                 <p id="steg-blocks"></p>
               </section>
               <section class="panel-card space-y-3">
