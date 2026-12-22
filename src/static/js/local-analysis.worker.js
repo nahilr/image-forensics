@@ -2205,19 +2205,32 @@ async function compareThumbnailWorker(file, thumbnailBlob) {
 
 async function portablePreviews(file, metadata, options) {
   const previews = [];
-  const add = async (label, tool, render) => {
+  const add = async (label, tool, meta, render) => {
     try {
       const blob = await render();
-      previews.push({ label, tool, blob });
+      previews.push({ label, tool, ...meta, blob });
     } catch (error) {
-      previews.push({ label, tool, unavailableReason: error.message || String(error) });
+      previews.push({ label, tool, ...meta, unavailableReason: error.message || String(error) });
     }
   };
-  if (options.pca) await add("PC3 projection", "Color decomposition", async () =>
-    (await generatePcaNoise(await loadPixels(file))).blob);
-  if (options.ela) await add("Baseline ELA difference", "Error level analysis", async () =>
-    (await ela(file, metadata, true)).blob);
-  if (options.thumbnailProof) await add("Thumbnail RGB difference", "Metadata", async () => {
+  if (options.pca) await add("PC3 projection", "Color decomposition", {
+    name: "pca_pc3_projection.png",
+    category: "Color Decomposition",
+    kind: "map",
+    description: "Third principal component (lowest-variance RGB direction), stretched between the 0.5th and 99.5th percentiles. Useful for spotting noise or color-balance differences.",
+  }, async () => (await generatePcaNoise(await loadPixels(file))).blob);
+  if (options.ela) await add("Baseline ELA difference", "Error level analysis", {
+    name: "baseline_ela_difference.png",
+    category: "Recompression",
+    kind: "difference",
+    description: "Absolute RGB difference after browser JPEG recompression. Scene edges, contrast, and encoder behavior affect brightness.",
+  }, async () => (await ela(file, metadata, true)).blob);
+  if (options.thumbnailProof) await add("Thumbnail RGB difference", "Metadata", {
+    name: "thumbnail_rgb_difference.png",
+    category: "Metadata comparison",
+    kind: "difference",
+    description: "Unamplified absolute RGB difference between the aligned embedded thumbnail and the center-cropped primary image.",
+  }, async () => {
     const bitmap = await createImageBitmap(options.thumbnailProof);
     try {
       const canvas = new OffscreenCanvas(1, 1);
@@ -2227,7 +2240,12 @@ async function portablePreviews(file, metadata, options) {
       bitmap.close();
     }
   });
-  if (options.lsb) await add("RGB bit 0", "Steganography", async () => {
+  if (options.lsb) await add("RGB bit 0", "Steganography", {
+    name: "rgb_bit0_plane.png",
+    category: "Bit-Plane Analysis",
+    kind: "map",
+    description: "Least-significant bit (bit 0) extracted directly from stored PNG RGB scanlines, including samples beneath transparency.",
+  }, async () => {
     const samples = await readHiddenPng(file, { storedSamples: true });
     const { width, height, pixels } = extractPlane(samples, {
       channels: "RGB", bit: 0, order: "row", packing: "msb",

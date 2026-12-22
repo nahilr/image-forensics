@@ -165,7 +165,14 @@ export async function renderPortablePreviews(image, analyses, signal) {
       thumbnailProof = await response.blob();
     } catch (error) {
       signal.throwIfAborted();
-      unavailablePreviews.push({ label: "Thumbnail RGB difference", tool: "Metadata", unavailableReason: error.message });
+      unavailablePreviews.push({
+        label: "Thumbnail RGB difference",
+        name: "thumbnail_rgb_difference.png",
+        tool: "Metadata",
+        category: "Metadata comparison",
+        kind: "difference",
+        unavailableReason: error.message,
+      });
     }
   }
   if (!thumbnailProof && !pca && !lsb && !ela) return unavailablePreviews;
