@@ -171,10 +171,11 @@ export const toolAboutEntries = {
 
   "magnifier": {
     scope: "Interactive loupe",
-    summary: "Enlarges source pixels using nearest-neighbor sampling (2× to 16×) with optional real-time local contrast and edge filters to inspect fine seams, resampling halos, chromatic aberration, and 8×8 compression blocks.",
+    summary: "Enlarges source pixels using nearest-neighbor sampling (2× to 64×) with optional real-time local contrast and edge filters and a persistent pixel readout.",
     howToRead: [
-      "Hover or tap to sample a pixel. The ring marks the sampled pixel. The loupe follows below and to the right, switching sides near the edges. Outside the image the loupe is black and the readout clears.",
-      "Click Lock loupe position to freeze the target pixel while switching zoom levels or filters, and use Arrow keys on the focused canvas to step 1 px (Shift + Arrow for 10 px).",
+      "Hover or tap to sample a pixel. The ring marks the sampled pixel and the readout persists with the last sampled coordinates and RGB values when leaving the image.",
+      "Click Lock loupe position to freeze the target pixel while switching zoom levels or filters. Press Escape to unlock, and use Arrow keys on the focused canvas to step 1 px (Shift + Arrow for 10 px).",
+      "When a comparison image (B) is selected, Δ RGB shows the absolute channel difference between A and B at the sampled pixel.",
       "Try Histogram equalization or Laplacian edges to reveal subtle compositing boundaries or mismatched block noise.",
     ],
     limits: [
@@ -208,19 +209,31 @@ export const toolAboutEntries = {
 
   "color-view-gradient": {
     scope: "Luminance gradient",
-    summary: "Computes central horizontal and vertical luminance differences (dx, dy) and maps local brightness slope direction and magnitude to RGB false color, helping evaluate lighting consistency across surfaces.",
+    summary: "Computes central horizontal and vertical luminance differences (dx, dy) with optional pre-smoothing and maps them as a normal map, directional relief, or gradient angle visualization.",
     howToRead: [
-      "Surfaces sloping toward the light source at similar angles share similar hues.",
-      "Enable Normalize gradient to focus purely on slope direction (surface-normal style) regardless of contrast strength, or Equalize histogram to boost subtle shading.",
+      "Normal map encodes slope direction as RGB hues. Directional relief simulates shading from an adjustable light angle. Gradient angle maps slope direction around the color wheel.",
+      "Increase Smoothing radius to suppress pixel noise and compare broader lighting planes across surfaces.",
       "Cross-check suspicious discontinuities against Noise analysis and Error level analysis.",
     ],
     limits: [
       "Surface texture, depth edges, cast shadows, and specular highlights all alter local gradients naturally.",
     ],
   },
+  "color-view-edge": {
+    scope: "Edge strength",
+    summary: "Maps local root-mean-square luminance gradient magnitude across an adjustable window radius and smoothing radius to highlight sharpness changes, blurring, and compositing boundaries.",
+    howToRead: [
+      "Window radius 0 shows raw per-pixel gradient magnitude; larger radii average energy locally to reveal smooth versus crisp regions.",
+      "Use View options → Measure region on any aligned view to compare regional edge strength against the full image.",
+      "Raw mean, RMS, 95th percentile, and peak statistics are independent of display gain and palette.",
+    ],
+    limits: [
+      "Depth of field, motion blur, textured backgrounds, and JPEG compression naturally create large differences in local edge strength.",
+    ],
+  },
   "color-view-channels": {
     scope: "Color channels",
-    summary: "Isolates individual RGB channels (Red, Green, Blue) or YCbCr components (Luminance Y, Chroma blue Cb, Chroma red Cr) and shows the histogram under the channel selector. Mean intensity and standard deviation appear below the preview.",
+    summary: "Isolates individual RGB, Alpha, or YCbCr components (Y, Cb, Cr) with optional single bit-plane slicing (0–7, or 8 for all bits) and Heat, Gray, or Cyan display palettes.",
     howToRead: [
       "Show in color isolates red, green or blue. Cb ranges from yellow to blue and Cr from green to red. Neutral chroma is gray. Turn it off for grayscale intensity. Luminance always uses grayscale.",
       "Check Cb and Cr chroma channels for pasted objects with mismatched color noise, chroma bleeding, or blocky subsampling boundaries.",
@@ -526,6 +539,15 @@ export const toolAboutEntries = {
       "Repeated real-world objects, architectural symmetry, and logos regularly yield valid affine ORB matches in authentic images.",
     ],
   },
+  "pairwise-side-by-side": {
+    scope: "Side by side",
+    summary: "Shows the active target (A) and selected comparison image (B) next to each other immediately without running feature matching.",
+    howToRead: [
+      "Use Swap A / B in the sidebar to flip left and right positions.",
+      "Compare overall framing, dimensions, color tone, and obvious additions or removals before switching to Matches, Aligned view, or Difference.",
+    ],
+    limits: ["Subtle edits, small color shifts, and compression differences are easier to spot with Difference or the Pixel magnifier Δ RGB readout."],
+  },
   "pairwise-aligned": {
     scope: "Aligned view",
     summary: "Projects the reference onto the target using a perspective transform estimated from matching features.",
@@ -534,15 +556,32 @@ export const toolAboutEntries = {
   },
   "pairwise-difference": {
     scope: "Difference",
-    summary: "Measures absolute red, green and blue differences at corresponding opaque pixels.",
-    howToRead: ["Black means equal RGB values. Brighter channels differ more. The preview and PNG amplify differences 4×.", "The error metrics use the original 0–255 channel scale. Root mean square error gives larger differences more weight."],
-    limits: ["Even small alignment errors can highlight edges. Check Aligned view before interpreting a pattern."],
+    summary: "Measures absolute red, green and blue differences at corresponding opaque pixels, either after ORB alignment or directly on the original or resized grid.",
+    howToRead: [
+      "Choose RGB amplified, Heat map, Threshold mask, or Signed luminance (red = target brighter, cyan = reference brighter).",
+      "MAE, RMSE, and PSNR always use unscaled 0–255 values before gain or ignore-threshold filtering. PSNR is ∞ when compared pixels are identical.",
+      "Ignore threshold suppresses small differences (such as compression noise) in the preview and changed-pixel count.",
+    ],
+    limits: ["Even small alignment errors or different resize filters highlight edges. Check Aligned view or try Direct modes when interpreting differences."],
   },
   "pairwise-details": {
-    scope: "File details",
-    summary: "Compares the two source files, including recorded camera and software tags, timestamps and SHA-256 digests.",
-    howToRead: ["Check dimensions and JPEG quality estimates for signs of resizing or re-encoding."],
-    limits: ["Tags can be changed or removed. Different digests mean the file bytes differ, even if the decoded pixels look identical."],
+    scope: "Details",
+    summary: "Compares file properties, SHA-256 digests, 64-bit perceptual hashes (aHash, dHash, pHash), and every parsed EXIF/XMP/IPTC/ICC/JFIF/PNG metadata tag between the two files.",
+    howToRead: [
+      "Switch between Summary & hashes and All metadata using the toggle above the table.",
+      "Hamming distance counts differing bits out of 64. Small distances (roughly 0–10) indicate visually similar images even after resizing or re-encoding.",
+      "In All metadata, filter by Metadata group, Differences only, Raw values, or search text. Export CSV files from the Export dossier section.",
+    ],
+    limits: ["Tags can be changed, copied, or removed. Perceptual hashes compress the image to tiny grids and can collide on uniform or similarly composed scenes."],
+  },
+  "pairwise-metadata-diff": {
+    scope: "Metadata diff",
+    summary: "Compares every parsed EXIF, XMP, IPTC, ICC, JFIF, and PNG tag side by side between the target and reference files.",
+    howToRead: [
+      "Enable Differences only to hide identical tags, filter by Metadata group or search text, or toggle Raw values to inspect unformatted parser output.",
+      "Highlighted rows indicate changed values or tags present in only one file. Export comparison CSV files from the Export dossier section.",
+    ],
+    limits: ["Metadata can be stripped, copied, or altered by editors and platforms. Missing tags do not prove editing."],
   },
   "keypoint-pairwise": {
     scope: "Pairwise matching",

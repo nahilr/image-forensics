@@ -1,12 +1,15 @@
 import { summary, compareTags, thumbnailFacts, chunkExplorer, profileFacts, stringChart } from "./inspection-details.js";
 import { jpegOverview } from "./jpeg-details.js";
 import { imageDownloadName } from "./download-name.js";
-import { holdOriginal, releaseOriginal, setInspectionSource } from "./inspection-options.js";
+import { getSharedRegion, holdOriginal, onSharedRegionChange, releaseOriginal, setInspectionSource } from "./inspection-options.js";
+import { createPracticePair } from "./practice-pair.js";
 import { initWorkbenchControls, rememberTab, lastTab, refreshSettings, addCopyButton } from "./workbench-controls.js";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import { createAdvancedViews } from "./advanced-views.js";
-import { pairwiseTabs, registration, fileRows } from "./pairwise.js";
+import { downloadCsv } from "./csv.js";
+import { heatmapColors } from "./heatmap-palettes.js";
+import { pairwiseTabs, registration, fileRows, perceptualHashRows, metadataComparisonRows, filterMetadataComparisonRows, isDirectPairwiseMode } from "./pairwise.js";
 import { AnalysisQueue, analysisSlots } from "./analysis-queue.js";
 import { jpegOutputs, statisticalOutputs } from "./statistical-outputs.js";
 import { setRunButtonBusy, setToolBusy, syncTabBusy } from "./tool-activity.js";
@@ -48,12 +51,36 @@ const state = {
   levelSweepPos: 0.5,
   levelSweepWidth: 32,
   luminanceIntensity: 2.0,
+  luminanceSmoothRadius: 0,
+  luminanceMode: "normal",
+  luminanceLightAngle: 45,
+  edgeRadius: 1,
+  edgeSmoothRadius: 0,
+  edgeGain: 3,
+  edgePalette: "inferno",
   noiseAmplitude: 1,
   noiseEqualize: true,
   noiseMode: "median",
   elaQuality: 90,
   elaScale: 20,
+  elaThreshold: 0,
+  elaDisplay: "rgb",
   elaDisplayMode: "ela",
+  channelBitPlane: 8,
+  channelDisplay: "native",
+  exifGroup: "",
+  exifRaw: false,
+  pairwiseDiffMode: "aligned",
+  pairwiseDiffViz: "rgb",
+  pairwiseDiffGain: 4,
+  pairwiseDiffThreshold: 0,
+  pairwiseSwap: false,
+  pairwiseDetailsView: "summary",
+  pairwiseDiffModeManual: false,
+  pairwiseMetaDiffOnly: false,
+  pairwiseMetaGroup: "",
+  pairwiseMetaRaw: false,
+  pairwiseMetaSearch: "",
   outputFilters: {},         // toolKey -> category filter for grouped evidence ("all" by default)
 };
 
@@ -83,6 +110,8 @@ const forensicCanvas = new ForensicCanvasEngine();
 let sourceImgElement = null;
 let canvasSource = null;
 let magnifierCrop = null;
+let magnifierRefPixels = null;
+let magnifierRefLoadingId = null;
 let quantizedRequest = null;
 let quantizedResult = null;
 let elaPreview = null;
@@ -543,6 +572,21 @@ function initCaseWorkspace() {
     document.getElementById("file-input")?.click();
   });
 
+  document.getElementById("btn-load-practice-pair")?.addEventListener("click", async () => {
+    if (state.intakeBusy) return;
+    try {
+      const { targetFile, referenceFile, summary } = await createPracticePair();
+      const beforeId = state.currentImage?.id ?? null;
+      await importImages([targetFile], "suspect");
+      if (state.currentImage && state.currentImage.id !== beforeId && state.currentImage.filename === targetFile.name) {
+        await importImages([referenceFile], "compare");
+        showToast(summary, "success", 9000);
+      }
+    } catch (error) {
+      showToast(error?.message || "Could not generate the practice pair.", "error");
+    }
+  });
+
   document.getElementById("btn-enlarge-target")?.addEventListener("click", () => {
     if (!state.currentImage) return;
     openLightbox(state.currentImage.image_url, state.currentImage.filename, "Active target image", state.currentImage.filename);
@@ -784,7 +828,8 @@ function switchTab(targetId) {
   if (tabTool && (dirtyViews.delete(tabTool) || ["tab-keypoint", "tab-statistical", "tab-jpeg-compression"].includes(targetId))) {
     renderDeepDiveModules(state.analysisResults?.analyses, tabTool);
   }
-  if (targetId === "tab-export" && dirtyViews.delete("export")) {
+  if (targetId === "tab-export") {
+    dirtyViews.delete("export");
     renderExportTab(state.analysisResults);
   }
   maybeAutoRunReferenceResiduals(targetId);
@@ -834,12 +879,108 @@ function initRibbonUploads() {
   maxSide.addEventListener("input", () => {
     cloneForm.querySelector('output[for="clone-maxImageSize"]').value = maxSide.value;
   });
+  for (const name of ["minContrast", "minSeparation", "minPairs"]) {
+    const input = cloneForm.elements.namedItem(name);
+    const out = cloneForm.querySelector(`output[for="clone-${name}"]`);
+    if (input && out) input.addEventListener("input", () => { out.value = input.value; });
+  }
+  const requestPairwiseOutput = (outputName) => {
+    if (!state.currentImage || !state.keypointReferenceId || state.intakeBusy || advancedViews.active()) return;
+    const job = state.analysisJob;
+    if (job?.runningKeys.has("keypoint-pairwise")) {
+      job.selectedOutputs.set("keypoint-pairwise", outputName);
+      job.restart("keypoint-pairwise");
+      return;
+    }
+    if (job?.pending.has("keypoint-pairwise")) {
+      job.selectedOutputs.set("keypoint-pairwise", outputName);
+      return;
+    }
+    runAnalysisSuite("keypoint-pairwise", outputName);
+  };
   document.getElementById("keypoint-reference-select")?.addEventListener("change", (event) => {
     setToolComparison("keypoint", null);
+    state.pairwiseSwap = false;
+    state.pairwiseDiffModeManual = false;
     state.keypointReferenceId = event.currentTarget.value || null;
+    syncSmartDiffMode();
+    magnifierRefPixels = null;
+    magnifierRefLoadingId = null;
     if (state.analysisJob?.runningKeys.has("keypoint-pairwise")) state.analysisJob.restart("keypoint-pairwise");
     refreshAdvancedInputControls();
     renderDeepDiveModules(state.analysisResults?.analyses);
+    void ensureMagnifierRefPixels();
+  });
+  let pairwiseDiffTimer = null;
+  const triggerPairwiseDiff = (immediate = false) => {
+    clearTimeout(pairwiseDiffTimer);
+    const run = () => {
+      if (state.outputFilters["keypoint-pairwise"] !== "difference") return;
+      requestPairwiseOutput("pairwise_difference.png");
+    };
+    if (immediate) run();
+    else pairwiseDiffTimer = setTimeout(run, 140);
+  };
+  document.getElementById("pairwise-swap-btn")?.addEventListener("click", (event) => {
+    state.pairwiseSwap = !state.pairwiseSwap;
+    event.currentTarget.setAttribute("aria-pressed", String(state.pairwiseSwap));
+    const tab = state.outputFilters["keypoint-pairwise"] ?? "side-by-side";
+    if (tab === "side-by-side" || tab === "details") {
+      renderDeepDiveModules(state.analysisResults?.analyses, "keypoint");
+    } else if (tab === "difference" || tab === "aligned") {
+      const targetFile = tab === "aligned" ? "pairwise_aligned.png" : "pairwise_difference.png";
+      requestPairwiseOutput(targetFile);
+    }
+    refreshAdvancedInputControls();
+  });
+  document.getElementById("pairwise-diff-mode")?.addEventListener("change", (event) => {
+    if (event.target.name !== "pairwiseDiffMode") return;
+    state.pairwiseDiffMode = event.target.value;
+    state.pairwiseDiffModeManual = true;
+    triggerPairwiseDiff(true);
+  });
+  document.getElementById("pairwise-diff-viz")?.addEventListener("change", (event) => {
+    state.pairwiseDiffViz = event.currentTarget.value;
+    document.getElementById("pairwise-diff-gain-row")?.classList.toggle("hidden", state.pairwiseDiffViz === "mask");
+    triggerPairwiseDiff(true);
+  });
+  const diffGain = document.getElementById("pairwise-diff-gain");
+  diffGain?.addEventListener("input", () => {
+    state.pairwiseDiffGain = diffGain.valueAsNumber;
+    const out = document.querySelector('output[for="pairwise-diff-gain"]');
+    if (out) out.value = `${diffGain.value}×`;
+    triggerPairwiseDiff(false);
+  });
+  const diffThreshold = document.getElementById("pairwise-diff-threshold");
+  diffThreshold?.addEventListener("input", () => {
+    state.pairwiseDiffThreshold = diffThreshold.valueAsNumber;
+    const out = document.querySelector('output[for="pairwise-diff-threshold"]');
+    if (out) out.value = diffThreshold.value;
+    triggerPairwiseDiff(false);
+  });
+  document.getElementById("pairwise-metadata-group")?.addEventListener("change", (event) => {
+    state.pairwiseMetaGroup = event.currentTarget.value;
+    renderDeepDiveModules(state.analysisResults?.analyses, "keypoint");
+  });
+  document.getElementById("pairwise-metadata-raw")?.addEventListener("change", (event) => {
+    state.pairwiseMetaRaw = event.currentTarget.checked;
+    renderDeepDiveModules(state.analysisResults?.analyses, "keypoint");
+  });
+  document.getElementById("pairwise-metadata-diff-only")?.addEventListener("change", (event) => {
+    state.pairwiseMetaDiffOnly = event.currentTarget.checked;
+    renderDeepDiveModules(state.analysisResults?.analyses, "keypoint");
+  });
+  document.getElementById("pairwise-metadata-search")?.addEventListener("input", (event) => {
+    state.pairwiseMetaSearch = event.currentTarget.value;
+    renderDeepDiveModules(state.analysisResults?.analyses, "keypoint");
+  });
+  document.getElementById("exif-group-filter")?.addEventListener("change", (event) => {
+    state.exifGroup = event.currentTarget.value;
+    renderRawMetadataTable(state.currentImage?.inspection?.metadata?.raw_tags || {});
+  });
+  document.getElementById("exif-raw-values")?.addEventListener("change", (event) => {
+    state.exifRaw = event.currentTarget.checked;
+    renderRawMetadataTable(state.currentImage?.inspection?.metadata?.raw_tags || {});
   });
   document.addEventListener("paste", (event) => {
     if (event.defaultPrevented || isTextEntry(event.target)) return;
@@ -907,7 +1048,10 @@ async function importImages(files, role) {
       } else {
         if (role === "compare") {
           setToolComparison("keypoint", null);
+          state.pairwiseSwap = false;
+          state.pairwiseDiffModeManual = false;
           state.keypointReferenceId = accepted.at(-1).id;
+          syncSmartDiffMode();
         } else {
           setToolComparison("prnu", null);
         }
@@ -999,7 +1143,7 @@ function refreshAdvancedInputControls() {
     keypointTitle.textContent = pairwiseMode ? "Pairwise matching" : "Copy-move search";
   }
   if (keypointDescription) {
-    renderAboutTool(keypointDescription, pairwiseMode ? `pairwise-${state.outputFilters["keypoint-pairwise"] ?? "matches"}` : isRegionsTab ? "keypoint-features" : "keypoint-spatial", "keypoint-pairwise");
+    renderAboutTool(keypointDescription, pairwiseMode ? `pairwise-${state.outputFilters["keypoint-pairwise"] ?? "side-by-side"}` : isRegionsTab ? "keypoint-features" : "keypoint-spatial", "keypoint-pairwise");
   }
   keypointInputPanel?.classList.toggle("hidden", !pairwiseMode);
   if (keypointInputTitle) keypointInputTitle.textContent = pairwiseMode ? "Comparison image" : "Copy-move search";
@@ -1047,27 +1191,31 @@ function refreshAdvancedInputControls() {
       }
       compareSelect.disabled = false;
       compareSelect.value = selected.id;
+      syncSmartDiffMode();
     }
   }
   document.querySelector('[data-run-module="keypoint"]').classList.toggle("hidden", pairwiseMode);
-  const runPairwise = document.querySelector('[data-run-module="keypoint-pairwise"]');
-  runPairwise.classList.toggle("hidden", !pairwiseMode || state.outputFilters["keypoint-pairwise"] === "details");
-  runPairwise.disabled = !state.currentImage || state.intakeBusy || advancedViews.active() || !state.keypointReferenceId
-    || Boolean(state.analysisJob?.has("keypoint-pairwise"));
+  const pairwiseTab = state.outputFilters["keypoint-pairwise"] ?? "side-by-side";
+  syncPairwiseControls(pairwiseMode, pairwiseTab);
   if (compareStatus) {
     const metrics = getDisplayedAnalysis("keypoint-pairwise")?.metrics;
+    let statusText;
     if (metrics?.geometry_status === "fitted") {
       const percent = (100 * metrics.geometric_inlier_ratio).toFixed(1);
-      compareStatus.textContent = `${metrics.geometric_inliers} of ${metrics.matched_descriptors} candidates fit a homography (${percent}%). Amber lines show fitted matches.`;
+      statusText = `${metrics.geometric_inliers} of ${metrics.matched_descriptors} candidates fit a homography (${percent}%). Amber lines show fitted matches.`;
     } else if (metrics?.matched_descriptors != null) {
-      compareStatus.textContent = `${metrics.matched_descriptors} candidates. No homography fitted.`;
+      statusText = `${metrics.matched_descriptors} candidates. No homography fitted.`;
     } else if (compareItems.length) {
-      compareStatus.textContent = `${compareItems.length} comparison image${compareItems.length === 1 ? "" : "s"} available.`;
+      statusText = `${compareItems.length} comparison image${compareItems.length === 1 ? "" : "s"} available.`;
     } else if (references.some(item => item.role === "compare")) {
-      compareStatus.textContent = "The comparison file is identical to the target. Add a different image.";
+      statusText = "The comparison file is identical to the target. Add a different image.";
     } else {
-      compareStatus.textContent = state.currentImage ? "Add a comparison image to run pairwise matching." : "Choose a target image before adding a comparison.";
+      statusText = state.currentImage ? "Add a comparison image to run pairwise matching." : "Choose a target image before adding a comparison.";
     }
+    if (pairwiseMode && state.pairwiseSwap && pairwiseTab === "matches") {
+      statusText += " (Matches shows A → B; other tabs are swapped.)";
+    }
+    compareStatus.textContent = statusText;
   }
   if (compareButton) compareButton.disabled = !state.currentImage || state.intakeBusy;
   updateComparisonControls();
@@ -1140,12 +1288,58 @@ async function restoreSession() {
   }
 }
 
+function preferredPairwiseDiffMode(target, reference) {
+  const td = target?.inspection?.metadata?.dimensions;
+  const rd = reference?.inspection?.metadata?.dimensions;
+  if (td && rd && td.width === rd.width && td.height === rd.height) return "direct-grid";
+  return "aligned";
+}
+
+function syncSmartDiffMode() {
+  if (state.pairwiseDiffModeManual || !state.currentImage || !state.keypointReferenceId) return;
+  const reference = targetReferences(state.currentImage, state.sessionImages).find(item => item.id === state.keypointReferenceId);
+  if (!reference) return;
+  const preferred = preferredPairwiseDiffMode(state.currentImage, reference);
+  state.pairwiseDiffMode = preferred;
+  const radio = document.querySelector(`#pairwise-diff-mode input[value="${preferred}"]`);
+  if (radio) radio.checked = true;
+}
+
+function syncPairwiseControls(pairwiseMode, pairwiseTab) {
+  const isStaticTab = pairwiseTab === "side-by-side" || pairwiseTab === "details";
+  const runPairwise = document.querySelector('[data-run-module="keypoint-pairwise"]');
+  if (runPairwise) {
+    runPairwise.classList.toggle("hidden", !pairwiseMode || isStaticTab);
+    runPairwise.disabled = !state.currentImage || state.intakeBusy || advancedViews.active() || !state.keypointReferenceId
+      || Boolean(state.analysisJob?.has("keypoint-pairwise"));
+  }
+  const swapBtn = document.getElementById("pairwise-swap-btn");
+  if (swapBtn) {
+    swapBtn.classList.toggle("hidden", !pairwiseMode || !state.keypointReferenceId || pairwiseTab === "matches");
+    swapBtn.setAttribute("aria-pressed", String(state.pairwiseSwap));
+    swapBtn.textContent = state.pairwiseSwap ? "Swapped (B / A)" : "Swap A / B";
+  }
+  document.getElementById("pairwise-diff-controls")?.classList.toggle("hidden", !pairwiseMode || pairwiseTab !== "difference");
+  document.getElementById("pairwise-diff-gain-row")?.classList.toggle("hidden", state.pairwiseDiffViz === "mask");
+  document.getElementById("pairwise-metadata-controls")?.classList.toggle(
+    "hidden", !pairwiseMode || pairwiseTab !== "details" || state.pairwiseDetailsView !== "metadata"
+  );
+  if (pairwiseMode && pairwiseTab === "matches") {
+    const compareStatus = document.getElementById("keypoint-reference-status");
+    const swapSuffix = " (Matches shows A → B; other tabs are swapped.)";
+    if (compareStatus) {
+      const base = compareStatus.textContent.replaceAll(swapSuffix, "");
+      compareStatus.textContent = state.pairwiseSwap ? base + swapSuffix : base;
+    }
+  }
+}
+
 function updateCaseControls() {
   const disable = (id, disabled) => {
     const element = document.getElementById(id);
     if (element) element.disabled = disabled;
   };
-  for (const id of ["btn-upload-suspect", "case-dropzone-open-btn", "workspace-empty-open", "remote-image-submit", "remote-image-submit-loaded"]) {
+  for (const id of ["btn-upload-suspect", "case-dropzone-open-btn", "workspace-empty-open", "remote-image-submit", "remote-image-submit-loaded", "btn-load-practice-pair"]) {
     disable(id, state.intakeBusy);
   }
   disable("btn-clear-local", state.intakeBusy || !state.sessionImages.length);
@@ -1299,7 +1493,10 @@ function selectSessionImage(item) {
   for (const tool of state.comparingTools) setToolComparison(tool, null);
   setInspectionTarget(item.id);
   state.currentImage = item;
+  state.pairwiseSwap = false;
+  state.pairwiseDiffModeManual = false;
   state.keypointReferenceId = state.caseResults.get(item.id)?.["keypoint-pairwise"]?.references?.[0]?.id ?? null;
+  syncSmartDiffMode();
   advancedViews.reset(item);
   selectStegTarget(item);
   clearPcaPreview();
@@ -1675,7 +1872,7 @@ function applyLoadedImage(item) {
   renderRawMetadataTable(meta.raw_tags || {});
 
   // Update both file inspection workspaces for the selected target.
-  renderFileDigests(meta.hashes || {});
+  renderFileDigests(meta.hashes || {}, meta.perceptual_hashes || {});
   renderStringsTab(item.inspection?.strings || {});
 
   resetPixelInspections();
@@ -1876,7 +2073,10 @@ function getDisplayedAnalysis(key, analyses = state.analysisResults?.analyses) {
 function analysisSuffix(name, options) {
   if (!options) return "";
   if (name === statisticalOutputs.fft.name) return [options.fftWindow,options.fftPalette].join("_");
-  if (name === jpegOutputs.bag.name) return [options.gridSize+"px",options.gridView].join("_");
+  if (name === jpegOutputs.bag.name) {
+    const phase = Number.isInteger(options.gridPhase) ? `phase${options.gridPhase}` : "auto";
+    return [options.gridSize+"px", options.gridView, phase].join("_");
+  }
   if (name === jpegOutputs.dct.name) return options.dctPalette;
   if (options.ghostRange && name.startsWith("browser_jpeg_ghost")) {
     const { palette, min, max, step } = options.ghostRange;
@@ -2002,6 +2202,9 @@ function clearClientCanvasTools() {
   const curveStatus = document.getElementById("ela-curve-status");
   if (curveStatus) { curveStatus.classList.add("hidden"); curveStatus.textContent = ""; }
   state.magnifierLockPos = null;
+  magnifierRefPixels = null;
+  magnifierRefLoadingId = null;
+  document.getElementById("hud-delta-row")?.setAttribute("hidden", "");
   const lockButton = document.getElementById("btn-toggle-lock");
   state.magnifierLocked = false;
   lockButton.setAttribute("aria-pressed", "false");
@@ -2145,8 +2348,48 @@ function getMagnifierEls() {
   });
 }
 
+async function ensureMagnifierRefPixels() {
+  const refId = state.keypointReferenceId;
+  if (!refId || !state.currentImage) {
+    magnifierRefPixels = null;
+    magnifierRefLoadingId = null;
+    document.getElementById("hud-delta-row")?.setAttribute("hidden", "");
+    return;
+  }
+  if (magnifierRefPixels?.id === refId || magnifierRefLoadingId === refId) return;
+  const ref = targetReferences(state.currentImage, state.sessionImages).find(item => item.id === refId);
+  if (!ref) return;
+  magnifierRefLoadingId = refId;
+  try {
+    const bitmap = await createImageBitmap(displayImageBytes(ref));
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(bitmap, 0, 0);
+      const imageData = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+      if (state.keypointReferenceId === refId) {
+        magnifierRefPixels = { id: refId, width: bitmap.width, height: bitmap.height, data: imageData.data };
+        if (state.activeTab === "tab-magnifier" && state.magnifierLockPos) {
+          renderMagnifierAtCurrentPoint();
+        }
+      }
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    if (magnifierRefLoadingId === refId) magnifierRefPixels = null;
+  } finally {
+    if (magnifierRefLoadingId === refId) magnifierRefLoadingId = null;
+  }
+}
+
 function renderMagnifierLens(mx, my, announce = false, pointer) {
   if (!canvasSource || state.activeTab !== "tab-magnifier") return;
+  if (state.keypointReferenceId && magnifierRefPixels?.id !== state.keypointReferenceId) {
+    void ensureMagnifierRefPixels();
+  }
   const view = inspectionView(getMagnifierEls().canvas);
   if (!view.width || !view.port.clientWidth) return;
   const image = sourceImgElement;
@@ -2188,14 +2431,43 @@ function drawLoupe(lensContext, image, mx, my, size, zoom, enhancement) {
 
 function updateMagnifierHUD(x, y, red, green, blue, alpha, announce) {
   const els = getMagnifierEls();
-  const hex = x == null ? "Outside image" : alpha
+  const hex = x == null ? (magnifierHudLast.hex || "—") : alpha
     ? `#${((1 << 24) | (red << 16) | (green << 8) | blue).toString(16).slice(1).toUpperCase()}`
     : "Transparent";
   const luma = Math.round(pixelLuma(red, green, blue));
-  const coords = x == null ? "—" : `X: ${x}, Y: ${y}`;
-  const rgb = x == null ? "—" : alpha ? `sRGB: ${red}, ${green}, ${blue} · Alpha: ${alpha}` : "Alpha: 0";
-  const lumaText = alpha ? `Luma: ${luma} / 255` : "Luma: —";
+  const coords = x == null ? (magnifierHudLast.coords || "—") : `X: ${x}, Y: ${y}`;
+  const rgb = x == null ? (magnifierHudLast.rgb || "—") : alpha ? `sRGB: ${red}, ${green}, ${blue} · Alpha: ${alpha}` : "Alpha: 0";
+  const lumaText = x == null ? (magnifierHudLast.luma || "Luma: —") : alpha ? `Luma: ${luma} / 255` : "Luma: —";
   const zoomText = `${state.magnifierZoom}×`;
+  const statusEl = els.hud.querySelector(".result-summary-meta");
+  if (statusEl) {
+    statusEl.textContent = state.magnifierLocked ? "Locked pixel" : x == null ? "Last pixel" : "Pixel readout";
+  }
+  const deltaRow = document.getElementById("hud-delta-row");
+  const deltaEl = document.getElementById("hud-delta");
+  if (deltaRow && deltaEl) {
+    const ref = magnifierRefPixels;
+    if (!ref) {
+      deltaRow.hidden = true;
+    } else {
+      deltaRow.hidden = false;
+      if (x != null) {
+        if (x < ref.width && y < ref.height) {
+          const ri = (y * ref.width + x) * 4;
+          if (!alpha || !ref.data[ri + 3]) {
+            deltaEl.textContent = "Transparent";
+          } else {
+            const dr = Math.abs(red - ref.data[ri]);
+            const dg = Math.abs(green - ref.data[ri + 1]);
+            const db = Math.abs(blue - ref.data[ri + 2]);
+            deltaEl.textContent = `${dr} / ${dg} / ${db}`;
+          }
+        } else {
+          deltaEl.textContent = "Out of B";
+        }
+      }
+    }
+  }
 
   if (magnifierHudLast.hex !== hex) {
     magnifierHudLast.hex = hex;
@@ -2213,7 +2485,9 @@ function updateMagnifierHUD(x, y, red, green, blue, alpha, announce) {
     magnifierHudLast.luma = lumaText;
     els.luma.textContent = lumaText;
   }
-  const swatchColor = alpha ? `rgb(${red} ${green} ${blue} / ${alpha / 255})` : "transparent";
+  const swatchColor = x == null
+    ? (magnifierHudLast.swatch || "transparent")
+    : alpha ? `rgb(${red} ${green} ${blue} / ${alpha / 255})` : "transparent";
   if (magnifierHudLast.swatch !== swatchColor) {
     magnifierHudLast.swatch = swatchColor;
     els.swatch.style.setProperty("--swatch-color", swatchColor);
@@ -2237,6 +2511,8 @@ function toggleMagnifierLock() {
   state.magnifierLocked = !state.magnifierLocked;
   if (state.magnifierLocked) renderMagnifierAtCurrentPoint();
   document.getElementById("btn-toggle-lock").setAttribute("aria-pressed", String(state.magnifierLocked));
+  const statusEl = getMagnifierEls().hud?.querySelector(".result-summary-meta");
+  if (statusEl) statusEl.textContent = state.magnifierLocked ? "Locked pixel" : "Pixel readout";
 }
 
 function layerOpacity(tool) {
@@ -2325,10 +2601,26 @@ function outputFilename(spec) {
   } else if (spec.tool === "ela") {
     settings.push("gain"+state.elaScale);
     if (state.elaDisplayMode === "ghost") settings.push(value("ghost-palette"));
-  } else if (spec.tool === "luminance" && subtabMode("color") === "gradient") {
-    settings.push("gain"+state.luminanceIntensity);
-    if (checked("luminance-normalize")) settings.push("normalized");
-    if (checked("luminance-equalize")) settings.push("equalized");
+    else {
+      if (state.elaDisplay !== "rgb") settings.push(state.elaDisplay);
+      if (state.elaThreshold > 0) settings.push("thr"+state.elaThreshold);
+    }
+  } else if (spec.tool === "luminance") {
+    const mode = subtabMode("color");
+    if (mode === "gradient") {
+      settings.push(state.luminanceMode, "gain"+state.luminanceIntensity);
+      if (state.luminanceSmoothRadius > 0) settings.push("smooth"+state.luminanceSmoothRadius);
+      if (state.luminanceMode === "relief") settings.push("angle"+state.luminanceLightAngle);
+      if (checked("luminance-normalize")) settings.push("normalized");
+      if (checked("luminance-equalize")) settings.push("equalized");
+    } else if (mode === "edge") {
+      settings.push("edge", "r"+state.edgeRadius, "gain"+state.edgeGain, state.edgePalette);
+      if (state.edgeSmoothRadius > 0) settings.push("smooth"+state.edgeSmoothRadius);
+    } else {
+      settings.push(selectedChoice("color-view").value);
+      if (state.channelBitPlane < 8) settings.push("bit"+state.channelBitPlane);
+      if (state.channelDisplay !== "native") settings.push(state.channelDisplay);
+    }
   }
   if (canvasComparisons[spec.tool]) settings.push("opacity"+Math.round(layerOpacity(spec.tool)*100));
   const output = [spec.suffix().replace(/\.png$/,""),...settings].join("_")+".png";
@@ -2414,65 +2706,143 @@ function showChannelColor(view) {
 
 function renderLuminanceGradient() {
   if (!canvasSource) return;
-  const gradient = subtabMode("color") === "gradient";
+  const colorMode = subtabMode("color");
+  const gradient = colorMode === "gradient";
+  const edge = colorMode === "edge";
   const channel = selectedChoice("color-view");
   const view = channel.value;
   const channelName = channel.getAttribute("aria-label");
-  const color = !gradient && showChannelColor(view);
-  document.getElementById("channel-color-control").hidden = view === "luma";
+  const color = !gradient && !edge && state.channelDisplay === "native" && showChannelColor(view);
+  document.getElementById("channel-color-control").hidden = view === "luma" || view === "alpha" || state.channelDisplay !== "native";
   const lumTitle = document.getElementById("luminance-card-title");
   if (lumTitle) {
-    lumTitle.textContent = gradient ? "Luminance gradient" : `Color channel · ${channelName}`;
+    lumTitle.textContent = gradient
+      ? (state.luminanceMode === "relief" ? `Directional relief · ${state.luminanceLightAngle}°`
+        : state.luminanceMode === "angle" ? "Gradient angle"
+        : "Luminance gradient")
+      : edge ? "Edge strength"
+      : `Color channel · ${channelName}${state.channelBitPlane < 8 ? ` · bit ${state.channelBitPlane}` : ""}`;
   }
-  document.getElementById("color-statistics").hidden = gradient || !canvasSource;
+  const statsCard = document.getElementById("color-statistics");
+  statsCard.hidden = gradient || !canvasSource;
+  const statsHeading = statsCard.querySelector(".panel-heading");
+  if (statsHeading) statsHeading.textContent = edge ? "Edge strength statistics" : "Channel statistics";
   const norm = document.getElementById("luminance-normalize").checked;
   const eq = document.getElementById("luminance-equalize").checked;
+  const sharedRegion = getSharedRegion();
+  const regionKey = sharedRegion ? `${sharedRegion.x},${sharedRegion.y},${sharedRegion.width},${sharedRegion.height}` : "";
   const effectKey = gradient
-    ? `grad:${state.luminanceIntensity}:${norm ? 1 : 0}:${eq ? 1 : 0}`
-    : `chan:${view}:${color}`;
+    ? `grad:${state.luminanceMode}:${state.luminanceIntensity}:${state.luminanceSmoothRadius}:${state.luminanceLightAngle}:${norm ? 1 : 0}:${eq ? 1 : 0}`
+    : edge
+      ? `edge:${state.edgeRadius}:${state.edgeSmoothRadius}:${state.edgeGain}:${state.edgePalette}:${regionKey}`
+      : `chan:${view}:${color}:${state.channelBitPlane}:${state.channelDisplay}:${regionKey}`;
   paintCanvasTool("luminance", (pixels, output) => {
     if (gradient) {
-      forensicCanvas.processLuminanceGradient(pixels, output, state.luminanceIntensity, norm, eq);
+      forensicCanvas.processLuminanceGradient(pixels, output, state.luminanceIntensity, norm, eq, {
+        mode: state.luminanceMode,
+        smoothRadius: state.luminanceSmoothRadius,
+        lightAngle: state.luminanceLightAngle,
+      });
       return;
     }
-    const palette = color ? channelPalette(view) : null;
+    if (edge) {
+      const stats = forensicCanvas.processEdgeStrength(pixels, output, {
+        radius: state.edgeRadius,
+        smoothRadius: state.edgeSmoothRadius,
+        gain: state.edgeGain,
+        palette: state.edgePalette,
+        region: sharedRegion,
+      });
+      const items = [
+        ["Mean edge strength", stats.count ? stats.mean.toFixed(2) : "—"],
+        ["RMS edge strength", stats.count ? stats.rms.toFixed(2) : "—"],
+        ["95th percentile", stats.count ? String(stats.p95) : "—"],
+        ["Peak gradient", stats.count ? stats.max.toFixed(2) : "—"],
+        ["Window radius", `${state.edgeRadius} px`],
+      ];
+      if (stats.regionStats) {
+        items.push(
+          ["Region mean", stats.regionStats.mean.toFixed(2)],
+          ["Region RMS", stats.regionStats.rms.toFixed(2)],
+          ["Region peak", stats.regionStats.max.toFixed(2)],
+        );
+      }
+      document.getElementById("color-statistics-text").textContent = stats.count
+        ? `Mean ${stats.mean.toFixed(2)} · RMS ${stats.rms.toFixed(2)} · Peak ${stats.max.toFixed(2)}`
+        : "No visible pixels.";
+      const metricsHost = document.getElementById("color-statistics-metrics");
+      if (metricsHost) {
+        metricsHost.innerHTML = items.map(([label, value]) =>
+          `<div class="result-metric"><dt class="result-metric-label">${escapeHtml(label)}</dt><dd class="result-metric-value">${escapeHtml(value)}</dd></div>`
+        ).join("");
+      }
+      return;
+    }
+    const palette = state.channelDisplay === "heat" ? heatmapColors("inferno")
+      : state.channelDisplay === "cyan" ? heatmapColors("cyan")
+      : state.channelDisplay === "gray" ? null
+      : color ? channelPalette(view) : null;
+    const isRgbPalette = state.channelDisplay === "heat" || state.channelDisplay === "cyan";
+    const bitPlane = state.channelBitPlane;
     const histogram = document.getElementById("color-histogram");
     const context = histogram.getContext("2d");
     const bins = new Uint32Array(256);
     let sum = 0, squares = 0, count = 0;
+    let rSum = 0, rSq = 0, rCount = 0;
+    const rX0 = sharedRegion ? Math.max(0, sharedRegion.x) : 0;
+    const rY0 = sharedRegion ? Math.max(0, sharedRegion.y) : 0;
+    const rX1 = sharedRegion ? Math.min(pixels.width, sharedRegion.x + sharedRegion.width) : 0;
+    const rY1 = sharedRegion ? Math.min(pixels.height, sharedRegion.y + sharedRegion.height) : 0;
     const srcData = pixels.data;
     const outData = output.data;
-    const len = srcData.length;
+    const width = pixels.width;
+    const height = pixels.height;
     const clampByte = new Uint8ClampedArray(1);
-    const mode = view === "red" ? 0 : view === "green" ? 1 : view === "blue" ? 2 : view === "luma" ? 3 : view === "cb" ? 4 : 5;
-    for (let index = 0; index < len; index += 4) {
-      const alpha = srcData[index + 3];
-      outData[index + 3] = alpha;
-      if (!alpha) continue;
-      let raw;
-      if (mode < 3) {
-        raw = srcData[index + mode];
-      } else if (mode === 3) {
-        raw = 0.299 * srcData[index] + 0.587 * srcData[index + 1] + 0.114 * srcData[index + 2];
-      } else if (mode === 4) {
-        raw = 128 - 0.168736 * srcData[index] - 0.331264 * srcData[index + 1] + 0.5 * srcData[index + 2];
-      } else {
-        raw = 128 + 0.5 * srcData[index] - 0.418688 * srcData[index + 1] - 0.081312 * srcData[index + 2];
+    const mode = view === "red" ? 0 : view === "green" ? 1 : view === "blue" ? 2 : view === "alpha" ? 6 : view === "luma" ? 3 : view === "cb" ? 4 : 5;
+    for (let y = 0, index = 0; y < height; y++) {
+      const inRegionY = sharedRegion && y >= rY0 && y < rY1;
+      for (let x = 0; x < width; x++, index += 4) {
+        const alpha = srcData[index + 3];
+        outData[index + 3] = mode === 6 ? 255 : alpha;
+        if (mode !== 6 && !alpha) continue;
+        let raw;
+        if (mode < 3) {
+          raw = srcData[index + mode];
+        } else if (mode === 6) {
+          raw = alpha;
+        } else if (mode === 3) {
+          raw = 0.299 * srcData[index] + 0.587 * srcData[index + 1] + 0.114 * srcData[index + 2];
+        } else if (mode === 4) {
+          raw = 128 - 0.168736 * srcData[index] - 0.331264 * srcData[index + 1] + 0.5 * srcData[index + 2];
+        } else {
+          raw = 128 + 0.5 * srcData[index] - 0.418688 * srcData[index + 1] - 0.081312 * srcData[index + 2];
+        }
+        clampByte[0] = raw;
+        const value = clampByte[0];
+        const displayed = bitPlane < 8 ? (((value >>> bitPlane) & 1) ? 255 : 0) : value;
+        if (isRgbPalette) {
+          const entry = palette[displayed];
+          outData[index] = entry[0];
+          outData[index + 1] = entry[1];
+          outData[index + 2] = entry[2];
+        } else if (palette) {
+          const pi = displayed * 3;
+          outData[index] = palette[pi];
+          outData[index + 1] = palette[pi + 1];
+          outData[index + 2] = palette[pi + 2];
+        } else {
+          outData[index] = outData[index + 1] = outData[index + 2] = displayed;
+        }
+        bins[value]++;
+        sum += value;
+        squares += value * value;
+        count++;
+        if (inRegionY && x >= rX0 && x < rX1) {
+          rSum += value;
+          rSq += value * value;
+          rCount++;
+        }
       }
-      clampByte[0] = raw;
-      const value = clampByte[0];
-      if (palette) {
-        const pi = value * 3;
-        outData[index] = palette[pi];
-        outData[index + 1] = palette[pi + 1];
-        outData[index + 2] = palette[pi + 2];
-      } else {
-        outData[index] = outData[index + 1] = outData[index + 2] = value;
-      }
-      bins[value]++;
-      sum += value;
-      squares += value * value;
-      count++;
     }
     let peak = 1;
     for (let i = 0; i < 256; i++) if (bins[i] > peak) peak = bins[i];
@@ -2484,17 +2854,26 @@ function renderLuminanceGradient() {
     }
     const mean = count ? sum / count : 0;
     const deviation = count ? Math.sqrt(Math.max(0, squares / count - mean * mean)) : 0;
+    const regionMean = rCount ? rSum / rCount : null;
+    const regionDev = rCount ? Math.sqrt(Math.max(0, rSq / rCount - regionMean * regionMean)) : null;
     document.getElementById("color-statistics-text").textContent = count
       ? `Mean ${mean.toFixed(1)} · Standard deviation ${deviation.toFixed(1)}`
       : "No visible pixels.";
     const metricsHost = document.getElementById("color-statistics-metrics");
     if (metricsHost) {
-      metricsHost.innerHTML = [
+      const items = [
         ["Channel", channelName],
         ["Mean intensity", count ? mean.toFixed(1) : "—"],
         ["Standard deviation", count ? deviation.toFixed(1) : "—"],
         ["Visible pixels", count.toLocaleString()],
-      ].map(([label, value]) =>
+      ];
+      if (regionMean != null) {
+        items.push(
+          ["Region mean", regionMean.toFixed(1)],
+          ["Region SD", regionDev.toFixed(1)],
+        );
+      }
+      metricsHost.innerHTML = items.map(([label, value]) =>
         `<div class="result-metric"><dt class="result-metric-label">${escapeHtml(label)}</dt><dd class="result-metric-value">${escapeHtml(value)}</dd></div>`
       ).join("");
     }
@@ -2781,17 +3160,32 @@ async function renderFastELA() {
       out.set(source.pixels.data);
       context.putImageData(output, 0, 0);
     } else if (opacity >= 1) {
-      forensicCanvas.drawELAPreview(context, differences, width, height, gain, output);
+      forensicCanvas.drawELAPreview(context, differences, width, height, gain, output, {
+        threshold: state.elaThreshold,
+        display: state.elaDisplay,
+      });
     } else {
       const orig = source.pixels.data;
       const inv = 1 - opacity;
+      const elaCanvas = forensicCanvas.drawELAPreview(context, differences, width, height, gain, output, {
+        threshold: state.elaThreshold,
+        display: state.elaDisplay,
+        commit: false,
+      });
+      const elaData = elaCanvas.data;
+      const thr = state.elaThreshold;
       for (let index = 0; index < out.length; index += 4) {
-        const d0 = differences[index] * gain;
-        const d1 = differences[index + 1] * gain;
-        const d2 = differences[index + 2] * gain;
-        out[index] = orig[index] * inv + (d0 > 255 ? 255 : d0) * opacity;
-        out[index + 1] = orig[index + 1] * inv + (d1 > 255 ? 255 : d1) * opacity;
-        out[index + 2] = orig[index + 2] * inv + (d2 > 255 ? 255 : d2) * opacity;
+        const dr = differences[index], dg = differences[index + 1], db = differences[index + 2];
+        const maxD = dr >= dg ? (dr >= db ? dr : db) : (dg >= db ? dg : db);
+        if (maxD <= thr) {
+          out[index] = orig[index];
+          out[index + 1] = orig[index + 1];
+          out[index + 2] = orig[index + 2];
+        } else {
+          out[index] = orig[index] * inv + elaData[index] * opacity;
+          out[index + 1] = orig[index + 1] * inv + elaData[index + 1] * opacity;
+          out[index + 2] = orig[index + 2] * inv + elaData[index + 2] * opacity;
+        }
         out[index + 3] = 255;
       }
       context.putImageData(output, 0, 0);
@@ -2905,6 +3299,11 @@ function initClientToolControls() {
     renderMagnifierAtCurrentPoint(true);
   });
   magnifier.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.magnifierLocked) {
+      event.preventDefault();
+      toggleMagnifierLock();
+      return;
+    }
     const movement = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (!canvasSource || !movement) return;
     event.preventDefault();
@@ -2913,6 +3312,11 @@ function initClientToolControls() {
     point.mx = Math.max(0, Math.min(sourceImgElement.naturalWidth - 1, point.mx + movement[0] * distance));
     point.my = Math.max(0, Math.min(sourceImgElement.naturalHeight - 1, point.my + movement[1] * distance));
     renderMagnifierAtCurrentPoint(true);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.activeTab === "tab-magnifier" && state.magnifierLocked) {
+      toggleMagnifierLock();
+    }
   });
   magnifierView.onLayout = () => renderMagnifierAtCurrentPoint();
 
@@ -3015,15 +3419,27 @@ function initClientToolControls() {
   }, { passive: false });
 
   initSubtabs("color", tab => {
-    const gradient = tab.dataset.viewMode === "gradient";
-    document.getElementById("color-channel-controls").hidden = gradient;
-    document.getElementById("color-gradient-controls").hidden = !gradient;
+    const mode = tab.dataset.viewMode;
+    document.getElementById("color-channel-controls").hidden = mode !== "channels";
+    document.getElementById("color-gradient-controls").hidden = mode !== "gradient";
+    document.getElementById("color-edge-controls").hidden = mode !== "edge";
     if (state.activeTab === "tab-luminance") schedule(renderLuminanceGradient);
   });
   initSubtabs("thumbnail", drawThumbnailOverlay);
   for (const id of ["color-view", "channel-color"]) {
     document.getElementById(id).addEventListener("change", () => schedule(renderLuminanceGradient));
   }
+  const bitPlaneSlider = document.getElementById("channel-bit-plane");
+  bitPlaneSlider?.addEventListener("input", () => {
+    state.channelBitPlane = bitPlaneSlider.valueAsNumber;
+    const out = document.getElementById("channel-bit-plane-val");
+    if (out) out.value = bitPlaneSlider.value;
+    schedule(renderLuminanceGradient);
+  });
+  document.getElementById("channel-display-select")?.addEventListener("change", (event) => {
+    state.channelDisplay = event.currentTarget.value;
+    schedule(renderLuminanceGradient);
+  });
   const luminanceButtons = document.querySelectorAll(".lum-preset-btn");
   const luminanceRange = bindRange("luminance-intensity", "luminanceIntensity", (value) => {
     selectPreset(luminanceButtons, "lum", value);
@@ -3038,6 +3454,25 @@ function initClientToolControls() {
   for (const id of ["luminance-normalize", "luminance-equalize"]) {
     document.getElementById(id).addEventListener("change", renderLuminanceGradient);
   }
+  document.getElementById("luminance-mode-select")?.addEventListener("change", (event) => {
+    state.luminanceMode = event.currentTarget.value;
+    document.getElementById("luminance-angle-row").hidden = state.luminanceMode !== "relief";
+    schedule(renderLuminanceGradient);
+  });
+  bindRange("luminance-smooth", "luminanceSmoothRadius", (value) => `${value} px`, renderLuminanceGradient);
+  bindRange("luminance-angle", "luminanceLightAngle", (value) => `${value}°`, renderLuminanceGradient);
+  bindRange("edge-radius", "edgeRadius", (value) => `${value} px`, renderLuminanceGradient);
+  bindRange("edge-smooth", "edgeSmoothRadius", (value) => `${value} px`, renderLuminanceGradient);
+  bindRange("edge-gain", "edgeGain", (value) => `${value}×`, renderLuminanceGradient);
+  document.getElementById("edge-palette-select")?.addEventListener("change", (event) => {
+    state.edgePalette = event.currentTarget.value;
+    schedule(renderLuminanceGradient);
+  });
+  onSharedRegionChange(() => {
+    if (state.activeTab === "tab-luminance" && subtabMode("color") !== "gradient") {
+      schedule(renderLuminanceGradient);
+    }
+  });
   bindRange("noise-amp", "noiseAmplitude", (value) => `${value}×`, renderNoiseAnalysis);
   initSubtabs("noise", (tab) => {
     const view = tab.dataset.viewMode;
@@ -3063,7 +3498,34 @@ function initClientToolControls() {
   initSubtabs("ela", (tab) => {
     state.elaDisplayMode = tab.dataset.viewMode;
     document.getElementById("ghost-palette-control").hidden = state.elaDisplayMode !== "ghost";
+    document.getElementById("ela-diff-options").hidden = state.elaDisplayMode === "ghost";
     if (state.activeTab === "tab-ela") schedule(renderFastELA);
+  });
+  const jpegGridSize = document.getElementById("jpeg-grid-size");
+  const syncGridPhaseOptions = () => {
+    const phaseSelect = document.getElementById("jpeg-grid-phase");
+    if (!phaseSelect) return;
+    const period = Number(selectedChoice("jpeg-grid-size")?.value || 8);
+    for (const option of phaseSelect.options) {
+      if (option.value === "auto") continue;
+      option.disabled = Number(option.value) >= period;
+    }
+    if (phaseSelect.value !== "auto" && Number(phaseSelect.value) >= period) {
+      phaseSelect.value = "auto";
+    }
+  };
+  jpegGridSize?.addEventListener("change", syncGridPhaseOptions);
+  syncGridPhaseOptions();
+  const elaThresholdSlider = document.getElementById("ela-threshold-slider");
+  elaThresholdSlider?.addEventListener("input", () => {
+    state.elaThreshold = elaThresholdSlider.valueAsNumber;
+    const out = document.getElementById("ela-threshold-val");
+    if (out) out.value = elaThresholdSlider.value;
+    schedule(renderFastELA);
+  });
+  document.getElementById("ela-display-select")?.addEventListener("change", (event) => {
+    state.elaDisplay = event.currentTarget.value;
+    schedule(renderFastELA);
   });
   document.getElementById("btn-scan-ghost-curve")?.addEventListener("click", () => {
     const item = state.currentImage;
@@ -3236,12 +3698,15 @@ function executeAnalysis(keys, { skipGhost = false, outputName } = {}) {
 
   async function run(key, signal) {
     const outputs = plannedOutputs(key);
-    const previous = results[key];
+    const rawPrevious = results[key];
+    const previous = key === "keypoint-pairwise" && rawPrevious?.references?.[0]?.id !== state.keypointReferenceId
+      ? null : rawPrevious;
     const requested = job.selectedOutputs.get(key);
-    const pixelTab = key === "keypoint-pairwise" && previous?.references?.[0]?.id === state.keypointReferenceId
+    const pixelTab = key === "keypoint-pairwise" && state.keypointReferenceId
       ? pairwiseTabs.find(tab => tab.pixels && tab.fileName === requested) : null;
-    const projection = pixelTab && previous?.metrics && registration(previous.metrics);
-    const selected = key === "keypoint-pairwise" && !projection ? undefined : requested;
+    const directMode = Boolean(pixelTab?.id === "difference" && isDirectPairwiseMode(state.pairwiseDiffMode));
+    const projection = pixelTab && !directMode && previous?.metrics && registration(previous.metrics);
+    const selected = key === "keypoint-pairwise" && !projection && !directMode ? undefined : requested;
     const skipGhostForRun = key === "jpeg-compression" && job.skipGhost && !selected;
     if (key === "jpeg-compression") job.skipGhost = false;
     if (outputs.length) drafts.set(key, {
@@ -3251,7 +3716,7 @@ function executeAnalysis(keys, { skipGhost = false, outputName } = {}) {
     });
     const sections = key === "metadata" && outputs.length
       ? ["meta-tab-structure", ...outputs.map(file => `output-metadata-${file.name}`)] : [];
-    if (key === "keypoint-pairwise") sections.push(`output-${key}-${selected || pairwiseTabs[0].fileName}`);
+    if (key === "keypoint-pairwise") sections.push(`output-${key}-${selected || "pairwise_orb_matches.png"}`);
     setToolBusy(key, true, "analysis", sections);
     if (outputs.length) renderDeepDiveModules(state.analysisResults?.analyses, key);
     updateStatus();
@@ -3260,12 +3725,24 @@ function executeAnalysis(keys, { skipGhost = false, outputName } = {}) {
       : key === "keypoint-pairwise" ? targetReferences(image, state.sessionImages).filter(item => item.role === "compare" && item.id === state.keypointReferenceId)
       : [];
     const readGhostValue = name => document.getElementById(`ghost-quality-${name}`).valueAsNumber;
-    const settings = projection ? { ...projection, view: pixelTab.id }
+    const settings = (projection || directMode) ? {
+        ...(projection || {}),
+        view: pixelTab.id,
+        mode: pixelTab.id === "difference" ? state.pairwiseDiffMode : "aligned",
+        visualization: pixelTab.id === "difference" ? state.pairwiseDiffViz : "rgb",
+        gain: state.pairwiseDiffGain,
+        threshold: state.pairwiseDiffThreshold,
+        swap: state.pairwiseSwap,
+      }
       : key === "keypoint" ? readSpatialOptions()
       : key === "jpeg-compression" ? {
         skipGhost: skipGhostForRun,
         gridSize: Number(selectedChoice("jpeg-grid-size").value),
         gridView: selectedChoice("jpeg-grid-view").value,
+        gridPhase: (() => {
+          const val = document.getElementById("jpeg-grid-phase")?.value;
+          return val && val !== "auto" ? Number(val) : null;
+        })(),
         dctPalette: document.getElementById("dct-palette").value,
         ghostRange: {
           palette: document.getElementById("ghost-map-palette").value, min: readGhostValue("min"), max: readGhostValue("max"), step: readGhostValue("step") },
@@ -3297,7 +3774,7 @@ function executeAnalysis(keys, { skipGhost = false, outputName } = {}) {
       return;
     }
     if (!outputs.length && state.comparingTools.has(key) && !state.canvasComparisonTools.has(key)) setToolComparison(key, null);
-    if (projection && result.status === "error") {
+    if ((projection || directMode) && result.status === "error") {
       result.evidence_files.push({ name: selected, category: pixelTab.category, label: pixelTab.label,
         unavailableReason: result.findings[0] });
     } else if (selected && result.status === "error" && previous) {
@@ -3547,6 +4024,14 @@ const evidenceKindLabels = {
 
 const metricLabels = {
   rgb_rmse: "RGB root mean square error",
+  mean_absolute_rgb_error: "Mean absolute RGB error",
+  maximum_channel_error: "Maximum channel error",
+  psnr_db: "PSNR (dB)",
+  changed_pixels: "Changed pixels",
+  changed_pixels_percent: "Changed pixels (%)",
+  ignore_threshold: "Ignore threshold",
+  swapped: "A/B swapped",
+  method: "Alignment mode",
   target_overlap_percent: "Target overlap (%)",
   mean_difference: "Mean difference",
   max_difference: "Maximum difference",
@@ -3656,7 +4141,7 @@ function scopeToolEntryForTab(tool, key, entry, activeTab) {
     : (entry.evidence_files || []);
 
   if (key === "keypoint-pairwise" && activeTab?.pixels) {
-    return { ...entry, seconds: activeFiles[0]?.seconds, evidence_files: activeFiles, metrics: entry.metrics.comparison, findings: [],
+    return { ...entry, seconds: activeFiles[0]?.seconds, evidence_files: activeFiles, metrics: entry.metrics?.comparison ?? {}, findings: [],
       limitations: ["Registration error, lighting, motion and compression can all produce differences."] };
   }
   if (key === "keypoint-pairwise") {
@@ -3739,24 +4224,175 @@ function pairwisePlaceholder(tab, entry, gallery) {
   const key = "keypoint-pairwise";
   const reference = targetReferences(state.currentImage, state.sessionImages).find(item => item.id === state.keypointReferenceId);
   const file = entry?.evidence_files?.find(item => item.name === tab.fileName);
-  if (file?.url) return false;
+  if (tab.id !== "side-by-side" && tab.id !== "details" && file?.url) return false;
   if (state.comparingTools.has("keypoint")) setToolComparison("keypoint", null);
+  if (reference && tab.id === "side-by-side") {
+    const left = state.pairwiseSwap ? reference : state.currentImage;
+    const right = state.pairwiseSwap ? state.currentImage : reference;
+    const leftLabel = `${left.filename} (A)`;
+    const rightLabel = `${right.filename} (B)`;
+    const grid = document.createElement("section");
+    grid.className = "pairwise-side-by-side";
+    grid.setAttribute("aria-label", "Side-by-side image comparison");
+    for (const [role, item, label] of [["A", left, leftLabel], ["B", right, rightLabel]]) {
+      const meta = item.inspection?.metadata || {};
+      const dims = meta.dimensions ? `${meta.dimensions.width} × ${meta.dimensions.height}` : "—";
+      const card = document.createElement("article");
+      card.className = "pairwise-side-card";
+      const head = document.createElement("div");
+      head.className = "pairwise-side-head";
+      const tag = document.createElement("span");
+      tag.className = "pairwise-side-label";
+      tag.textContent = role;
+      const name = document.createElement("span");
+      name.className = "pairwise-side-name";
+      name.title = item.filename;
+      name.textContent = item.filename;
+      head.append(tag, name);
+      const stage = document.createElement("div");
+      stage.className = "pairwise-side-stage";
+      const img = document.createElement("img");
+      img.src = item.image_url;
+      img.alt = label;
+      stage.append(img);
+      const info = document.createElement("div");
+      info.className = "pairwise-side-meta";
+      info.textContent = `${dims} · ${meta.format || "Image"} · ${item.file.size.toLocaleString()} bytes`;
+      card.append(head, stage, info);
+      grid.append(card);
+      inspectionView(img, "pairwise-side-by-side");
+    }
+    gallery.replaceChildren(grid);
+    return true;
+  }
   if (reference && tab.id === "details") {
-    const rows = fileRows(state.currentImage, reference);
+    const left = state.pairwiseSwap ? reference : state.currentImage;
+    const right = state.pairwiseSwap ? state.currentImage : reference;
+    const leftLabel = `${left.filename} (A)`;
+    const rightLabel = `${right.filename} (B)`;
+    const showMeta = state.pairwiseDetailsView === "metadata";
+
     const panel = document.createElement("section");
-    panel.className = "panel-card pairwise-details";
-    panel.innerHTML = `<table><thead><tr><th>Property</th><th>Target</th><th>Reference</th></tr></thead>
-      <tbody>${rows.map(([label, left, right]) => `<tr><th scope="row">${escapeHtml(label)}</th>
-        <td>${escapeHtml(String(left))}</td><td class="${left !== right ? "pairwise-changed" : ""}">${escapeHtml(String(right))}</td></tr>`).join("")}</tbody></table>
-      <p class="evidence-card-caption">Highlighted values differ. A dash means the property was unavailable.</p>`;
+    panel.className = "panel-card pairwise-details space-y-4";
+    const head = document.createElement("div");
+    head.className = "panel-toolbar";
+    const titleWrap = document.createElement("div");
+    const title = document.createElement("h3");
+    title.className = "panel-heading";
+    title.textContent = showMeta ? "Metadata comparison" : "File details";
+    titleWrap.append(title);
+
+    const switcher = document.createElement("div");
+    switcher.className = "pairwise-details-switch";
+    switcher.setAttribute("role", "group");
+    switcher.setAttribute("aria-label", "Details view");
+    for (const [mode, text] of [["summary", "Summary & hashes"], ["metadata", "All metadata"]]) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = text;
+      btn.setAttribute("aria-pressed", String(state.pairwiseDetailsView === mode));
+      btn.onclick = () => {
+        state.pairwiseDetailsView = mode;
+        syncPairwiseControls(true, "details");
+        renderDeepDiveModules(state.analysisResults?.analyses, "keypoint");
+      };
+      switcher.append(btn);
+    }
+
+    if (!showMeta) {
+      const rows = fileRows(left, right);
+      const hashRows = perceptualHashRows(left, right);
+      head.append(titleWrap, switcher);
+      const tableWrap = document.createElement("div");
+      tableWrap.className = "table-scroll-box";
+      tableWrap.innerHTML = `<table><thead><tr><th>Property</th><th title="${escapeHtml(left.filename)}">${escapeHtml(leftLabel)}</th><th title="${escapeHtml(right.filename)}">${escapeHtml(rightLabel)}</th></tr></thead>
+        <tbody>${rows.map(([label, l, r]) => `<tr><th scope="row">${escapeHtml(label)}</th>
+          <td class="${label === "SHA-256" ? "pairwise-mono" : ""}">${escapeHtml(String(l))}</td>
+          <td class="${l !== r ? "pairwise-changed " : ""}${label === "SHA-256" ? "pairwise-mono" : ""}">${escapeHtml(String(r))}</td></tr>`).join("")}</tbody></table>`;
+
+      const hashSection = document.createElement("div");
+      hashSection.className = "space-y-2";
+      hashSection.innerHTML = `<h4 class="panel-heading">Perceptual hash similarity</h4>
+        <div class="table-scroll-box"><table class="pairwise-phash-table"><thead><tr><th>Hash</th><th title="${escapeHtml(left.filename)}">${escapeHtml(leftLabel)}</th><th title="${escapeHtml(right.filename)}">${escapeHtml(rightLabel)}</th><th class="pairwise-phash-dist">Distance</th><th class="pairwise-phash-sim">Similarity</th></tr></thead>
+        <tbody>${hashRows.map(h => {
+          const distText = h.distance == null ? "—" : `${h.distance} / 64`;
+          const simText = h.similarity == null ? "—" : `${h.similarity.toFixed(1)}%`;
+          const diffClass = h.distance != null && h.distance > 0 ? "pairwise-changed" : "";
+          return `<tr><th scope="row">${escapeHtml(h.label)}</th>
+            <td class="pairwise-mono">${escapeHtml(h.targetHash ?? "—")}</td>
+            <td class="pairwise-mono">${escapeHtml(h.referenceHash ?? "—")}</td>
+            <td class="pairwise-phash-dist ${diffClass}">${escapeHtml(distText)}</td>
+            <td class="pairwise-phash-sim">${escapeHtml(simText)}</td></tr>`;
+        }).join("")}</tbody></table></div>
+        <p class="evidence-card-caption">Highlighted values differ. Hamming distance counts differing bits out of 64; smaller distances indicate higher visual similarity. A dash means the value was unavailable.</p>`;
+
+      panel.append(head, tableWrap, hashSection);
+      gallery.replaceChildren(panel);
+      return true;
+    }
+
+    const { rows, counts } = metadataComparisonRows(left, right, { raw: state.pairwiseMetaRaw });
+    const groupSelect = document.getElementById("pairwise-metadata-group");
+    if (groupSelect) {
+      const availableGroups = [...new Set(rows.map(row => row.source))];
+      const currentValue = state.pairwiseMetaGroup;
+      groupSelect.replaceChildren(new Option("All groups", ""), ...availableGroups.map(g => new Option(g, g)));
+      groupSelect.value = availableGroups.includes(currentValue) ? currentValue : "";
+      state.pairwiseMetaGroup = groupSelect.value;
+    }
+    const visible = filterMetadataComparisonRows(rows, state.pairwiseMetaDiffOnly, state.pairwiseMetaSearch, state.pairwiseMetaGroup);
+    const summary = document.createElement("span");
+    summary.className = "text-xs text-zinc-400 font-mono";
+    summary.textContent = `${visible.length} of ${counts.total} tags · ${counts.changed} differing · ${counts.targetOnly} A only · ${counts.referenceOnly} B only`;
+    titleWrap.append(summary);
+    head.append(titleWrap, switcher);
+    panel.append(head);
+
+    if (!visible.length) {
+      const empty = document.createElement("p");
+      empty.className = "evidence-empty";
+      empty.textContent = counts.total
+        ? "No metadata tags match the current filter."
+        : "Neither image contains parsed metadata tags.";
+      panel.append(empty);
+    } else {
+      const tableWrap = document.createElement("div");
+      tableWrap.className = "table-scroll-box";
+      tableWrap.setAttribute("tabindex", "0");
+      tableWrap.setAttribute("role", "region");
+      tableWrap.setAttribute("aria-label", "Side-by-side metadata comparison");
+      tableWrap.innerHTML = `<table class="pairwise-meta-table"><thead><tr><th>Tag</th><th title="${escapeHtml(left.filename)}">${escapeHtml(leftLabel)}</th><th title="${escapeHtml(right.filename)}">${escapeHtml(rightLabel)}</th></tr></thead>
+        <tbody>${visible.map(row => {
+          const leftCls = row.status === "target-only" ? "pairwise-only" : "";
+          const rightCls = row.status === "changed" ? "pairwise-changed" : row.status === "reference-only" ? "pairwise-only" : "";
+          return `<tr>
+            <th scope="row"><span class="pairwise-meta-source">${escapeHtml(row.source)} · ${escapeHtml(row.category)}</span><span class="pairwise-mono">${escapeHtml(row.path)}</span></th>
+            <td class="pairwise-mono ${leftCls}">${escapeHtml(row.targetValue ?? "—")}</td>
+            <td class="pairwise-mono ${rightCls}">${escapeHtml(row.referenceValue ?? "—")}</td>
+          </tr>`;
+        }).join("")}</tbody></table>`;
+      const caption = document.createElement("p");
+      caption.className = "evidence-card-caption";
+      caption.textContent = "Amber cells differ between files. Tinted cells appear in only one file. Use the sidebar to filter; export CSV from Export dossier.";
+      panel.append(tableWrap, caption);
+    }
     gallery.replaceChildren(panel);
     return true;
   }
   const message = galleryEmptyMessage(entry, key);
+  const directMode = tab.id === "difference" && isDirectPairwiseMode(state.pairwiseDiffMode);
   if (file?.unavailableReason) message.textContent = file.unavailableReason;
-  else if (tab.pixels && entry?.status === "complete") {
-    if (!registration(entry.metrics)) {
-      message.textContent = "Too few well-distributed matches for alignment. Choose a closer view of the same scene or an equal-size image for an original-grid comparison.";
+  else if (directMode && reference) {
+    message.textContent = "Measuring direct RGB differences…";
+    if (state.activeTab === "tab-keypoint" && !state.analysisJob?.has(key)) runAnalysisSuite(key, tab.fileName);
+  } else if (tab.pixels && entry?.status === "complete") {
+    if (!entry.metrics?.geometry_status) {
+      message.textContent = "Matching features…";
+      if (state.activeTab === "tab-keypoint" && !state.analysisJob?.has(key)) runAnalysisSuite(key);
+    } else if (!registration(entry.metrics)) {
+      message.textContent = tab.id === "difference"
+        ? "Too few well-distributed matches for alignment. Switch Alignment mode to Direct 1:1 or Resize in the sidebar to compare pixels directly."
+        : "Too few well-distributed matches for alignment. Choose a closer view of the same scene or an equal-size image for an original-grid comparison.";
     } else {
       message.textContent = tab.id === "aligned" ? "Aligning the reference…" : "Measuring RGB differences…";
       if (state.activeTab === "tab-keypoint" && !state.analysisJob?.has(key)) runAnalysisSuite(key, tab.fileName);
@@ -3822,8 +4458,10 @@ function renderDeepDiveModules(analyses, onlyTool) {
     if (tool === "keypoint") switcher.setAttribute("aria-label", key === "keypoint" ? "Copy-move views" : "Pairwise comparison views");
     if (key === "keypoint-pairwise") {
       renderAboutTool("keypoint-main-description", `pairwise-${activeTab.id}`, key);
-      document.querySelector('[data-run-module="keypoint-pairwise"]').classList.toggle("hidden", activeTab.id === "details");
+      syncPairwiseControls(true, activeTab.id);
       document.getElementById("keypoint-reference-status").classList.toggle("hidden", activeTab.id !== "matches");
+    } else if (tool === "keypoint") {
+      syncPairwiseControls(false, activeTab?.id);
     }
     if (key === "keypoint-pairwise" && pairwisePlaceholder(activeTab, entry, gallery)) {
       renderOutputSwitcher(switcher, tabs, activeTab.id, key);
@@ -3935,9 +4573,13 @@ function renderDeepDiveModules(analyses, onlyTool) {
     }
   }
   if (state.activeTab === "tab-keypoint" && activeKeypointKey() === "keypoint-pairwise" &&
-      state.keypointReferenceId && !state.analysisJob?.has("keypoint-pairwise") &&
-      !getDisplayedAnalysis("keypoint-pairwise")) {
-    runAnalysisSuite("keypoint-pairwise");
+      state.keypointReferenceId && !state.analysisJob?.has("keypoint-pairwise")) {
+    const displayed = getDisplayedAnalysis("keypoint-pairwise");
+    const hasOrb = Boolean(displayed?.metrics?.geometry_status);
+    const activePairTab = state.outputFilters["keypoint-pairwise"] ?? "side-by-side";
+    const needsOrb = activePairTab === "matches" || activePairTab === "aligned" ||
+      (activePairTab === "difference" && !isDirectPairwiseMode(state.pairwiseDiffMode));
+    if (needsOrb && !hasOrb) runAnalysisSuite("keypoint-pairwise");
   }
   updateComparisonControls();
 }
@@ -4328,6 +4970,7 @@ function metricLabel(path) {
 function formatMetricValue(value) {
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "number") {
+    if (value === Infinity) return "∞ (identical)";
     if (!Number.isFinite(value)) return "—";
     if (Number.isInteger(value)) return value.toLocaleString();
     if (Math.abs(value) < 0.001) return value.toExponential(2);
@@ -4626,7 +5269,15 @@ function renderRawMetadataTable(rawTags) {
   const count = document.getElementById("exif-tag-count");
   const search = document.getElementById("exif-search-input");
   container.replaceChildren();
-  const groups = metadataGroups(rawTags).map(({ title, info, categories }) => {
+  const rawGroups = metadataGroups(rawTags, { raw: state.exifRaw });
+  const groupSelect = document.getElementById("exif-group-filter");
+  if (groupSelect) {
+    const titles = rawGroups.map(g => g.title);
+    groupSelect.replaceChildren(new Option("All groups", ""), ...titles.map(t => new Option(t, t)));
+    groupSelect.value = titles.includes(state.exifGroup) ? state.exifGroup : "";
+    state.exifGroup = groupSelect.value;
+  }
+  const groups = rawGroups.map(({ title, info, categories }) => {
     const section = document.createElement("section");
     section.className = "panel-card space-y-4";
     section.innerHTML = `
@@ -4672,28 +5323,30 @@ function renderRawMetadataTable(rawTags) {
 
   search.oninput = () => {
     const query = search.value.trim().toLowerCase();
+    const selectedGroup = state.exifGroup.toLowerCase();
     filterShared(query);
     let total = 0, visible = 0;
     for (const { section, sections, title, badge } of groups) {
+      const groupAllowed = !selectedGroup || title === selectedGroup;
       const sourceMatch = title.includes(query);
       let sourceCount = 0;
       for (const { group, rows, name } of sections) {
         const categoryMatch = sourceMatch || name.includes(query);
         let matches = 0;
         for (const { row, text } of rows) {
-          row.hidden = !categoryMatch && !text.includes(query);
+          row.hidden = !groupAllowed || (!categoryMatch && !text.includes(query));
           if (!row.hidden) matches++;
         }
         group.hidden = matches === 0;
         sourceCount += matches;
         total += rows.length;
       }
-      section.hidden = sourceCount === 0;
+      section.hidden = !groupAllowed || sourceCount === 0;
       badge.textContent = sourceCount + (sourceCount === 1 ? " tag" : " tags");
       visible += sourceCount;
     }
     count.textContent = !total ? "No metadata tags found" : !visible ? "No matching tags"
-      : (query ? visible + " of " : "") + total + (total === 1 ? " tag" : " tags");
+      : (query || selectedGroup ? visible + " of " : "") + total + (total === 1 ? " tag" : " tags");
   };
   search.oninput();
 }
@@ -4748,12 +5401,19 @@ function renderGPSMap(gpsData, forceEmbed = false) {
   }
 }
 
-function renderFileDigests(hashes = {}) {
+function renderFileDigests(hashes = {}, perceptualHashes = {}) {
   const list = document.getElementById("file-digest-list");
   if (!list) return;
 
   list.replaceChildren();
-  [["MD5", hashes.md5], ["SHA-1", hashes.sha1], ["SHA-256", hashes.sha256]].forEach(([label, value]) => {
+  [
+    ["MD5", hashes.md5],
+    ["SHA-1", hashes.sha1],
+    ["SHA-256", hashes.sha256],
+    ["aHash (decoded)", perceptualHashes.ahash ?? hashes.ahash],
+    ["dHash (decoded)", perceptualHashes.dhash ?? hashes.dhash],
+    ["pHash (decoded)", perceptualHashes.phash ?? hashes.phash],
+  ].forEach(([label, value]) => {
     const item = document.createElement("div");
     item.className = "metadata-digest-item";
 
@@ -4971,6 +5631,55 @@ function renderExportTab(results) {
     renderPortablePreviews,
   );
   renderPortableExport(state.currentImage, results);
+
+  const current = state.currentImage;
+  const reference = current
+    ? targetReferences(current, state.sessionImages).find(item => item.id === state.keypointReferenceId)
+    : null;
+  const metaCsvBtn = document.getElementById("btn-download-metadata-csv");
+  if (metaCsvBtn) {
+    const rawTags = current?.inspection?.metadata?.raw_tags || {};
+    const parsed = metadataGroups(rawTags, { raw: state.exifRaw });
+    metaCsvBtn.disabled = !current || !parsed.length;
+    metaCsvBtn.onclick = !metaCsvBtn.disabled ? () => {
+      const rows = parsed.flatMap(g => g.categories.flatMap(c => c.entries.map(([path, val]) => [g.title, c.title, path, val])));
+      downloadCsv(imageDownloadName(current.filename, "metadata.csv"), ["Source", "Category", "Tag", "Value"], rows);
+      showToast(`Exported ${rows.length} metadata row${rows.length === 1 ? "" : "s"}.`, "success", 2000);
+    } : null;
+  }
+  const fileDetailsCsvBtn = document.getElementById("btn-download-file-details-csv");
+  if (fileDetailsCsvBtn) {
+    fileDetailsCsvBtn.disabled = !current || !reference;
+    fileDetailsCsvBtn.onclick = !fileDetailsCsvBtn.disabled ? () => {
+      const left = state.pairwiseSwap ? reference : current;
+      const right = state.pairwiseSwap ? current : reference;
+      const leftLabel = `${left.filename} (A)`;
+      const rightLabel = `${right.filename} (B)`;
+      const exportRows = [
+        ...fileRows(left, right).map(([label, l, r]) => [label, l, r, "", ""]),
+        ...perceptualHashRows(left, right).map(h => [
+          h.label, h.targetHash ?? "", h.referenceHash ?? "", h.distance ?? "",
+          h.similarity != null ? h.similarity.toFixed(1) : "",
+        ]),
+      ];
+      downloadCsv(imageDownloadName(current.filename, "file_details_comparison.csv"),
+        ["Property", leftLabel, rightLabel, "Hamming distance (bits)", "Similarity (%)"], exportRows);
+      showToast("File details CSV downloaded.", "success", 2000);
+    } : null;
+  }
+  const metaDiffCsvBtn = document.getElementById("btn-download-metadata-diff-csv");
+  if (metaDiffCsvBtn) {
+    metaDiffCsvBtn.disabled = !current || !reference;
+    metaDiffCsvBtn.onclick = !metaDiffCsvBtn.disabled ? () => {
+      const left = state.pairwiseSwap ? reference : current;
+      const right = state.pairwiseSwap ? current : reference;
+      const { rows } = metadataComparisonRows(left, right, { raw: state.pairwiseMetaRaw });
+      const csvRows = rows.map(row => [row.source, row.category, row.path, row.status, row.targetValue ?? "", row.referenceValue ?? ""]);
+      downloadCsv(imageDownloadName(current.filename, "metadata_comparison.csv"),
+        ["Source", "Category", "Tag", "Status", left.filename, right.filename], csvRows);
+      showToast(`Exported ${csvRows.length} metadata row${csvRows.length === 1 ? "" : "s"}.`, "success", 2000);
+    } : null;
+  }
 }
 
 // ---------------------------------------------------------------------------

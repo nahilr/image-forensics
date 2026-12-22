@@ -398,8 +398,9 @@
               <p class="intake-subtitle">
                 Drop, paste, or choose a local image. Supported formats include JPEG, PNG, WebP, BMP, GIF, and TIFF.
               </p>
-              <div class="mt-5 flex items-center justify-center gap-3">
+              <div class="mt-5 flex flex-wrap items-center justify-center gap-3">
                 <button id="case-dropzone-open-btn" class="case-action-btn primary" type="button">Choose local file</button>
+                <button id="btn-load-practice-pair" class="case-action-btn" type="button">Try practice pair</button>
               </div>
             </div>
 
@@ -564,7 +565,16 @@
                     <h3 class="panel-heading">Metadata by source</h3>
                     <span id="exif-tag-count" role="status" class="text-xs text-zinc-400 font-mono"></span>
                   </div>
-                  <input type="search" id="exif-search-input" aria-label="Filter metadata tags" placeholder="Filter by source, category, tag or value…" class="field-input w-full sm:w-72">
+                  <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    <select id="exif-group-filter" aria-label="Metadata group" class="select-input">
+                      <option value="">All groups</option>
+                    </select>
+                    <label class="dock-checkbox-row whitespace-nowrap">
+                      <input type="checkbox" id="exif-raw-values">
+                      <span>Raw values</span>
+                    </label>
+                    <input type="search" id="exif-search-input" aria-label="Filter metadata tags" placeholder="Filter by source, category, tag or value…" class="field-input flex-1 sm:w-64">
+                  </div>
                 </div>
               </div>
               <section id="shared-tags" class="panel-card mt-4 space-y-3" hidden></section>
@@ -917,6 +927,7 @@
                 <div class="result-metric"><dt class="result-metric-label">Position</dt><dd id="hud-coords" class="result-metric-value">X: -, Y: -</dd></div>
                 <div class="result-metric"><dt class="result-metric-label">Channels</dt><dd id="hud-rgb" class="result-metric-value">RGB: -, -, -</dd></div>
                 <div class="result-metric"><dt class="result-metric-label">Luminance</dt><dd id="hud-luma" class="result-metric-value">Luma: —</dd></div>
+                <div id="hud-delta-row" class="result-metric" hidden><dt class="result-metric-label">Δ RGB (A vs B)</dt><dd id="hud-delta" class="result-metric-value">—</dd></div>
               </dl>
             </section>
           </div>
@@ -930,6 +941,8 @@
                   <button class="segmented-btn flex-1 active" type="button" aria-pressed="true" data-zoom="4">4×</button>
                   <button class="segmented-btn flex-1" type="button" aria-pressed="false" data-zoom="8">8×</button>
                   <button class="segmented-btn flex-1" type="button" aria-pressed="false" data-zoom="16">16×</button>
+                  <button class="segmented-btn flex-1" type="button" aria-pressed="false" data-zoom="32">32×</button>
+                  <button class="segmented-btn flex-1" type="button" aria-pressed="false" data-zoom="64">64×</button>
                 </div>
               </div>
 
@@ -1111,6 +1124,7 @@
           <div class="studio-stage-scrollable space-y-4">
             <div id="color-tablist" class="output-switcher" aria-label="Color views">
               <button type="button" class="output-switcher-btn" id="color-view-gradient" data-view-mode="gradient" aria-selected="true" aria-controls="color-preview-panel">Luminance gradient</button>
+              <button type="button" class="output-switcher-btn" id="color-view-edge" data-view-mode="edge" aria-selected="false" aria-controls="color-preview-panel">Edge strength</button>
               <button type="button" class="output-switcher-btn" id="color-view-channels" data-view-mode="channels" aria-selected="false" aria-controls="color-preview-panel">Color channels</button>
             </div>
             <article class="evidence-card" id="color-preview-panel" role="tabpanel">
@@ -1145,10 +1159,27 @@
                     <label class="segmented-btn" title="Red"><input class="sr-only" type="radio" name="color-view" value="red" aria-label="Red">R</label>
                     <label class="segmented-btn" title="Green"><input class="sr-only" type="radio" name="color-view" value="green" aria-label="Green">G</label>
                     <label class="segmented-btn" title="Blue"><input class="sr-only" type="radio" name="color-view" value="blue" aria-label="Blue">B</label>
+                    <label class="segmented-btn" title="Alpha"><input class="sr-only" type="radio" name="color-view" value="alpha" aria-label="Alpha">A</label>
                     <label class="segmented-btn" title="Luminance (Y)"><input class="sr-only" type="radio" name="color-view" value="luma" aria-label="Luminance (Y)">Y</label>
                     <label class="segmented-btn" title="Chroma blue (Cb)"><input class="sr-only" type="radio" name="color-view" value="cb" aria-label="Chroma blue (Cb)" checked>Cb</label>
                     <label class="segmented-btn" title="Chroma red (Cr)"><input class="sr-only" type="radio" name="color-view" value="cr" aria-label="Chroma red (Cr)">Cr</label>
                   </div>
+                </div>
+                <div class="dock-slider-row">
+                  <div class="dock-slider-head">
+                    <label for="channel-bit-plane" class="dock-label">Bit plane (8 shows all)</label>
+                    <output id="channel-bit-plane-val" for="channel-bit-plane" class="dock-val">8</output>
+                  </div>
+                  <input type="range" id="channel-bit-plane" min="0" max="8" step="1" value="8">
+                </div>
+                <div class="dock-control">
+                  <label for="channel-display-select" class="dock-label">Display</label>
+                  <select id="channel-display-select" class="analysis-select mt-1">
+                    <option value="native" selected>Native / color</option>
+                    <option value="heat">Heat</option>
+                    <option value="gray">Gray</option>
+                    <option value="cyan">Cyan</option>
+                  </select>
                 </div>
                 <label class="dock-checkbox-row" id="channel-color-control">
                   <input type="checkbox" id="channel-color" checked>
@@ -1157,6 +1188,15 @@
                 <canvas id="color-histogram" class="histogram-preview-canvas w-full" width="256" height="68" role="img" aria-label="Selected channel histogram" aria-describedby="color-statistics-text"></canvas>
               </div>
               <div id="color-gradient-controls" class="space-y-4">
+                <div class="dock-control">
+                  <label for="luminance-mode-select" class="dock-label">Display mode</label>
+                  <select id="luminance-mode-select" class="analysis-select mt-1">
+                    <option value="normal" selected>Normal map (RGB)</option>
+                    <option value="relief">Directional relief</option>
+                    <option value="angle">Gradient angle</option>
+                  </select>
+                </div>
+
                 <div class="dock-control">
                   <span class="dock-label">Gain presets</span>
                   <div class="segmented-group w-full" role="group" aria-label="Gradient gain">
@@ -1172,7 +1212,23 @@
                     <label for="luminance-intensity-slider" class="dock-label">Fine gain</label>
                     <span id="luminance-intensity-val" class="dock-val">2.00×</span>
                   </div>
-                  <input type="range" id="luminance-intensity-slider" aria-label="Gradient gain" min="1" max="16" step="0.01" value="2.0">
+                  <input type="range" id="luminance-intensity-slider" aria-label="Gradient gain" min="1" max="100" step="0.5" value="2.0">
+                </div>
+
+                <div class="dock-slider-row">
+                  <div class="dock-slider-head">
+                    <label for="luminance-smooth-slider" class="dock-label">Smoothing radius</label>
+                    <output id="luminance-smooth-val" for="luminance-smooth-slider" class="dock-val">0 px</output>
+                  </div>
+                  <input type="range" id="luminance-smooth-slider" aria-label="Smoothing radius" min="0" max="60" step="1" value="0">
+                </div>
+
+                <div id="luminance-angle-row" class="dock-slider-row" hidden>
+                  <div class="dock-slider-head">
+                    <label for="luminance-angle-slider" class="dock-label">Light angle</label>
+                    <output id="luminance-angle-val" for="luminance-angle-slider" class="dock-val">45°</output>
+                  </div>
+                  <input type="range" id="luminance-angle-slider" aria-label="Light angle" min="0" max="359" step="1" value="45">
                 </div>
 
                 <div class="flex flex-wrap gap-x-4 gap-y-2">
@@ -1184,6 +1240,40 @@
                     <input type="checkbox" id="luminance-equalize">
                     <span>Equalize histogram</span>
                   </label>
+                </div>
+              </div>
+              <div id="color-edge-controls" class="space-y-4" hidden>
+                <div class="dock-slider-row">
+                  <div class="dock-slider-head">
+                    <label for="edge-radius-slider" class="dock-label">RMS window radius</label>
+                    <output id="edge-radius-val" for="edge-radius-slider" class="dock-val">1 px</output>
+                  </div>
+                  <input type="range" id="edge-radius-slider" aria-label="RMS window radius" min="0" max="60" step="1" value="1">
+                </div>
+                <div class="dock-slider-row">
+                  <div class="dock-slider-head">
+                    <label for="edge-smooth-slider" class="dock-label">Smoothing radius</label>
+                    <output id="edge-smooth-val" for="edge-smooth-slider" class="dock-val">0 px</output>
+                  </div>
+                  <input type="range" id="edge-smooth-slider" aria-label="Edge smoothing radius" min="0" max="60" step="1" value="0">
+                </div>
+                <div class="dock-slider-row">
+                  <div class="dock-slider-head">
+                    <label for="edge-gain-slider" class="dock-label">Gain</label>
+                    <output id="edge-gain-val" for="edge-gain-slider" class="dock-val">3×</output>
+                  </div>
+                  <input type="range" id="edge-gain-slider" aria-label="Edge gain" min="1" max="100" step="1" value="3">
+                </div>
+                <div class="dock-control">
+                  <label for="edge-palette-select" class="dock-label">Palette</label>
+                  <select id="edge-palette-select" class="analysis-select mt-1">
+                    <option value="inferno" selected>Inferno</option>
+                    <option value="viridis">Viridis</option>
+                    <option value="magma">Magma</option>
+                    <option value="jet">Jet</option>
+                    <option value="cyan">Cyan</option>
+                    <option value="grayscale">Grayscale</option>
+                  </select>
                 </div>
               </div>
               <div class="dock-slider-row dock-separator">
@@ -1387,6 +1477,25 @@
                 <input type="range" id="ela-scale-slider" aria-label="ELA difference gain" min="0" max="100" step="1" value="20">
               </div>
 
+              <div id="ela-diff-options" class="space-y-3">
+                <div class="dock-slider-row">
+                  <div class="dock-slider-head">
+                    <label for="ela-threshold-slider" class="dock-label">Ignore values up to</label>
+                    <output id="ela-threshold-val" for="ela-threshold-slider" class="dock-val">0</output>
+                  </div>
+                  <input type="range" id="ela-threshold-slider" aria-label="ELA ignore threshold" min="0" max="100" step="1" value="0">
+                </div>
+                <div class="dock-control">
+                  <label for="ela-display-select" class="dock-label">Display</label>
+                  <select id="ela-display-select" class="select-input">
+                    <option value="rgb" selected>RGB</option>
+                    <option value="heat">Heat</option>
+                    <option value="gray">Gray</option>
+                    <option value="cyan">Cyan</option>
+                  </select>
+                </div>
+              </div>
+
               <label class="dock-checkbox-row">
                 <input type="checkbox" id="ela-auto-gain" checked>
                 <span>Automatic gain</span>
@@ -1523,6 +1632,20 @@
                   <label class="segmented-btn"><input class="sr-only" type="radio" name="jpeg-grid-view" value="overlay" checked>Grid overlay</label>
                   <label class="segmented-btn"><input class="sr-only" type="radio" name="jpeg-grid-view" value="phase">Local phase map</label>
                 </div>
+              </div>
+              <div class="dock-control">
+                <label for="jpeg-grid-phase" class="dock-label">Grid phase</label>
+                <select id="jpeg-grid-phase" class="select-input">
+                  <option value="auto" selected>Auto (detected)</option>
+                  <option value="0">0</option>
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4">4</option>
+                  <option value="5">5</option>
+                  <option value="6">6</option>
+                  <option value="7">7</option>
+                </select>
               </div>
               <button type="button" class="case-action-btn w-full justify-center" data-apply-module="jpeg-compression">Apply &amp; rerun</button>
             </details>
@@ -1734,10 +1857,68 @@
                     <option value="">No comparison image added</option>
                   </select>
                 </div>
+                <button type="button" id="pairwise-swap-btn" class="view-btn w-full justify-center hidden" aria-pressed="false">Swap A / B</button>
               </div>
               <p id="keypoint-reference-status" class="text-xs text-zinc-400" aria-live="polite">Pairwise comparison needs one reference image.</p>
               <input type="hidden" id="keypoint-mode" value="copy-move">
               <input type="file" id="compare-file-input" multiple class="hidden" accept="image/*,.tif,.tiff">
+            </div>
+
+            <div id="pairwise-diff-controls" class="dock-card space-y-3 hidden" role="group" aria-label="Difference settings">
+              <div class="dock-card-header"><span>Difference settings</span></div>
+              <div class="dock-control">
+                <span id="pairwise-diff-mode-label" class="dock-label">Alignment mode</span>
+                <div id="pairwise-diff-mode" class="segmented-group dock-choices" role="radiogroup" aria-labelledby="pairwise-diff-mode-label">
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="pairwiseDiffMode" value="aligned" checked>Aligned</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="pairwiseDiffMode" value="direct-grid">Direct 1:1</label>
+                  <label class="segmented-btn"><input class="sr-only" type="radio" name="pairwiseDiffMode" value="direct-resize">Resize</label>
+                </div>
+              </div>
+              <div class="dock-control">
+                <label for="pairwise-diff-viz" class="dock-label">Visualization</label>
+                <select id="pairwise-diff-viz" class="analysis-select mt-1">
+                  <option value="rgb" selected>RGB amplified</option>
+                  <option value="heatmap">Heat map (inferno)</option>
+                  <option value="mask">Threshold mask</option>
+                  <option value="signed">Luminance signed</option>
+                </select>
+              </div>
+              <div id="pairwise-diff-gain-row" class="dock-slider-row">
+                <div class="dock-slider-head">
+                  <label for="pairwise-diff-gain" class="dock-label">Amplification</label>
+                  <output class="dock-val" for="pairwise-diff-gain">4×</output>
+                </div>
+                <input type="range" id="pairwise-diff-gain" min="1" max="100" step="1" value="4">
+              </div>
+              <div class="dock-slider-row">
+                <div class="dock-slider-head">
+                  <label for="pairwise-diff-threshold" class="dock-label">Ignore threshold</label>
+                  <output class="dock-val" for="pairwise-diff-threshold">0</output>
+                </div>
+                <input type="range" id="pairwise-diff-threshold" min="0" max="100" step="1" value="0">
+              </div>
+            </div>
+
+            <div id="pairwise-metadata-controls" class="dock-card space-y-3 hidden" role="group" aria-label="Metadata comparison filters">
+              <div class="dock-card-header"><span>Metadata comparison</span></div>
+              <div class="dock-control">
+                <label for="pairwise-metadata-group" class="dock-label">Metadata group</label>
+                <select id="pairwise-metadata-group" class="analysis-select mt-1">
+                  <option value="">All groups</option>
+                </select>
+              </div>
+              <label class="dock-checkbox-row">
+                <input type="checkbox" id="pairwise-metadata-diff-only">
+                <span>Differences only</span>
+              </label>
+              <label class="dock-checkbox-row">
+                <input type="checkbox" id="pairwise-metadata-raw">
+                <span>Raw values</span>
+              </label>
+              <div class="dock-control">
+                <label for="pairwise-metadata-search" class="dock-label">Filter tags</label>
+                <input type="search" id="pairwise-metadata-search" placeholder="Source, tag, or value…" class="field-input">
+              </div>
             </div>
 
             <form id="clone-settings" class="dock-card space-y-3" aria-label="Spatial copy-move settings">
@@ -1767,8 +1948,29 @@
                 <input type="checkbox" name="showQuantized">
                 <span>Show quantized blocks</span>
               </label>
+              <div class="dock-slider-row">
+                <div class="dock-slider-head">
+                  <label for="clone-minContrast" class="dock-label">Minimum contrast</label>
+                  <output class="dock-val" for="clone-minContrast">0</output>
+                </div>
+                <input type="range" id="clone-minContrast" name="minContrast" min="0" max="100" step="1" value="0">
+              </div>
+              <div class="dock-slider-row">
+                <div class="dock-slider-head">
+                  <label for="clone-minSeparation" class="dock-label">Minimum separation (px)</label>
+                  <output class="dock-val" for="clone-minSeparation">0</output>
+                </div>
+                <input type="range" id="clone-minSeparation" name="minSeparation" min="0" max="250" step="1" value="0">
+              </div>
+              <div class="dock-slider-row">
+                <div class="dock-slider-head">
+                  <label for="clone-minPairs" class="dock-label">Minimum block pairs</label>
+                  <output class="dock-val" for="clone-minPairs">1</output>
+                </div>
+                <input type="range" id="clone-minPairs" name="minPairs" min="1" max="50" step="1" value="1">
+              </div>
               <div class="dock-control">
-                <label for="clone-maxMatchError" class="dock-label">Max approximate match error (0–255)</label>
+                <label for="clone-maxMatchError" class="dock-label">Mean RGB tolerance (0–255)</label>
                 <input id="clone-maxMatchError" type="number" min="0" max="255" step="0.5" name="maxMatchError" class="field-input" placeholder="Any">
               </div>
               <div class="dock-control">
@@ -1900,6 +2102,16 @@
                   <button id="btn-download-md" type="button" class="case-action-btn primary" disabled>Markdown (.md)</button>
                   <button id="btn-download-txt" type="button" class="case-action-btn" disabled>Plain text (.txt)</button>
                   <button id="btn-download-json" type="button" class="case-action-btn" disabled>JSON (.json)</button>
+                </div>
+              </div>
+
+              <div class="panel-card space-y-3">
+                <h3 class="panel-heading">CSV exports</h3>
+                <p class="panel-subtext">CSV files may contain private information such as GPS coordinates or device serial numbers.</p>
+                <div class="flex flex-wrap gap-2">
+                  <button id="btn-download-metadata-csv" type="button" class="case-action-btn" disabled>Metadata (.csv)</button>
+                  <button id="btn-download-file-details-csv" type="button" class="case-action-btn" disabled>File details comparison (.csv)</button>
+                  <button id="btn-download-metadata-diff-csv" type="button" class="case-action-btn" disabled>Metadata comparison (.csv)</button>
                 </div>
               </div>
 
