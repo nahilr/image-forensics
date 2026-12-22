@@ -1,5 +1,6 @@
 import { alignThumbnailProof } from "./forensic_canvas.js";
 import { displayImageBytes } from "./local-inspector.js";
+import { isDirectPairwiseMode } from "./pairwise.js";
 
 export const automaticKeys = ["metadata", "ela", "statistical", "jpeg-compression", "keypoint", "shadow"];
 export const suiteKeys = ["metadata", "ela", "statistical", "jpeg-compression", "keypoint", "shadow"];
@@ -98,7 +99,8 @@ function runWorker(key, image, references, signal, options, extra = {}, onProgre
     signal.throwIfAborted();
     const id = crypto.randomUUID();
     const pairwise = key === "keypoint-pairwise";
-    const worker = pairwise && options?.matrix
+    const directPairwise = pairwise && isDirectPairwiseMode(options?.mode);
+    const worker = pairwise && (options?.matrix || directPairwise)
       ? new Worker(new URL("./pairwise.worker.js", import.meta.url), { type: "module" })
       : pairwise || key === "keypoint-regions"
       ? new Worker(new URL("./local-keypoint.worker.js", import.meta.url), { type: "module" })
@@ -575,15 +577,29 @@ export async function analyzeModule(key, image, references, signal, options, onO
         onOutput(null, partial);
       });
       signal.throwIfAborted();
-      if (key === "keypoint-pairwise" && options?.matrix) {
+      const directPairwise = isDirectPairwiseMode(options?.mode);
+      if (key === "keypoint-pairwise" && (options?.matrix || directPairwise)) {
         const diff = options.view === "difference";
-        result.metrics = { comparison: { registration: options.method, ...output.metrics } };
+        const { method: resolvedMethod, ...comparisonMetrics } = output.metrics;
+        const thresholdNote = options.threshold ? ` (> ${options.threshold})` : "";
+        const vizLabels = {
+          rgb: `Absolute RGB difference · ${options.gain ?? 4}×${thresholdNote}`,
+          heatmap: `Difference heat map · ${options.gain ?? 4}×${thresholdNote}`,
+          mask: `Changed-pixel mask${thresholdNote}`,
+          signed: `Signed luminance difference · ${options.gain ?? 4}×${thresholdNote}`,
+        };
+        const method = resolvedMethod || options.method;
+        const swapNote = output.metrics.swapped ? " · A/B swapped" : "";
+        const label = diff
+          ? `${vizLabels[options.visualization] ?? vizLabels.rgb}${swapNote}`
+          : `Reference in target coordinates${swapNote}`;
+        result.metrics = { comparison: { registration: method, ...comparisonMetrics } };
         result.evidence_files.push(evidence(options.outputName, output.evidence,
-          diff ? "Absolute RGB difference · 4×" : "Reference in target coordinates",
+          label,
           true, diff ? "Difference" : "Registration", {
             kind: diff ? "difference" : "comparison",
-            description: `${options.method}. ${diff
-              ? "Brighter channels differ more. Display gain is 4×, measurements use unscaled values."
+            description: `${method}${swapNote}. ${diff
+              ? `Error metrics (MAE, RMSE, PSNR) use unscaled 0–255 values${options.threshold ? `; ignore threshold ${options.threshold} applies to the preview and changed-pixel count` : ""}.`
               : "Use Compare to slide between images or Overlay to blend them."} Transparent pixels are excluded.`,
           }));
       } else describeWorkerResult(result, output);
