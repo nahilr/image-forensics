@@ -76,13 +76,60 @@
       </button>
 
       <div class="ribbon-run-group">
-        <button id="btn-run-all" class="btn-ribbon-run" type="button" title="Run the full single-image analysis suite, including JPEG ghost and copy-move" disabled>
-          <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/>
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-          </svg>
-          <span>Run analysis</span>
-        </button>
+        <div class="ribbon-run-split">
+          <button id="btn-run-all" class="btn-ribbon-run" type="button" title="Run the full single-image analysis suite, including JPEG ghost and copy-move" disabled>
+            <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/>
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+            </svg>
+            <span>Run</span>
+          </button>
+          <button id="btn-run-menu-toggle" class="btn-ribbon-run-chevron" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More analysis options" popovertarget="run-analysis-menu" title="More analysis options" disabled>
+            <svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4.25 6.25 8 10l3.75-3.75"/>
+            </svg>
+          </button>
+          <div id="run-analysis-menu" class="run-analysis-menu" popover="auto">
+            <div focusgroup="menu nomemory" aria-labelledby="btn-run-menu-toggle">
+              <button type="button" data-run-action="all-available">
+                <span class="run-menu-title">Run all analyses</span>
+                <span id="run-all-available-desc" class="run-menu-desc">Full suite, incl. JPEG ghost &amp; copy-move</span>
+              </button>
+              <button type="button" data-run-action="quick">
+                <span class="run-menu-title">Quick refresh</span>
+                <span class="run-menu-desc">Single-image suite, skipping JPEG ghost sweep</span>
+              </button>
+              <hr aria-hidden="true">
+              <button type="button" data-run-action="module" data-module="metadata">
+                <span class="run-menu-title">Metadata</span>
+              </button>
+              <button type="button" data-run-action="module" data-module="ela">
+                <span class="run-menu-title">Error level analysis</span>
+              </button>
+              <button type="button" data-run-action="module" data-module="statistical">
+                <span class="run-menu-title">Frequency analysis</span>
+              </button>
+              <button type="button" data-run-action="module" data-module="jpeg-compression">
+                <span class="run-menu-title">JPEG compression &amp; ghost</span>
+              </button>
+              <button type="button" data-run-action="module" data-module="keypoint">
+                <span class="run-menu-title">Copy-move search</span>
+              </button>
+              <button type="button" data-run-action="module" data-module="shadow">
+                <span class="run-menu-title">Shadow &amp; solar</span>
+              </button>
+              <hr aria-hidden="true">
+              <button type="button" data-run-action="module" data-module="keypoint-pairwise">
+                <span class="run-menu-title">Pairwise matching</span>
+                <span class="run-menu-desc" data-module-hint="keypoint-pairwise">Select a comparison image first</span>
+              </button>
+              <button type="button" data-run-action="module" data-module="prnu">
+                <span class="run-menu-title">Reference residuals</span>
+                <span class="run-menu-desc" data-module-hint="prnu">Add a matching-size reference first</span>
+              </button>
+            </div>
+          </div>
+        </div>
 
         <div id="ribbon-progress-container" class="hidden ribbon-progress-pill">
           <svg aria-hidden="true" focusable="false" class="w-3.5 h-3.5 text-white animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -90,6 +137,11 @@
             <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
           </svg>
           <span id="ribbon-progress-pct" class="font-mono text-xs text-white">0%</span>
+          <button id="btn-stop-analysis" class="btn-ribbon-stop" type="button" title="Stop running analyses" aria-label="Stop running analyses">
+            <svg aria-hidden="true" focusable="false" viewBox="0 0 12 12" fill="currentColor">
+              <rect x="2.25" y="2.25" width="7.5" height="7.5" rx="1.25"/>
+            </svg>
+          </button>
         </div>
         <span id="task-status" class="task-status" role="status" aria-live="polite" aria-atomic="true"></span>
       </div>

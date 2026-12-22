@@ -1344,9 +1344,17 @@ function updateCaseControls() {
   }
   disable("btn-clear-local", state.intakeBusy || !state.sessionImages.length);
   const suiteBusy = Boolean(state.analysisJob);
+  const runAllDisabled = state.intakeBusy || !state.currentImage || suiteBusy || advancedViews.active();
   const runAll = document.getElementById("btn-run-all");
-  runAll.disabled = state.intakeBusy || !state.currentImage || suiteBusy || advancedViews.active();
+  runAll.disabled = runAllDisabled;
   setRunButtonBusy(runAll, suiteBusy);
+  const runMenuToggle = document.getElementById("btn-run-menu-toggle");
+  if (runMenuToggle) runMenuToggle.disabled = runAllDisabled;
+  if (runAllDisabled) {
+    const runMenu = document.getElementById("run-analysis-menu");
+    if (runMenu?.matches?.(":popover-open")) runMenu.hidePopover();
+  }
+  updateRunMenuState();
   for (const btn of document.querySelectorAll("[data-run-module]")) {
     const key = btn.dataset.runModule;
     const metadataTab = key === "metadata" ? document.querySelector("#metadata-tablist [aria-selected=true]") : null;
@@ -3588,6 +3596,186 @@ function initClientToolControls() {
     }
   });
   document.getElementById("btn-run-all").addEventListener("click", () => runAnalysisSuite("all"));
+  document.getElementById("btn-stop-analysis")?.addEventListener("click", stopRunningAnalyses);
+  initRunAnalysisMenu();
+}
+
+function getAvailableRunContext(image = state.currentImage) {
+  if (!image) return { hasCompare: false, hasResiduals: false };
+  const hasCompare = Boolean(
+    state.keypointReferenceId &&
+    targetReferences(image, state.sessionImages).some(item => item.role === "compare" && item.id === state.keypointReferenceId)
+  );
+  const hasResiduals = matchingResidualReferences(image, state.sessionImages).length > 0;
+  return { hasCompare, hasResiduals };
+}
+
+function updateRunMenuState() {
+  const menu = document.getElementById("run-analysis-menu");
+  if (!menu) return;
+  const { hasCompare, hasResiduals } = getAvailableRunContext();
+  const desc = document.getElementById("run-all-available-desc");
+  if (desc) {
+    desc.textContent = hasCompare && hasResiduals
+      ? "Full suite, pairwise matching & reference residuals"
+      : hasCompare
+        ? "Full suite & pairwise matching"
+        : hasResiduals
+          ? "Full suite & reference residuals"
+          : "Full suite, incl. JPEG ghost & copy-move";
+  }
+  const setModuleState = (mod, enabled, disabledHint) => {
+    const btn = menu.querySelector(`[data-module="${mod}"]`);
+    const hint = menu.querySelector(`[data-module-hint="${mod}"]`);
+    if (btn) btn.disabled = !enabled;
+    if (hint) {
+      hint.textContent = enabled ? "" : disabledHint;
+      hint.hidden = enabled;
+    }
+  };
+  setModuleState("keypoint-pairwise", hasCompare, "Select a comparison image first");
+  setModuleState("prnu", hasResiduals, "Add a matching-size reference first");
+}
+
+function initRunAnalysisMenu() {
+  const toggle = document.getElementById("btn-run-menu-toggle");
+  const menu = document.getElementById("run-analysis-menu");
+  if (!toggle || !menu) return;
+  const group = menu.querySelector('[focusgroup~="menu"]');
+  let enterOnOpen = false;
+  let pointerDownOnToggle = false;
+  let lastPointerActivation = false;
+
+  const menuItems = () => [...menu.querySelectorAll("button")].filter(item => !item.disabled);
+  const positionFallback = () => {
+    if (CSS.supports("position-area: block-end")) return;
+    const rect = toggle.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    const gap = 5;
+    let left = rect.right - menuRect.width;
+    let top = rect.bottom + gap;
+    if (top + menuRect.height > window.innerHeight - 8) top = rect.top - menuRect.height - gap;
+    left = Math.max(8, Math.min(left, window.innerWidth - menuRect.width - 8));
+    top = Math.max(8, Math.min(top, window.innerHeight - menuRect.height - 8));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+  };
+
+  if (!("focusGroup" in HTMLElement.prototype) && group) {
+    group.setAttribute("role", "menu");
+    group.querySelectorAll("button:not([role])").forEach(item => item.setAttribute("role", "menuitem"));
+    group.addEventListener("keydown", (event) => {
+      if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+      const items = menuItems();
+      if (!items.length) return;
+      const current = items.indexOf(document.activeElement);
+      const next = current < 0 ? 0 : (current + (event.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      items[next].focus({ preventScroll: true });
+    }, true);
+  }
+  if (group) {
+    group.addEventListener("keydown", (event) => {
+      if (event.key !== "Home" && event.key !== "End") return;
+      const items = menuItems();
+      if (!items.length) return;
+      event.preventDefault();
+      (event.key === "Home" ? items[0] : items.at(-1)).focus({ preventScroll: true });
+    });
+  }
+
+  toggle.addEventListener("pointerdown", () => { pointerDownOnToggle = true; });
+  toggle.addEventListener("click", () => {
+    enterOnOpen = !pointerDownOnToggle;
+    pointerDownOnToggle = false;
+  });
+  toggle.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown") return;
+    event.preventDefault();
+    if (!menu.matches(":popover-open")) {
+      enterOnOpen = true;
+      toggle.click();
+    } else {
+      menuItems()[0]?.focus({ preventScroll: true });
+    }
+  });
+  menu.addEventListener("toggle", (event) => {
+    const open = event.newState === "open";
+    toggle.setAttribute("aria-expanded", String(open));
+    if (!open) {
+      enterOnOpen = false;
+      return;
+    }
+    updateRunMenuState();
+    positionFallback();
+    if (enterOnOpen) {
+      enterOnOpen = false;
+      menuItems()[0]?.focus({ preventScroll: true });
+    } else {
+      toggle.focus({ preventScroll: true });
+    }
+  });
+  menu.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      toggle.focus({ preventScroll: true });
+      menu.hidePopover();
+    } else if (event.key === "Tab") {
+      menu.hidePopover();
+    }
+  });
+  menu.addEventListener("pointermove", (event) => {
+    const item = event.target.closest("button:not(:disabled)");
+    if (!item || !menu.contains(item) || document.activeElement === item) return;
+    item.focus({ preventScroll: true });
+  });
+  menu.addEventListener("pointerdown", () => { lastPointerActivation = true; });
+  menu.addEventListener("pointercancel", () => { lastPointerActivation = false; });
+  menu.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") lastPointerActivation = false;
+  });
+  menu.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-run-action]");
+    if (!button || button.disabled) return;
+    const action = button.dataset.runAction;
+    const mod = button.dataset.module;
+    const fromPointer = lastPointerActivation;
+    lastPointerActivation = false;
+    menu.hidePopover();
+    if (!fromPointer) toggle.focus({ preventScroll: true });
+    if (action === "all-available") {
+      runAllAnalyses();
+    } else if (action === "quick") {
+      runAnalysisSuite("quick");
+    } else if (action === "module" && mod) {
+      runAnalysisSuite(mod);
+    }
+  });
+  document.addEventListener("focusin", (event) => {
+    if (!menu.matches(":popover-open")) return;
+    if (!menu.contains(event.target) && event.target !== toggle) menu.hidePopover();
+  });
+}
+
+function stopRunningAnalyses() {
+  if (!state.analysisJob) return;
+  cancelAnalysis();
+  renderAnalysisViews();
+  setSystemStatus("Analysis stopped", "neutral");
+  const runAll = document.getElementById("btn-run-all");
+  if (runAll && !runAll.disabled) runAll.focus({ preventScroll: true });
+}
+
+function runAllAnalyses() {
+  if (!state.currentImage || state.intakeBusy || advancedViews.active() || state.analysisJob) return;
+  const { hasCompare, hasResiduals } = getAvailableRunContext(state.currentImage);
+  const keys = [...suiteKeys];
+  if (hasCompare) keys.push("keypoint-pairwise");
+  if (hasResiduals) keys.push("prnu");
+  executeAnalysis(keys);
+  runPcaPreview(state.currentImage);
 }
 
 // ---------------------------------------------------------------------------
@@ -3663,8 +3851,12 @@ function queueAnalysis(job, keys, outputName) {
 function runAnalysisSuite(key = "all", outputName) {
   if (!state.currentImage || state.intakeBusy || advancedViews.active()) return;
   if (state.analysisJob) {
-    if (key !== "all") queueAnalysis(state.analysisJob, [key], outputName);
+    if (key !== "all" && key !== "quick") queueAnalysis(state.analysisJob, [key], outputName);
     updateCaseControls();
+    return;
+  }
+  if (key === "quick") {
+    executeAnalysis(suiteKeys, { skipGhost: true });
     return;
   }
   executeAnalysis(key === "all" ? suiteKeys : [key], { outputName });
