@@ -420,14 +420,112 @@ export class ForensicCanvasEngine {
     }
   }
 
-  processLuminanceGradient(sourceObj, destination, gain, normalize = true, equalize = false) {
+  _boxBlurFloat(src, width, height, radius, sourceRgba = null) {
+    const r = Math.max(0, Math.round(radius));
+    if (r === 0 || width <= 1 || height <= 1) return src;
+    const count = width * height;
+    const temp = new Float32Array(count);
+    const tempW = sourceRgba ? new Float32Array(count) : null;
+    const out = new Float32Array(count);
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      let sum = 0;
+      let wSum = 0;
+      for (let x = -r; x <= r; x++) {
+        const idx = row + Math.max(0, Math.min(width - 1, x));
+        const w = !sourceRgba || sourceRgba[idx * 4 + 3] ? 1 : 0;
+        sum += src[idx] * w;
+        wSum += w;
+      }
+      temp[row] = wSum ? sum / wSum : src[row];
+      if (tempW) tempW[row] = wSum;
+      for (let x = 1; x < width; x++) {
+        const addIdx = row + Math.min(width - 1, x + r);
+        const subIdx = row + Math.max(0, x - r - 1);
+        const addW = !sourceRgba || sourceRgba[addIdx * 4 + 3] ? 1 : 0;
+        const subW = !sourceRgba || sourceRgba[subIdx * 4 + 3] ? 1 : 0;
+        sum += src[addIdx] * addW - src[subIdx] * subW;
+        wSum += addW - subW;
+        temp[row + x] = wSum ? sum / wSum : src[row + x];
+        if (tempW) tempW[row + x] = wSum;
+      }
+    }
+    for (let x = 0; x < width; x++) {
+      let sum = 0;
+      let wSum = 0;
+      for (let y = -r; y <= r; y++) {
+        const idx = Math.max(0, Math.min(height - 1, y)) * width + x;
+        const w = !tempW || tempW[idx] > 0 ? 1 : 0;
+        sum += temp[idx] * w;
+        wSum += w;
+      }
+      out[x] = wSum ? sum / wSum : src[x];
+      for (let y = 1; y < height; y++) {
+        const addIdx = Math.min(height - 1, y + r) * width + x;
+        const subIdx = Math.max(0, y - r - 1) * width + x;
+        const addW = !tempW || tempW[addIdx] > 0 ? 1 : 0;
+        const subW = !tempW || tempW[subIdx] > 0 ? 1 : 0;
+        sum += temp[addIdx] * addW - temp[subIdx] * subW;
+        wSum += addW - subW;
+        out[y * width + x] = wSum ? sum / wSum : src[y * width + x];
+      }
+    }
+    return out;
+  }
+
+  _writeGradientPixel(output, index, dx, dy, gain, normalize, mode, cosA, sinA, alpha) {
+    if (mode === "relief") {
+      const slope = (cosA * dx + sinA * dy) * gain;
+      const v = 128 + 127 * (normalize ? slope / Math.sqrt(dx * dx * gain * gain + dy * dy * gain * gain + 1) : slope);
+      output[index] = output[index + 1] = output[index + 2] = v;
+      output[index + 3] = alpha;
+      return;
+    }
+    if (mode === "angle") {
+      const mag = Math.sqrt(dx * dx + dy * dy) * gain;
+      const val = normalize ? (mag > 1e-5 ? 1 : 0) : Math.min(1, mag);
+      const sat = Math.min(1, mag * 2);
+      const hue = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360;
+      const c = val * sat;
+      const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+      const m = val - c;
+      let r = 0, g = 0, b = 0;
+      if (hue < 60) { r = c; g = x; }
+      else if (hue < 120) { r = x; g = c; }
+      else if (hue < 180) { g = c; b = x; }
+      else if (hue < 240) { g = x; b = c; }
+      else if (hue < 300) { r = x; b = c; }
+      else { r = c; b = x; }
+      output[index] = (r + m) * 255;
+      output[index + 1] = (g + m) * 255;
+      output[index + 2] = (b + m) * 255;
+      output[index + 3] = alpha;
+      return;
+    }
+    const gdx = dx * gain;
+    const gdy = dy * gain;
+    const invNormal = normalize ? 1 / Math.sqrt(gdx * gdx + gdy * gdy + 1) : 1;
+    output[index] = 128 - 127 * gdx * invNormal;
+    output[index + 1] = 128 - 127 * gdy * invNormal;
+    output[index + 2] = normalize ? 128 + 127 * invNormal : 128;
+    output[index + 3] = alpha;
+  }
+
+  processLuminanceGradient(sourceObj, destination, gain, normalize = true, equalize = false, options = {}) {
     const output = destination.data;
     const { data: source, width, height } = sourceObj;
-    const luma = this._getLuma(sourceObj);
-    const inv255Gain = gain / 255;
+    const rawLuma = this._getLuma(sourceObj);
+    const smoothRadius = Number.isFinite(options.smoothRadius) ? Math.max(0, Math.min(60, Math.round(options.smoothRadius))) : 0;
+    const mode = options.mode === "relief" || options.mode === "angle" ? options.mode : "normal";
+    const angleRad = ((Number.isFinite(options.lightAngle) ? options.lightAngle : 45) * Math.PI) / 180;
+    const cosA = Math.cos(angleRad);
+    const sinA = Math.sin(angleRad);
     const hasAlpha = this._hasAlpha(sourceObj);
+    const luma = smoothRadius > 0 ? this._boxBlurFloat(rawLuma, width, height, smoothRadius, hasAlpha ? source : null) : rawLuma;
+    const inv255 = 1 / 255;
+    const inv255Gain = gain * inv255;
 
-    if (!hasAlpha && width > 2 && height > 2) {
+    if (!hasAlpha && width > 2 && height > 2 && mode === "normal" && smoothRadius === 0) {
       for (let y = 1; y < height - 1; y++) {
         const row = y * width;
         if (normalize) {
@@ -488,21 +586,130 @@ export class ForensicCanvasEngine {
         const right = x + 1 < width ? pixel + 1 : pixel;
         const above = hasAbove ? pixel - width : pixel;
         const below = hasBelow ? pixel + width : pixel;
-        const lRight = source[right * 4 + 3] ? luma[right] : center;
-        const lLeft = source[left * 4 + 3] ? luma[left] : center;
-        const lBelow = source[below * 4 + 3] ? luma[below] : center;
-        const lAbove = source[above * 4 + 3] ? luma[above] : center;
-        const dx = (lRight - lLeft) * inv255Gain;
-        const dy = (lBelow - lAbove) * inv255Gain;
-        const invNormal = normalize ? 1 / Math.sqrt(dx * dx + dy * dy + 1) : 1;
+        const lRight = hasAlpha && !source[right * 4 + 3] ? center : luma[right];
+        const lLeft = hasAlpha && !source[left * 4 + 3] ? center : luma[left];
+        const lBelow = hasAlpha && !source[below * 4 + 3] ? center : luma[below];
+        const lAbove = hasAlpha && !source[above * 4 + 3] ? center : luma[above];
+        const dx = (lRight - lLeft) * inv255;
+        const dy = (lBelow - lAbove) * inv255;
         const index = pixel * 4;
-        output[index] = 128 - 127 * dx * invNormal;
-        output[index + 1] = 128 - 127 * dy * invNormal;
-        output[index + 2] = normalize ? 128 + 127 * invNormal : 128;
-        output[index + 3] = source[index + 3];
+        this._writeGradientPixel(output, index, dx, dy, gain, normalize, mode, cosA, sinA, source[index + 3]);
       }
     }
     if (equalize) this.equalizeRGB(destination);
+  }
+
+  processEdgeStrength(sourceObj, destination, options = {}) {
+    const output = destination.data;
+    const { data: source, width, height } = sourceObj;
+    const radius = Number.isFinite(options.radius) ? Math.max(0, Math.min(60, Math.round(options.radius))) : 1;
+    const smoothRadius = Number.isFinite(options.smoothRadius) ? Math.max(0, Math.min(60, Math.round(options.smoothRadius))) : 0;
+    const gain = Number.isFinite(options.gain) ? Math.max(1, Math.min(100, options.gain)) : 3;
+    const palette = heatmapColors(options.palette || "inferno");
+    const hasAlpha = this._hasAlpha(sourceObj);
+
+    const rawLuma = this._getLuma(sourceObj);
+    const alphaMask = hasAlpha ? source : null;
+    const luma = smoothRadius > 0 ? this._boxBlurFloat(rawLuma, width, height, smoothRadius, alphaMask) : rawLuma;
+    const count = width * height;
+    const gradSq = new Float32Array(count);
+
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      const aboveRow = y > 0 ? row - width : row;
+      const belowRow = y + 1 < height ? row + width : row;
+      for (let x = 0; x < width; x++) {
+        const p = row + x;
+        if (hasAlpha && !source[p * 4 + 3]) continue;
+        const center = luma[p];
+        const right = x + 1 < width ? p + 1 : p;
+        const left = x > 0 ? p - 1 : p;
+        const below = belowRow + x;
+        const above = aboveRow + x;
+        const lRight = hasAlpha && !source[right * 4 + 3] ? center : luma[right];
+        const lLeft = hasAlpha && !source[left * 4 + 3] ? center : luma[left];
+        const lBelow = hasAlpha && !source[below * 4 + 3] ? center : luma[below];
+        const lAbove = hasAlpha && !source[above * 4 + 3] ? center : luma[above];
+        const dx = (lRight - lLeft) * 0.5;
+        const dy = (lBelow - lAbove) * 0.5;
+        gradSq[p] = dx * dx + dy * dy;
+      }
+    }
+
+    const smoothedSq = radius > 0 ? this._boxBlurFloat(gradSq, width, height, radius, alphaMask) : gradSq;
+    const magnitude = new Float32Array(count);
+    let sum = 0, sumSq = 0, max = 0, visible = 0;
+    const hist = new Uint32Array(256);
+
+    for (let p = 0, i = 0; p < count; p++, i += 4) {
+      const alpha = source[i + 3];
+      output[i + 3] = alpha;
+      if (!alpha) {
+        output[i] = output[i + 1] = output[i + 2] = 0;
+        continue;
+      }
+      const mag = Math.sqrt(Math.max(0, smoothedSq[p]));
+      magnitude[p] = mag;
+      sum += mag;
+      sumSq += mag * mag;
+      if (mag > max) max = mag;
+      hist[Math.min(255, Math.round(mag))]++;
+      visible++;
+
+      const idx = Math.min(255, Math.round(mag * gain * 2));
+      const color = palette[idx];
+      output[i] = color[0];
+      output[i + 1] = color[1];
+      output[i + 2] = color[2];
+    }
+
+    let p95 = 0;
+    if (visible) {
+      const target = Math.ceil(visible * 0.95);
+      let seen = 0;
+      for (let b = 0; b < 256; b++) {
+        seen += hist[b];
+        if (seen >= target) { p95 = b; break; }
+      }
+    }
+
+    let regionStats = null;
+    const region = options.region;
+    if (region && region.width > 0 && region.height > 0) {
+      const x0 = Math.max(0, region.x);
+      const y0 = Math.max(0, region.y);
+      const x1 = Math.min(width, region.x + region.width);
+      const y1 = Math.min(height, region.y + region.height);
+      let rSum = 0, rSumSq = 0, rMax = 0, rCount = 0;
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const p = y * width + x;
+          if (!source[p * 4 + 3]) continue;
+          const v = magnitude[p];
+          rSum += v;
+          rSumSq += v * v;
+          if (v > rMax) rMax = v;
+          rCount++;
+        }
+      }
+      if (rCount) {
+        regionStats = {
+          count: rCount,
+          mean: rSum / rCount,
+          rms: Math.sqrt(rSumSq / rCount),
+          max: rMax,
+        };
+      }
+    }
+
+    return {
+      count: visible,
+      mean: visible ? sum / visible : 0,
+      rms: visible ? Math.sqrt(sumSq / visible) : 0,
+      p95,
+      max,
+      regionStats,
+    };
   }
 
   _wideMedianResidual(sourceObj, { data: output }, kernel, amplitude) {
@@ -1030,17 +1237,38 @@ export class ForensicCanvasEngine {
     }
   }
 
-  drawELAPreview(context, differences, width, height, gain, targetImageData = null) {
+  drawELAPreview(context, differences, width, height, gain, targetImageData = null, options = {}) {
     const result = targetImageData || context.createImageData(width, height);
     const out = result.data;
     const len = out.length;
+    const threshold = Number.isFinite(options.threshold) ? Math.max(0, Math.min(100, options.threshold)) : 0;
+    const display = options.display || "rgb";
+    const palette = display === "heat" ? heatmapColors("inferno")
+      : display === "gray" ? heatmapColors("grayscale")
+      : display === "cyan" ? heatmapColors("cyan")
+      : null;
     for (let index = 0; index < len; index += 4) {
-      out[index] = differences[index] * gain;
-      out[index + 1] = differences[index + 1] * gain;
-      out[index + 2] = differences[index + 2] * gain;
+      const dr = differences[index], dg = differences[index + 1], db = differences[index + 2];
+      const maxD = dr >= dg ? (dr >= db ? dr : db) : (dg >= db ? dg : db);
+      if (maxD <= threshold) {
+        out[index] = out[index + 1] = out[index + 2] = 0;
+        out[index + 3] = 255;
+        continue;
+      }
+      if (palette) {
+        const idx = Math.min(255, Math.round(maxD * gain));
+        const color = palette[idx];
+        out[index] = color[0];
+        out[index + 1] = color[1];
+        out[index + 2] = color[2];
+      } else {
+        out[index] = dr * gain;
+        out[index + 1] = dg * gain;
+        out[index + 2] = db * gain;
+      }
       out[index + 3] = 255;
     }
-    context.putImageData(result, 0, 0);
+    if (options.commit !== false) context.putImageData(result, 0, 0);
     return result;
   }
 

@@ -1352,9 +1352,11 @@ async function generateBlockArtifactGrid(image, options) {
   for (let i = 0, p = 0; p < len; i += 4, p++) {
     gray[p] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
   }
+  const manualPhase = Number.isInteger(options?.gridPhase) && options.gridPhase >= 0 && options.gridPhase < period
+    ? options.gridPhase : null;
   const phases = blockGridPhases(gray, width, 0, 0, width, height, period);
-  const offsetX = phases[0].phase;
-  const offsetY = phases[1].phase;
+  const offsetX = manualPhase ?? phases[0].phase;
+  const offsetY = manualPhase ?? phases[1].phase;
   const detected = offsetX !== null || offsetY !== null;
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext("2d");
@@ -1420,6 +1422,7 @@ async function generateBlockArtifactGrid(image, options) {
       available: true,
       phase_measured: detected,
       grid_spacing: period,
+      grid_phase: manualPhase ?? "auto",
       view: phaseMap ? "Local phase map" : "Grid overlay",
       regions,
       offset_x: offsetX,
@@ -1782,13 +1785,33 @@ async function generateSpatialCopyMove(image, options) {
 
   const maxMatchError = Number.isFinite(options?.maxMatchError)
     ? Math.min(255, Math.max(0, options.maxMatchError)) : null;
+  const minContrast = Number.isFinite(settings.minContrast) ? Math.max(0, Math.min(100, settings.minContrast)) : 0;
+  const minSeparation = Number.isFinite(settings.minSeparation) ? Math.max(0, Math.min(250, settings.minSeparation)) : 0;
+  const minPairs = Number.isFinite(settings.minPairs) ? Math.max(1, Math.min(50, settings.minPairs)) : 1;
   const groups = new Map();
   const approximateGroups = new Map();
+
+  function blockContrast(x, y) {
+    let min = 255, max = 0;
+    const base = y * width + x;
+    for (let dy = 0; dy < size; dy++) {
+      const row = base + dy * width;
+      for (let dx = 0; dx < size; dx++) {
+        const v = grayInt[row + dx];
+        if (v < min) min = v;
+        if (v > max) max = v;
+        if (max - min >= minContrast) return max - min;
+      }
+    }
+    return max - min;
+  }
 
   function recordMatch(x1, y1, x2, y2, exact, occurrences) {
     const dx = x2 - x1, dy = y2 - y1;
     const overlaps = Math.abs(dx) < size && Math.abs(dy) < size;
     if (!dx && !dy) return;
+    if (minSeparation > 0 && Math.hypot(dx, dy) < minSeparation) return;
+    if (minContrast > 0 && blockContrast(x1, y1) < minContrast) return;
     const reverse = dx < 0 || (dx === 0 && dy < 0);
     const sx = reverse ? x2 : x1, sy = reverse ? y2 : y1;
     const tx = reverse ? x1 : x2, ty = reverse ? y1 : y2;
@@ -1901,6 +1924,7 @@ async function generateSpatialCopyMove(image, options) {
   function collect(source, exact) {
     for (const group of source.values()) {
       const pairs = largestConnectedMatches(group.matches, width, height, exact ? step : 1, exact ? step * 2 : 4);
+      if (pairs.length < minPairs) continue;
       const error = pairs.reduce((total, pair) => total + pair.error, 0) / pairs.length;
       const coherence = pairs.length / group.matches.size;
       const ambiguity = pairs.reduce((total, pair) => total + pair.occurrences, 0) / pairs.length;

@@ -34,7 +34,39 @@ function metadataCategory(directory, field, property) {
   }
 }
 
-export function metadataGroups(tags) {
+const enumLabels = {
+  orientation: {
+    1: "Horizontal (normal)", 2: "Mirror horizontal", 3: "Rotate 180°",
+    4: "Mirror vertical", 5: "Mirror horizontal and rotate 270° CW",
+    6: "Rotate 90° CW", 7: "Mirror horizontal and rotate 90° CW", 8: "Rotate 270° CW",
+  },
+  resolutionunit: { 1: "None", 2: "Inches", 3: "Centimeters" },
+  colorspace: { 1: "sRGB", 2: "Adobe RGB", 65535: "Uncalibrated" },
+  meteringmode: { 0: "Unknown", 1: "Average", 2: "Center-weighted average", 3: "Spot", 4: "Multi-spot", 5: "Pattern", 6: "Partial", 255: "Other" },
+  exposureprogram: { 0: "Not defined", 1: "Manual", 2: "Program AE", 3: "Aperture priority", 4: "Shutter priority", 5: "Creative", 6: "Action", 7: "Portrait", 8: "Landscape" },
+  compression: { 1: "Uncompressed", 5: "LZW", 6: "JPEG", 7: "JPEG (new)", 8: "Deflate" },
+  ycbcrpositioning: { 1: "Centered", 2: "Co-sited" },
+};
+
+export function formatMetadataValue(path, rawValue, raw = false) {
+  if (rawValue === null || rawValue === undefined) return "";
+  if (raw) return typeof rawValue === "object" ? JSON.stringify(rawValue) : String(rawValue);
+  const tag = path.split(".").at(-1)?.toLowerCase() ?? "";
+  if (typeof rawValue === "number" && enumLabels[tag]?.[rawValue]) {
+    return `${enumLabels[tag][rawValue]} (${rawValue})`;
+  }
+  if (Array.isArray(rawValue)) {
+    if (rawValue.length > 8 && rawValue.every(v => typeof v === "number")) {
+      return `Byte array (${rawValue.length} values)`;
+    }
+    return rawValue.join(", ");
+  }
+  if (typeof rawValue === "object") return JSON.stringify(rawValue);
+  return String(rawValue);
+}
+
+export function metadataGroups(tags, options = {}) {
+  const raw = options.raw !== false;
   const groups = new Map();
   for (const [path, value] of Object.entries(tags)) {
     const [prefix, field, property] = path.split(".");
@@ -49,7 +81,7 @@ export function metadataGroups(tags) {
     }
     const { categories } = groups.get(key);
     if (!categories.has(category)) categories.set(category, []);
-    categories.get(category).push([path, typeof value === "object" ? JSON.stringify(value) : String(value)]);
+    categories.get(category).push([path, formatMetadataValue(path, value, raw)]);
   }
 
   const sourceOrder = new Set([...sources.keys(), ...groups.keys()]);

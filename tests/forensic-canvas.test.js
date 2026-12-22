@@ -276,3 +276,107 @@ test("channel palettes isolate RGB and keep neutral chroma gray", () => {
   assert.deepEqual(rgb("cr", 0), [0, 219, 128]);
   assert.deepEqual(rgb("cr", 255), [255, 37, 128]);
 });
+
+test("processLuminanceGradient supports smoothing radius, directional relief, and gradient angle", () => {
+  const engine = new ForensicCanvasEngine();
+  const ramp = image(5, 5, Array.from({ length: 25 }, (_, idx) => {
+    const x = idx % 5;
+    const v = x * 50;
+    return [v, v, v, 255];
+  }).flat());
+  const outNormal = image(5, 5, new Array(100).fill(0));
+  engine.processLuminanceGradient(ramp, outNormal, 2, true, false, { mode: "normal", smoothRadius: 0 });
+  // On a horizontal bright-to-right ramp, R drops below 128 while G stays ~128.
+  const mid = (2 * 5 + 2) * 4;
+  assert.ok(outNormal.data[mid] < 120);
+  assert.ok(Math.abs(outNormal.data[mid + 1] - 128) <= 2);
+
+  const outReliefRight = image(5, 5, new Array(100).fill(0));
+  const outReliefLeft = image(5, 5, new Array(100).fill(0));
+  engine.processLuminanceGradient(ramp, outReliefRight, 2, true, false, { mode: "relief", lightAngle: 0 });
+  engine.processLuminanceGradient(ramp, outReliefLeft, 2, true, false, { mode: "relief", lightAngle: 180 });
+  assert.ok(outReliefRight.data[mid] > 128, "light from 0 deg should brighten rising ramp");
+  assert.ok(outReliefLeft.data[mid] < 128, "light from 180 deg should darken rising ramp");
+  assert.equal(outReliefRight.data[mid], outReliefRight.data[mid + 1]);
+
+  const outAngle = image(5, 5, new Array(100).fill(0));
+  engine.processLuminanceGradient(ramp, outAngle, 2, true, false, { mode: "angle" });
+  assert.ok(outAngle.data[mid] > 200 && outAngle.data[mid + 1] < 40, "0 deg angle should map to red hue");
+
+  const smoothed = image(5, 5, new Array(100).fill(0));
+  engine.processLuminanceGradient(ramp, smoothed, 2, true, false, { mode: "normal", smoothRadius: 2 });
+  assert.ok(smoothed.data[mid] > outNormal.data[mid], "smoothing should reduce gradient magnitude");
+});
+
+test("processEdgeStrength computes unscaled RMS metrics, respects window radius, and reports region stats", () => {
+  const engine = new ForensicCanvasEngine();
+  const flat = image(8, 8, new Array(64 * 4).fill(255).map((v, i) => (i % 4 === 3 ? 255 : 100)));
+  const flatOut = image(8, 8, new Array(64 * 4).fill(0));
+  const flatStats = engine.processEdgeStrength(flat, flatOut, { radius: 1, gain: 4, palette: "inferno" });
+  assert.equal(flatStats.max, 0);
+  assert.equal(flatStats.mean, 0);
+  assert.equal(flatStats.rms, 0);
+
+  // Left half dark (0), right half bright (200).
+  const stepPixels = [];
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      const v = x < 4 ? 0 : 200;
+      stepPixels.push(v, v, v, 255);
+    }
+  }
+  const step = image(8, 8, stepPixels);
+  const outLowGain = image(8, 8, new Array(64 * 4).fill(0));
+  const outHighGain = image(8, 8, new Array(64 * 4).fill(0));
+  const statsLow = engine.processEdgeStrength(step, outLowGain, {
+    radius: 0, gain: 1, palette: "grayscale", region: { x: 0, y: 0, width: 2, height: 4 },
+  });
+  const statsHigh = engine.processEdgeStrength(step, outHighGain, {
+    radius: 0, gain: 8, palette: "grayscale", region: { x: 0, y: 0, width: 2, height: 4 },
+  });
+  assert.equal(statsLow.max, 100);
+  assert.equal(statsLow.rms, statsHigh.rms, "display gain must not change raw RMS measurements");
+  assert.equal(statsLow.regionStats.max, 0, "flat region should have zero edge strength");
+  assert.ok(statsLow.max > statsLow.mean);
+
+  // Negative-origin region must intersect [0..2], excluding the edge at x=3..4.
+  const negRegionStats = engine.processEdgeStrength(step, outLowGain, {
+    radius: 0, gain: 1, palette: "grayscale", region: { x: -2, y: 0, width: 4, height: 4 },
+  });
+  assert.equal(negRegionStats.regionStats.count, 8);
+  assert.equal(negRegionStats.regionStats.max, 0);
+
+  // Fully transparent pixels with hidden RGB=255 must not leak into smoothed edge strength.
+  const alphaImg = image(5, 1, [
+    255, 255, 255, 0,
+    100, 100, 100, 255,
+    100, 100, 100, 255,
+    100, 100, 100, 255,
+    255, 255, 255, 0,
+  ]);
+  const alphaOut = image(5, 1, new Array(20).fill(0));
+  const alphaStats = engine.processEdgeStrength(alphaImg, alphaOut, { radius: 2, smoothRadius: 2, gain: 4, palette: "grayscale" });
+  assert.equal(alphaStats.max, 0, "hidden transparent RGB must not leak into opaque edge strength");
+});
+
+test("drawELAPreview applies ignore threshold and heat/gray/cyan display palettes", () => {
+  const engine = new ForensicCanvasEngine();
+  const ctx = {
+    createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData() {},
+  };
+  const diffs = new Uint8ClampedArray([
+    3, 3, 3, 255,
+    20, 0, 0, 255,
+  ]);
+  const rgbOut = engine.drawELAPreview(ctx, diffs, 2, 1, 4, null, { threshold: 5, display: "rgb" });
+  assert.deepEqual([...rgbOut.data], [0, 0, 0, 255, 80, 0, 0, 255]);
+
+  const cyanOut = engine.drawELAPreview(ctx, diffs, 2, 1, 4, null, { threshold: 5, display: "cyan" });
+  assert.deepEqual([...cyanOut.data.subarray(0, 4)], [0, 0, 0, 255]);
+  assert.ok(cyanOut.data[6] > cyanOut.data[4], "cyan palette should have higher blue than red");
+
+  const grayOut = engine.drawELAPreview(ctx, diffs, 2, 1, 4, null, { threshold: 5, display: "gray" });
+  assert.equal(grayOut.data[4], grayOut.data[5]);
+  assert.equal(grayOut.data[5], grayOut.data[6]);
+});

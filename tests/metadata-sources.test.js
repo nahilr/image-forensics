@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { metadataGroups } from "../src/static/js/metadata-sources.js";
+import { formatMetadataValue, metadataGroups } from "../src/static/js/metadata-sources.js";
 
 test("metadata categories keep native EXIF and IPTC separate from XMP namespaces", () => {
   const groups = metadataGroups({
@@ -32,4 +32,12 @@ test("unknown sources and unqualified tags survive grouping", () => {
   const groups = metadataGroups({ "custom.field": "<tag>", Unnamed: 0, "constructor.field": false });
   assert.deepEqual(groups.map(group => group.categories[0].title), ["Tags", "Tags", "Tags"]);
   assert.deepEqual(groups.map(group => group.categories[0].entries[0][1]), ["<tag>", "0", "false"]);
+});
+
+test("formatMetadataValue formats known EXIF enums and byte arrays unless raw is true", () => {
+  assert.equal(formatMetadataValue("ifd0.Orientation", 6, false), "Rotate 90° CW (6)");
+  assert.equal(formatMetadataValue("ifd0.Orientation", 6, true), "6");
+  const arr = Array.from({ length: 12 }, (_, i) => i);
+  assert.equal(formatMetadataValue("icc.BlueMatrixColumn", arr, false), "Byte array (12 values)");
+  assert.equal(formatMetadataValue("icc.BlueMatrixColumn", arr, true), JSON.stringify(arr));
 });
