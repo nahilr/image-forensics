@@ -7,11 +7,11 @@ import {bmpCarrierLayout, extractSteghide} from "./steg-compat.js";
 
 async function samples(file, bytes) {
   if (bytes[0] === 66 && bytes[1] === 77) return readBmpSamples(bytes);
-  const image = await readHiddenPng(file, {storedSamples:true, preserveAlpha:true});
+  const image = await readHiddenPng(file, {storedSamples:true, preserveAlpha:true, bytes});
   return {...image, alpha:bytes[25] === 6};
 }
 
-async function processRequest({file, action, settings, passphrase}) {
+async function processRequest({file, action, settings, passphrase, sha256: knownSha256}) {
   const source = new Uint8Array(await file.arrayBuffer());
   if (action === "scan") {
     const structure = inspectStructure(source);
@@ -39,7 +39,10 @@ async function processRequest({file, action, settings, passphrase}) {
         carrierReason = error.message;
       }
     }
-    return {structure, stats, planes, alpha, carrier, carrierReason, sha256:await sha256(source)};
+    const digest = typeof knownSha256 === "string" && /^[0-9a-f]{64}$/.test(knownSha256)
+      ? knownSha256
+      : await sha256(source);
+    return {structure, stats, planes, alpha, carrier, carrierReason, sha256:digest};
   }
   let bytes, preview, details;
   if (action === "plane") {

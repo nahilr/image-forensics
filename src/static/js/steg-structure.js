@@ -2,7 +2,8 @@
 // These are container boundaries and byte patterns, not proof of a second file.
 const PNG = "\x89PNG\r\n\x1a\n";
 const LIMIT = 256;
-const prefixes = Array.from({ length: 256 }, () => []);
+const prefixes = Array.from({ length: 256 }, () => null);
+const hasPrefix = new Uint8Array(256);
 for (const [type, magic] of [
   ["PNG", PNG], ["GIF", "GIF87a"], ["GIF", "GIF89a"], ["WebP", "RIFF"],
   ["TIFF", "II*\0"], ["TIFF", "MM\0*"], ["PDF", "%PDF-"],
@@ -11,7 +12,12 @@ for (const [type, magic] of [
   ["7-Zip", "7z\xbc\xaf\x27\x1c"], ["XZ", "\xfd7zXZ\0"],
   ["SQLite", "SQLite format 3\0"], ["Ogg", "OggS\0"], ["FLAC", "fLaC"],
   ["JPEG", "\xff\xd8\xff"],
-]) prefixes[magic.charCodeAt(0)].push({ type, magic });
+]) {
+  const first = magic.charCodeAt(0);
+  const magicBytes = Uint8Array.from(magic, (ch) => ch.charCodeAt(0));
+  (prefixes[first] ??= []).push({ type, magicBytes, length: magicBytes.length });
+  hasPrefix[first] = 1;
+}
 
 function matches(bytes, offset, magic) {
   for (let i = 0; i < magic.length; i++) {
@@ -20,15 +26,26 @@ function matches(bytes, offset, magic) {
   return true;
 }
 
+function matchesBytes(bytes, offset, magicBytes, length) {
+  if (offset + length > bytes.length) return false;
+  for (let i = 1; i < length; i++) {
+    if (bytes[offset + i] !== magicBytes[i]) return false;
+  }
+  return true;
+}
+
 export function scanSignatures(bytes, start = 0) {
   const signatures = [];
   let total = 0;
-  for (let offset = start; offset < bytes.length; offset++) {
-    const candidates = prefixes[bytes[offset]];
+  const len = bytes.length;
+  for (let offset = start; offset < len; offset++) {
+    const b = bytes[offset];
+    if (!hasPrefix[b]) continue;
+    const candidates = prefixes[b];
     for (let j = 0; j < candidates.length; j++) {
-      const { type, magic } = candidates[j];
-      if (!matches(bytes, offset, magic)) continue;
-      if (type === "WebP" && !matches(bytes, offset + 8, "WEBP")) continue;
+      const { type, magicBytes, length } = candidates[j];
+      if (!matchesBytes(bytes, offset, magicBytes, length)) continue;
+      if (type === "WebP" && (offset + 12 > len || bytes[offset + 8] !== 87 || bytes[offset + 9] !== 69 || bytes[offset + 10] !== 66 || bytes[offset + 11] !== 80)) continue;
       if (type === "JPEG") {
         const marker = bytes[offset + 3];
         if (marker === undefined || marker < 0xc0 || (marker >= 0xd0 && marker <= 0xd9)) continue;

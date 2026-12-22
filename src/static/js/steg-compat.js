@@ -159,13 +159,18 @@ async function inflate(reader) {
 }
 
 // mhash CRC32 uses the non-reflected polynomial, unlike ZIP or PNG.
+const MHASH_CRC32_TABLE = Uint32Array.from({ length: 256 }, (_, index) => {
+  let crc = index << 24;
+  for (let i = 0; i < 8; i++) crc = (crc << 1) ^ (crc < 0 ? 0x04c11db7 : 0);
+  return crc >>> 0;
+});
+
 function checksum(data) {
-  let crc = -1;
-  for (const byte of data) {
-    crc ^= byte << 24;
-    for (let i = 0; i < 8; i++) crc = (crc << 1) ^ (crc < 0 ? 0x04c11db7 : 0);
+  let crc = 0xffffffff;
+  for (let i = 0; i < data.length; i++) {
+    crc = ((crc << 8) ^ MHASH_CRC32_TABLE[((crc >>> 24) ^ data[i]) & 0xff]) >>> 0;
   }
-  return ~crc >>> 0;
+  return (~crc) >>> 0;
 }
 
 export async function extractSteghide(bytes, passphrase) {

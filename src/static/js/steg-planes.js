@@ -30,23 +30,87 @@ export function extractPlane({width,height,data,alpha}, {channels, bit, order, p
       !Number.isInteger(bit) || bit < 0 || bit > 7 || !["row","column"].includes(order) ||
       !["msb","lsb"].includes(packing)) throw new Error("Invalid bit-plane settings.");
   const indices = [...channels].map(c => "RGBA".indexOf(c));
-  const bits = width * height * indices.length;
-  const bytes = new Uint8Array(Math.floor(bits / 8));
-  const pixels = new Uint8ClampedArray(width * height * 4);
-  let ones = 0, n = 0;
-  for (let i = 0; i < width * height; i++) {
-    const offset = (order === "row" ? i : (i % height) * width + Math.floor(i / height)) * 4;
-    pixels[offset+3] = 255;
-    for (const c of indices) {
-      const v = (data[offset+c] >> bit) & 1;
+  const totalPixels = width * height;
+  const chCount = indices.length;
+  const bits = totalPixels * chCount;
+  const outBits = Math.floor(bits / 8) * 8;
+  const bytes = new Uint8Array(outBits >> 3);
+  const pixels = new Uint8ClampedArray(totalPixels * 4);
+  const msb = packing === "msb";
+  let ones = 0;
+
+  if (order === "row" && chCount === 1) {
+    const c = indices[0];
+    let n = 0;
+    let acc = 0;
+    for (let i = 0, offset = 0; i < totalPixels; i++, offset += 4) {
+      const v = (data[offset + c] >> bit) & 1;
       ones += v;
-      if (n < bytes.length * 8) bytes[n >> 3] |= v << (packing === "msb" ? 7 - (n & 7) : n & 7);
+      const pv = v ? 255 : 0;
+      pixels[offset] = pv;
+      pixels[offset + 1] = pv;
+      pixels[offset + 2] = pv;
+      pixels[offset + 3] = 255;
+      if (msb) acc = (acc << 1) | v;
+      else acc |= v << (n & 7);
       n++;
-      if (indices.length === 1) pixels[offset] = pixels[offset+1] = pixels[offset+2] = v * 255;
-      else if (c < 3) pixels[offset+c] = v * 255;
+      if ((n & 7) === 0) {
+        bytes[(n >> 3) - 1] = acc;
+        acc = 0;
+      }
+    }
+    return { bytes, pixels, width, height, ones, bits };
+  }
+
+  if (order === "row" && chCount === 3) {
+    const c0 = indices[0], c1 = indices[1], c2 = indices[2];
+    let n = 0;
+    let acc = 0;
+    for (let i = 0, offset = 0; i < totalPixels; i++, offset += 4) {
+      const v0 = (data[offset + c0] >> bit) & 1;
+      const v1 = (data[offset + c1] >> bit) & 1;
+      const v2 = (data[offset + c2] >> bit) & 1;
+      ones += v0 + v1 + v2;
+      pixels[offset + c0] = v0 ? 255 : 0;
+      pixels[offset + c1] = v1 ? 255 : 0;
+      pixels[offset + c2] = v2 ? 255 : 0;
+      pixels[offset + 3] = 255;
+      if (msb) {
+        acc = (acc << 1) | v0; n++; if ((n & 7) === 0) { bytes[(n >> 3) - 1] = acc; acc = 0; }
+        acc = (acc << 1) | v1; n++; if ((n & 7) === 0) { bytes[(n >> 3) - 1] = acc; acc = 0; }
+        acc = (acc << 1) | v2; n++; if ((n & 7) === 0) { bytes[(n >> 3) - 1] = acc; acc = 0; }
+      } else {
+        acc |= v0 << (n & 7); n++; if ((n & 7) === 0) { bytes[(n >> 3) - 1] = acc; acc = 0; }
+        acc |= v1 << (n & 7); n++; if ((n & 7) === 0) { bytes[(n >> 3) - 1] = acc; acc = 0; }
+        acc |= v2 << (n & 7); n++; if ((n & 7) === 0) { bytes[(n >> 3) - 1] = acc; acc = 0; }
+      }
+    }
+    return { bytes, pixels, width, height, ones, bits };
+  }
+
+  let n = 0;
+  let acc = 0;
+  const single = chCount === 1;
+  const isRow = order === "row";
+  for (let i = 0; i < totalPixels; i++) {
+    const offset = (isRow ? i : (i % height) * width + ((i / height) | 0)) * 4;
+    pixels[offset + 3] = 255;
+    for (let k = 0; k < chCount; k++) {
+      const c = indices[k];
+      const v = (data[offset + c] >> bit) & 1;
+      ones += v;
+      if (msb) acc = (acc << 1) | v;
+      else acc |= v << (n & 7);
+      n++;
+      if ((n & 7) === 0) {
+        bytes[(n >> 3) - 1] = acc;
+        acc = 0;
+      }
+      if (single) pixels[offset] = pixels[offset + 1] = pixels[offset + 2] = v ? 255 : 0;
+      else if (c < 3) pixels[offset + c] = v ? 255 : 0;
     }
   }
-  return {bytes,pixels,width,height,ones,bits};
+  return { bytes, pixels, width, height, ones, bits };
 }
 
 export function hexDump(bytes, start = 0) {

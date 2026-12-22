@@ -1,6 +1,6 @@
 // Recover encoded colors before canvas premultiplication discards transparent RGB.
-export async function readHiddenPng(file, { storedSamples = false, preserveAlpha = false } = {}) {
-  const bytes = new Uint8Array(await file.arrayBuffer());
+export async function readHiddenPng(file, { storedSamples = false, preserveAlpha = false, bytes: providedBytes } = {}) {
+  const bytes = providedBytes ?? new Uint8Array(await file.arrayBuffer());
   const signature = [137, 80, 78, 71, 13, 10, 26, 10];
   if (!signature.every((byte, i) => bytes[i] === byte)) throw new Error('Hidden RGB inspection requires a PNG image.');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);

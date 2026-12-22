@@ -47,21 +47,26 @@ export function pngStegStats({ data, width, height }) {
     const name = "RGB"[channel];
     let x = 0, y = 0, k = 0, min = 255, max = 0;
     const original = { positive: 0, negative: 0 }, inverted = { positive: 0, negative: 0 };
-    for (let i = channel; i < data.length; i += 4) {
-      const s = data[i];
-      min = Math.min(min, s);
-      max = Math.max(max, s);
-      if (i < stride) continue;
-      const r = data[i - stride];
-      if ((r >> 1) === (s >> 1)) k++;
-      if (r !== s) {
-        if ((s & 1) ? r > s : r < s) x++;
-        else y++;
+    for (let row = 0; row < height; row++) {
+      let i = row * stride + channel;
+      const isInteriorRow = row > 0 && row < height - 1;
+      for (let col = 0; col < width; col++, i += 4) {
+        const s = data[i];
+        if (s < min) min = s;
+        if (s > max) max = s;
+        if (row === 0) continue;
+        const r = data[i - stride];
+        if ((r >> 1) === (s >> 1)) k++;
+        if (r !== s) {
+          if ((s & 1) ? r > s : r < s) x++;
+          else y++;
+        }
+        if (isInteriorRow && col > 0 && col < width - 1) {
+          const left = data[i - 4], right = data[i + 4], below = data[i + stride];
+          classify(original, s, left, right, r, below);
+          classify(inverted, s ^ 1, left ^ 1, right ^ 1, r ^ 1, below ^ 1);
+        }
       }
-      if (i + stride >= data.length || i % stride < 4 || i % stride >= stride - 4) continue;
-      const left = data[i - 4], right = data[i + 4], below = data[i + stride];
-      classify(original, s, left, right, r, below);
-      classify(inverted, s ^ 1, left ^ 1, right ^ 1, r ^ 1, below ^ 1);
     }
     const { positive: d0, negative: negative0 } = original;
     const { positive: d1, negative: negative1 } = inverted;
