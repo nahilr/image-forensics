@@ -11,7 +11,7 @@ async function samples(file, bytes) {
   return {...image, alpha:bytes[25] === 6};
 }
 
-async function processRequest({file, action, settings, passphrase, sha256: knownSha256}) {
+async function processRequest({file, action, settings, passphrase}) {
   const source = new Uint8Array(await file.arrayBuffer());
   if (action === "scan") {
     const structure = inspectStructure(source);
@@ -39,10 +39,7 @@ async function processRequest({file, action, settings, passphrase, sha256: known
         carrierReason = error.message;
       }
     }
-    const digest = typeof knownSha256 === "string" && /^[0-9a-f]{64}$/.test(knownSha256)
-      ? knownSha256
-      : await sha256(source);
-    return {structure, stats, planes, alpha, carrier, carrierReason, sha256:digest};
+    return {structure, stats, planes, alpha, carrier, carrierReason, sha256:await sha256(source)};
   }
   let bytes, preview, details;
   if (action === "plane") {

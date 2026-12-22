@@ -254,6 +254,7 @@ class InspectionView {
   }
 
   layout() {
+    this._flushPan?.();
     const {media,port,frame} = this;
     const w = media.naturalWidth ?? media.width, h = media.naturalHeight ?? media.height;
     const pw = port.clientWidth, ph = port.clientHeight;
@@ -340,6 +341,7 @@ class InspectionView {
 
   changeZoom(action,px=this.port.clientWidth/2,py=this.port.clientHeight/2) {
     if (!this.scale) return;
+    this._flushPan?.();
     const next = typeof action === "number" ? action : action === "fit" ? 0 : action === "actual" ? 1 :
       clamp(this.scale * (action === "in" ? 1.5 : 1/1.5),Math.min(this.fit,0.01),64);
     const ratio = next/this.scale;
@@ -384,6 +386,16 @@ class InspectionView {
     let lensRaf = 0, pendingLensX = 0, pendingLensY = 0;
     let panRaf = 0, pendingPanDx = 0, pendingPanDy = 0;
     let hoverRect = null;
+    const flushPan = () => {
+      if (!panRaf) return;
+      cancelAnimationFrame(panRaf);
+      panRaf = 0;
+      const pdx = pendingPanDx, pdy = pendingPanDy;
+      pendingPanDx = 0;
+      pendingPanDy = 0;
+      if (pdx || pdy) this.pan(pdx, pdy);
+    };
+    this._flushPan = flushPan;
     port.addEventListener("pointerenter", () => {
       if (this.magnify) hoverRect = port.getBoundingClientRect();
     });
@@ -440,18 +452,12 @@ class InspectionView {
       }
     };
     port.onpointerup = port.onpointercancel = () => {
-      if (panRaf) {
-        cancelAnimationFrame(panRaf);
-        panRaf = 0;
-        const pdx = pendingPanDx, pdy = pendingPanDy;
-        pendingPanDx = 0;
-        pendingPanDy = 0;
-        if (pdx || pdy) this.pan(pdx, pdy);
-      }
+      flushPan();
       drag = null;
     };
     port.onpointerleave = () => {
       this.hoverPoint = null;
+      flushPan();
       if (lensRaf) { cancelAnimationFrame(lensRaf); lensRaf = 0; }
       hoverRect = null;
       if (this.magnify) this.loupe.hidden = true;

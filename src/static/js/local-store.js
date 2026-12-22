@@ -10,7 +10,7 @@ let cachedDbPromise = null;
 
 function openDatabase() {
   if (cachedDbPromise) return cachedDbPromise;
-  cachedDbPromise = new Promise((resolve, reject) => {
+  const promise = new Promise((resolve, reject) => {
     if (!globalThis.indexedDB) {
       reject(new Error("This browser does not provide local case storage."));
       return;
@@ -34,10 +34,12 @@ function openDatabase() {
         return;
       }
       db.onversionchange = () => {
-        cachedDbPromise = null;
+        if (cachedDbPromise === promise) cachedDbPromise = null;
         db.close();
       };
-      db.onclose = () => { cachedDbPromise = null; };
+      db.onclose = () => {
+        if (cachedDbPromise === promise) cachedDbPromise = null;
+      };
       resolve(db);
     };
     request.onblocked = () => {
@@ -46,16 +48,27 @@ function openDatabase() {
     };
     request.onerror = () => reject(request.error || new Error("Could not open local case storage."));
   }).catch((error) => {
-    cachedDbPromise = null;
+    if (cachedDbPromise === promise) cachedDbPromise = null;
     throw error;
   });
-  return cachedDbPromise;
+  cachedDbPromise = promise;
+  return promise;
 }
 
-async function withStores(names, mode, operation) {
-  const db = await openDatabase();
+async function withStores(names, mode, operation, retried = false) {
+  const promise = openDatabase();
+  const db = await promise;
+  let transaction;
+  try {
+    transaction = db.transaction(names, mode);
+  } catch (error) {
+    if (error?.name === "InvalidStateError" && !retried) {
+      if (cachedDbPromise === promise) cachedDbPromise = null;
+      return withStores(names, mode, operation, true);
+    }
+    throw error;
+  }
   return new Promise((resolve, reject) => {
-    const transaction = db.transaction(names, mode);
     let request;
     let failure;
     transaction.oncomplete = () => resolve(request?.result);

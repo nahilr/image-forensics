@@ -97,7 +97,7 @@ export async function detailMap(image) {
   const ctx = canvas.getContext("2d");
   const out = ctx.createImageData(width, height);
   const outData = out.data;
-  const lum = new Float32Array(width * height);
+  const lum = new Float64Array(width * height);
   for (let p = 0, i = 0; p < lum.length; p++, i += 4) {
     lum[p] = luma(data, i);
   }
@@ -163,6 +163,11 @@ function strongestPeriod(profile) {
       const nc = c * cosStep - s * sinStep;
       s = s * cosStep + c * sinStep;
       c = nc;
+      if ((i & 63) === 63) {
+        const inv = 1 / Math.hypot(c, s);
+        c *= inv;
+        s *= inv;
+      }
     }
     const score = Math.min(1, (real * real + imaginary * imaginary) * invNorm);
     if (score > best.score) best = { score, period: n / k };
@@ -206,16 +211,14 @@ function latticeStrengthsAll(coefficients, length, out) {
     if (av < 1.5) continue;
 
     // 24 -> 12 -> 6 -> 3
-    if (av >= 1.5) {
-      const a24 = Math.cos(TWO_PI_24 * value);
-      const a12 = 2 * a24 * a24 - 1;
-      const a6 = 2 * a12 * a12 - 1;
-      const a3 = 2 * a6 * a6 - 1;
-      r0 += a3; c0++;
-      if (av >= 3) { r3 += a6; c3++; }
-      if (av >= 6) { r6 += a12; c6++; }
-      if (av >= 12) { r9 += a24; c9++; }
-    }
+    const a24 = Math.cos(TWO_PI_24 * value);
+    const a12 = 2 * a24 * a24 - 1;
+    const a6 = 2 * a12 * a12 - 1;
+    const a3 = 2 * a6 * a6 - 1;
+    r0 += a3; c0++;
+    if (av >= 3) { r3 += a6; c3++; }
+    if (av >= 6) { r6 += a12; c6++; }
+    if (av >= 12) { r9 += a24; c9++; }
     // 32 -> 16 -> 8 -> 4
     if (av >= 2) {
       const a32 = Math.cos(TWO_PI_32 * value);
@@ -251,6 +254,7 @@ function latticeStrengthsAll(coefficients, length, out) {
 }
 
 export function shiftedGridPeriodicity(image, x, y, w, h) {
+  if (w < 8 || h < 8) return { score: 0, offset: null, steps: null };
   const { data, width } = image;
   const stepX = Math.max(8, Math.floor((w - 7) / 64) * 8);
   const stepY = Math.max(8, Math.floor((h - 7) / 64) * 8);

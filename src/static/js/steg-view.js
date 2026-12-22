@@ -249,13 +249,7 @@ export function initSteg(refresh) {
         }
         refresh();
       };
-      current.postMessage({
-        action,
-        settings,
-        file: item.file,
-        sha256: action === "scan" ? item.inspection?.metadata?.hashes?.sha256 : undefined,
-        passphrase: action === "steghide" ? el("pass").value : undefined,
-      });
+      current.postMessage({action,settings,file:item.file,passphrase:action === "steghide" ? el("pass").value : undefined});
       el("pass").value = "";
     } catch (error) { stop(error.message); }
   };

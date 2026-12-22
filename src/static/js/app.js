@@ -2440,6 +2440,7 @@ function renderLuminanceGradient() {
     const srcData = pixels.data;
     const outData = output.data;
     const len = srcData.length;
+    const clampByte = new Uint8ClampedArray(1);
     const mode = view === "red" ? 0 : view === "green" ? 1 : view === "blue" ? 2 : view === "luma" ? 3 : view === "cb" ? 4 : 5;
     for (let index = 0; index < len; index += 4) {
       const alpha = srcData[index + 3];
@@ -2455,7 +2456,8 @@ function renderLuminanceGradient() {
       } else {
         raw = 128 + 0.5 * srcData[index] - 0.418688 * srcData[index + 1] - 0.081312 * srcData[index + 2];
       }
-      const value = raw <= 0 ? 0 : raw >= 255 ? 255 : (raw + 0.5) | 0;
+      clampByte[0] = raw;
+      const value = clampByte[0];
       if (palette) {
         const pi = value * 3;
         outData[index] = palette[pi];
@@ -2719,6 +2721,7 @@ async function renderFastELA() {
       source.elaCache.delete(quality);
       source.elaCache.set(quality, cached);
       elaPreview = cached;
+      if (cached.regions) renderRegionMeasurements("ela-regions", cached.regions, "Mean error");
     } else {
       setCanvasComparable("ela", canvas, false);
       canvas.hidden = true;

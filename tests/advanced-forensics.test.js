@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { coefficientHistogram, regionBounds, residualPeriodicity, shiftedGridPeriodicity } from "../src/static/js/advanced-forensics.js";
+import { findApproximateClonePairs } from "../src/static/js/spatial-clone-features.js";
 
 function image(width, height, sample) {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -46,4 +47,24 @@ test("shifted-grid scan recovers a known low-frequency coefficient lattice", () 
   assert.deepEqual(result.offset, [3, 5]);
   assert.deepEqual(result.steps, [12, 16]);
   assert.equal(shiftedGridPeriodicity(image(96, 96, () => 128), 0, 0, 96, 96).score, 0);
+  assert.deepEqual(shiftedGridPeriodicity(image(7, 16, () => 128), 0, 0, 7, 16), { score: 0, offset: null, steps: null });
+  assert.deepEqual(shiftedGridPeriodicity(image(16, 7, () => 128), 0, 0, 16, 7), { score: 0, offset: null, steps: null });
+});
+
+test("approximate clone pairing handles non-multiple-of-four block sizes cleanly", () => {
+  for (const size of [3, 6]) {
+    const width = 24, height = 24, stride = width + 1;
+    const sums = new Float64Array(stride * (height + 1));
+    for (let y = 0; y < height; y++) {
+      let row = 0;
+      for (let x = 0; x < width; x++) {
+        row += 128;
+        sums[(y + 1) * stride + x + 1] = sums[y * stride + x + 1] + row;
+      }
+    }
+    const pairs = [];
+    const scanned = findApproximateClonePairs({ sums, width, height, size }, (a, b) => pairs.push([a, b]));
+    assert.ok(scanned > 0);
+    assert.ok(pairs.length > 0);
+  }
 });

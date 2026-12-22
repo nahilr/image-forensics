@@ -78,8 +78,8 @@ export function findApproximateClonePairs({ sums, width, height, size }, match) 
   const stride = width + 1;
   const step = Math.ceil(Math.sqrt(width * height / 1600000));
   const coeffLen = size > 2 ? 16 : 4;
-  const coefficients = size > 2 ? null : new Float64Array(4);
-  const isLarge = size >= 4;
+  const isLarge = size >= 4 && (size & 3) === 0;
+  const coefficients = isLarge ? null : new Float64Array(coeffLen);
   const half = size >> 1;
   const quarter = size >> 2;
   const sHalf = half * stride;
@@ -87,7 +87,7 @@ export function findApproximateClonePairs({ sums, width, height, size }, match) 
   const s3Q = 3 * sQ;
   const sFull = size * stride;
   const xQ = quarter, xH = half, x3Q = 3 * quarter, xF = size;
-  const scaleFull = 1 / (size * size);
+  const area = size * size;
   const scaleHalf = 1 / (half * half);
 
   const gridCols = Math.floor((width - size) / step) + 1;
@@ -134,13 +134,13 @@ export function findApproximateClonePairs({ sums, width, height, size }, match) 
         const br = g44 - g42 - g24 + g22;
 
         let v;
-        v = Math.round(((tl + tr + bl + br) * scaleFull) * INV_QUANTIZATION);
+        v = Math.round(((tl + tr + bl + br) / area) * INV_QUANTIZATION);
         primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
-        v = Math.round(((tl - tr + bl - br) * scaleFull) * INV_QUANTIZATION);
+        v = Math.round(((tl - tr + bl - br) / area) * INV_QUANTIZATION);
         primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
-        v = Math.round(((tl + tr - bl - br) * scaleFull) * INV_QUANTIZATION);
+        v = Math.round(((tl + tr - bl - br) / area) * INV_QUANTIZATION);
         primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
-        v = Math.round(((tl - tr - bl + br) * scaleFull) * INV_QUANTIZATION);
+        v = Math.round(((tl - tr - bl + br) / area) * INV_QUANTIZATION);
         primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
 
         // Top-left quadrant

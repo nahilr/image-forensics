@@ -1641,7 +1641,6 @@ function rollingBlockHashes(grayInt, width, height, size) {
   const ringRows = size + 1;
   const ring = new Uint32Array(ringRows * width);
   const colHash = new Uint32Array(width);
-  const rowWidth = width - size + 1;
   const shift = size - 1;
 
   for (let y = height - 1; y >= 0; y--) {
@@ -2066,7 +2065,10 @@ async function generateDctAnalysis(jpegBytes, palette = "default") {
   const lowIdx = Math.floor(totalBlocks * 0.01);
   const highIdx = Math.floor(totalBlocks * 0.99);
   const pLow = selectKth(scratch, lowIdx, 0, totalBlocks - 1);
-  const pHigh = (highIdx > lowIdx ? selectKth(scratch, highIdx, lowIdx + 1, totalBlocks - 1) : scratch[highIdx]) || scratch[totalBlocks - 1];
+  let pHigh = highIdx > lowIdx ? selectKth(scratch, highIdx, lowIdx + 1, totalBlocks - 1) : scratch[highIdx];
+  if (!pHigh) {
+    for (let i = 0; i < totalBlocks; i++) if (scratch[i] > pHigh) pHigh = scratch[i];
+  }
   const scale = pHigh > pLow ? 255 / (pHigh - pLow) : 0;
 
   const outCanvas = new OffscreenCanvas(width, height);
