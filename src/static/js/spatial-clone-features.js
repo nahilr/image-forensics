@@ -78,7 +78,17 @@ export function findApproximateClonePairs({ sums, width, height, size }, match) 
   const stride = width + 1;
   const step = Math.ceil(Math.sqrt(width * height / 1600000));
   const coeffLen = size > 2 ? 16 : 4;
-  const coefficients = new Float64Array(coeffLen);
+  const coefficients = size > 2 ? null : new Float64Array(4);
+  const isLarge = size >= 4;
+  const half = size >> 1;
+  const quarter = size >> 2;
+  const sHalf = half * stride;
+  const sQ = quarter * stride;
+  const s3Q = 3 * sQ;
+  const sFull = size * stride;
+  const xQ = quarter, xH = half, x3Q = 3 * quarter, xF = size;
+  const scaleFull = 1 / (size * size);
+  const scaleHalf = 1 / (half * half);
 
   const gridCols = Math.floor((width - size) / step) + 1;
   const gridRows = Math.floor((height - size) / step) + 1;
@@ -100,14 +110,81 @@ export function findApproximateClonePairs({ sums, width, height, size }, match) 
 
   for (let y = 0; y + size <= height; y += step) {
     const rowPixel = y * width;
+    const yOff = y * stride;
     for (let x = 0; x + size <= width; x += step) {
-      quantizeBlock(sums, stride, x, y, size, coefficients);
       let primary = 0;
       let secondary = 0;
-      for (let c = 0; c < coeffLen; c++) {
-        const value = coefficients[c];
-        primary = Math.imul(primary ^ value, 16777619);
-        secondary = (Math.imul(secondary, 31) + value) | 0;
+      if (isLarge) {
+        // Read the 5×5 corner grid once (25 reads) instead of 5 × 9 = 45 reads.
+        const r0 = yOff + x;
+        const r1 = r0 + sQ;
+        const r2 = r0 + sHalf;
+        const r3 = r0 + s3Q;
+        const r4 = r0 + sFull;
+
+        const g00 = sums[r0], g01 = sums[r0 + xQ], g02 = sums[r0 + xH], g03 = sums[r0 + x3Q], g04 = sums[r0 + xF];
+        const g10 = sums[r1], g11 = sums[r1 + xQ], g12 = sums[r1 + xH], g13 = sums[r1 + x3Q], g14 = sums[r1 + xF];
+        const g20 = sums[r2], g21 = sums[r2 + xQ], g22 = sums[r2 + xH], g23 = sums[r2 + x3Q], g24 = sums[r2 + xF];
+        const g30 = sums[r3], g31 = sums[r3 + xQ], g32 = sums[r3 + xH], g33 = sums[r3 + x3Q], g34 = sums[r3 + xF];
+        const g40 = sums[r4], g41 = sums[r4 + xQ], g42 = sums[r4 + xH], g43 = sums[r4 + x3Q], g44 = sums[r4 + xF];
+
+        const tl = g22 - g20 - g02 + g00;
+        const tr = g24 - g22 - g04 + g02;
+        const bl = g42 - g40 - g22 + g20;
+        const br = g44 - g42 - g24 + g22;
+
+        let v;
+        v = Math.round(((tl + tr + bl + br) * scaleFull) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+        v = Math.round(((tl - tr + bl - br) * scaleFull) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+        v = Math.round(((tl + tr - bl - br) * scaleFull) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+        v = Math.round(((tl - tr - bl + br) * scaleFull) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+
+        // Top-left quadrant
+        let q0 = g11 - g10 - g01 + g00, q1 = g12 - g11 - g02 + g01, q2 = g21 - g20 - g11 + g10, q3 = g22 - g21 - g12 + g11;
+        v = Math.round(((q0 - q1 + q2 - q3) * scaleHalf) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+        v = Math.round(((q0 + q1 - q2 - q3) * scaleHalf) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+        v = Math.round(((q0 - q1 - q2 + q3) * scaleHalf) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+
+        // Top-right quadrant
+        q0 = g13 - g12 - g03 + g02; q1 = g14 - g13 - g04 + g03; q2 = g23 - g22 - g13 + g12; q3 = g24 - g23 - g14 + g13;
+        v = Math.round(((q0 - q1 + q2 - q3) * scaleHalf) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+        v = Math.round(((q0 + q1 - q2 - q3) * scaleHalf) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+        v = Math.round(((q0 - q1 - q2 + q3) * scaleHalf) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+
+        // Bottom-left quadrant
+        q0 = g31 - g30 - g21 + g20; q1 = g32 - g31 - g22 + g21; q2 = g41 - g40 - g31 + g30; q3 = g42 - g41 - g32 + g31;
+        v = Math.round(((q0 - q1 + q2 - q3) * scaleHalf) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+        v = Math.round(((q0 + q1 - q2 - q3) * scaleHalf) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+        v = Math.round(((q0 - q1 - q2 + q3) * scaleHalf) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+
+        // Bottom-right quadrant
+        q0 = g33 - g32 - g23 + g22; q1 = g34 - g33 - g24 + g23; q2 = g43 - g42 - g33 + g32; q3 = g44 - g43 - g34 + g33;
+        v = Math.round(((q0 - q1 + q2 - q3) * scaleHalf) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+        v = Math.round(((q0 + q1 - q2 - q3) * scaleHalf) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+        v = Math.round(((q0 - q1 - q2 + q3) * scaleHalf) * INV_QUANTIZATION);
+        primary = Math.imul(primary ^ v, 16777619); secondary = (Math.imul(secondary, 31) + v) | 0;
+      } else {
+        quantizeBlock(sums, stride, x, y, size, coefficients);
+        for (let c = 0; c < coeffLen; c++) {
+          const value = coefficients[c];
+          primary = Math.imul(primary ^ value, 16777619);
+          secondary = (Math.imul(secondary, 31) + value) | 0;
+        }
       }
       let slot = ((primary ^ secondary) ^ ((primary ^ secondary) >>> 16)) & mask;
       while (bCount[slot] && (bHash[slot] !== primary || bCheck[slot] !== secondary)) {

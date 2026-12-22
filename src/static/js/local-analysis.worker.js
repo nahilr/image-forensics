@@ -690,24 +690,47 @@ function sampleLocalPower(re, im) {
   return power;
 }
 
-function frequencyPowerProfiles(power, tiles) {
-  const radial = new Float64Array(FFT_HALF + 1);
-  const directional = new Float64Array(36);
-  const radialCounts = new Uint32Array(radial.length);
-  const directionalCounts = new Uint32Array(directional.length);
+let fftProfileTables = null;
+function getFftProfileTables() {
+  if (fftProfileTables) return fftProfileTables;
+  const total = FFT_N * FFT_N;
+  const radialIdx = new Int16Array(total);
+  const dirIdx = new Uint8Array(total);
+  const radialCounts = new Uint32Array(FFT_HALF + 1);
+  const directionalCounts = new Uint32Array(36);
   for (let x = -FFT_HALF; x < FFT_HALF; x++) {
+    const row = ((x + FFT_N) % FFT_N) * FFT_N;
     for (let y = -FFT_HALF; y < FFT_HALF; y++) {
+      const idx = row + (y + FFT_N) % FFT_N;
       const radius = Math.hypot(x, y);
-      if (!radius || radius > FFT_HALF) continue;
+      if (!radius || radius > FFT_HALF) {
+        radialIdx[idx] = -1;
+        continue;
+      }
       const r = Math.round(radius);
       const angle = (Math.atan2(y, x) * 180 / Math.PI + 360) % 180;
       const d = Math.floor(angle / 5);
-      const value = power[((x + FFT_N) % FFT_N) * FFT_N + (y + FFT_N) % FFT_N];
-      radial[r] += value;
+      radialIdx[idx] = r;
+      dirIdx[idx] = d;
       radialCounts[r]++;
-      directional[d] += value;
       directionalCounts[d]++;
     }
+  }
+  fftProfileTables = { radialIdx, dirIdx, radialCounts, directionalCounts };
+  return fftProfileTables;
+}
+
+function frequencyPowerProfiles(power, tiles) {
+  const { radialIdx, dirIdx, radialCounts, directionalCounts } = getFftProfileTables();
+  const radial = new Float64Array(FFT_HALF + 1);
+  const directional = new Float64Array(36);
+  const total = FFT_N * FFT_N;
+  for (let i = 0; i < total; i++) {
+    const r = radialIdx[i];
+    if (r < 0) continue;
+    const value = power[i];
+    radial[r] += value;
+    directional[dirIdx[i]] += value;
   }
   return {
     radial: radial.slice(1).map((value, i) => value / (radialCounts[i + 1] * tiles)),
@@ -1613,23 +1636,45 @@ function rollingBlockHashes(grayInt, width, height, size) {
     rowPower = Math.imul(rowPower, rowBase);
     columnPower = Math.imul(columnPower, columnBase);
   }
-  for (let y = 0; y < height; y++) {
-    let hash = 0;
+  // Fused bottom-up row-major sweep with a (size + 1)-row ring buffer avoids
+  // column-strided cache/TLB thrashing while producing identical 32-bit hashes.
+  const ringRows = size + 1;
+  const ring = new Uint32Array(ringRows * width);
+  const colHash = new Uint32Array(width);
+  const rowWidth = width - size + 1;
+  const shift = size - 1;
+
+  for (let y = height - 1; y >= 0; y--) {
     const start = y * width;
-    for (let x = 0; x < width; x++) {
-      hash = Math.imul(hash, rowBase) + grayInt[start + x];
-      if (x >= size) hash -= Math.imul(grayInt[start + x - size], rowPower);
-      hashes[start + x] = hash;
+    const curOff = (y % ringRows) * width;
+    const hasOld = y + size < height;
+    const oldOff = hasOld ? ((y + size) % ringRows) * width : 0;
+
+    let rowHash = 0;
+    for (let x = 0; x < shift; x++) {
+      rowHash = Math.imul(rowHash, rowBase) + grayInt[start + x];
+      ring[curOff + x] = rowHash;
     }
-  }
-  const colStride = size * width;
-  for (let x = size - 1; x < width; x++) {
-    let hash = 0;
-    for (let y = height - 1; y >= 0; y--) {
-      const index = y * width + x;
-      hash = Math.imul(hash, columnBase) + hashes[index];
-      if (y + size < height) hash -= Math.imul(hashes[index + colStride], columnPower);
-      hashes[index - size + 1] = hash;
+    if (hasOld) {
+      for (let x = shift; x < width; x++) {
+        rowHash = Math.imul(rowHash, rowBase) + grayInt[start + x];
+        if (x >= size) rowHash -= Math.imul(grayInt[start + x - size], rowPower);
+        const rh = rowHash >>> 0;
+        ring[curOff + x] = rh;
+        const ch = (Math.imul(colHash[x], columnBase) + rh - Math.imul(ring[oldOff + x], columnPower)) >>> 0;
+        colHash[x] = ch;
+        hashes[start + x - shift] = ch;
+      }
+    } else {
+      for (let x = shift; x < width; x++) {
+        rowHash = Math.imul(rowHash, rowBase) + grayInt[start + x];
+        if (x >= size) rowHash -= Math.imul(grayInt[start + x - size], rowPower);
+        const rh = rowHash >>> 0;
+        ring[curOff + x] = rh;
+        const ch = (Math.imul(colHash[x], columnBase) + rh) >>> 0;
+        colHash[x] = ch;
+        hashes[start + x - shift] = ch;
+      }
     }
   }
   return hashes;
@@ -2017,9 +2062,11 @@ async function generateDctAnalysis(jpegBytes, palette = "default") {
   periodicityScores.sort((a, b) => b.ratio - a.ratio);
   const bestPeriod = periodicityScores[0];
 
-  const sorted = energies.slice().sort();
-  const pLow = sorted[Math.floor(totalBlocks * 0.01)];
-  const pHigh = sorted[Math.floor(totalBlocks * 0.99)] || sorted[totalBlocks - 1];
+  const scratch = energies.slice();
+  const lowIdx = Math.floor(totalBlocks * 0.01);
+  const highIdx = Math.floor(totalBlocks * 0.99);
+  const pLow = selectKth(scratch, lowIdx, 0, totalBlocks - 1);
+  const pHigh = (highIdx > lowIdx ? selectKth(scratch, highIdx, lowIdx + 1, totalBlocks - 1) : scratch[highIdx]) || scratch[totalBlocks - 1];
   const scale = pHigh > pLow ? 255 / (pHigh - pLow) : 0;
 
   const outCanvas = new OffscreenCanvas(width, height);

@@ -36,16 +36,32 @@ export function readBaselineCoefficients(bytes, visit, visitComponent) {
         if (at + 16 > end || (id >> 4) > 1 || (id & 15) > 3) invalid();
         const counts = bytes.subarray(at, at + 16);
         at += 16;
-        const symbols = new Map();
+        const fastSym = new Int16Array(256).fill(-1);
+        const fastLen = new Uint8Array(256);
+        const maxCode = new Int32Array(17).fill(-1);
+        const codeOffset = new Int32Array(17);
+        const values = [];
         let prefix = 0;
         for (let bits = 1; bits <= 16; bits++) {
-          for (let i = 0; i < counts[bits - 1]; i++) {
+          const count = counts[bits - 1];
+          codeOffset[bits] = values.length - prefix;
+          for (let i = 0; i < count; i++) {
             if (at >= end || prefix >= (1 << bits) - 1) invalid();
-            symbols.set((1 << bits) | prefix++, bytes[at++]);
+            const sym = bytes[at++];
+            values.push(sym);
+            if (bits <= 8) {
+              const shift = 8 - bits;
+              const start = prefix << shift;
+              const fillEnd = start + (1 << shift);
+              fastSym.fill(sym, start, fillEnd);
+              fastLen.fill(bits, start, fillEnd);
+            }
+            prefix++;
           }
+          if (count) maxCode[bits] = prefix - 1;
           prefix <<= 1;
         }
-        huffman.set(id, symbols);
+        huffman.set(id, { fastSym, fastLen, maxCode, codeOffset, values: Uint8Array.from(values) });
       }
     } else if (code === 0xc0) {
       const height = word(at + 1), width = word(at + 3), count = bytes[at + 5];
@@ -89,22 +105,53 @@ export function readBaselineCoefficients(bytes, visit, visitComponent) {
       const cols = Math.ceil(frame.width / (count === 1 ? 8 : maxH * 8));
       const rows = Math.ceil(frame.height / (count === 1 ? 8 : maxV * 8));
       const blockWidth = Math.ceil(frame.width / 8), blockHeight = Math.ceil(frame.height / 8);
-      let bits = 0, entropyByte, restart = 0;
-      function bit() {
-        if (!bits) {
-          if (offset >= bytes.length) invalid();
-          entropyByte = bytes[offset++];
-          if (entropyByte === 255 && bytes[offset++] !== 0) invalid();
-          bits = 8;
+      const len = bytes.length;
+      let bitBuf = 0, bits = 0, restart = 0, streamBlocked = false;
+      function fillBits() {
+        while (bits <= 24 && !streamBlocked) {
+          if (offset >= len) { streamBlocked = true; break; }
+          const byte = bytes[offset];
+          if (byte === 0xff) {
+            if (offset + 1 >= len || bytes[offset + 1] !== 0) {
+              streamBlocked = true;
+              break;
+            }
+            offset += 2;
+          } else {
+            offset++;
+          }
+          bitBuf = (bitBuf << 8) | byte;
+          bits += 8;
         }
-        return (entropyByte >> --bits) & 1;
+      }
+      function readBits(n) {
+        if (bits < n) {
+          fillBits();
+          if (bits < n) invalid();
+        }
+        bits -= n;
+        return (bitBuf >>> bits) & ((1 << n) - 1);
       }
       function symbol(table) {
-        let prefix = 1;
-        for (let i = 0; i < 16; i++) {
-          prefix = (prefix << 1) | bit();
-          const value = table.get(prefix);
-          if (value !== undefined) return value;
+        if (bits < 8) fillBits();
+        if (bits >= 8) {
+          const peek = (bitBuf >>> (bits - 8)) & 0xff;
+          const symLen = table.fastLen[peek];
+          if (symLen) {
+            bits -= symLen;
+            return table.fastSym[peek];
+          }
+        }
+        if (bits < 16) fillBits();
+        const { maxCode, codeOffset, values } = table;
+        let code = 0;
+        for (let length = 1; length <= 16; length++) {
+          if (!bits) {
+            fillBits();
+            if (!bits) invalid();
+          }
+          code = (code << 1) | ((bitBuf >>> --bits) & 1);
+          if (code <= maxCode[length]) return values[codeOffset[length] + code];
         }
         invalid();
       }
@@ -112,32 +159,38 @@ export function readBaselineCoefficients(bytes, visit, visitComponent) {
       for (let y = 0, unit = 0; y < rows; y++) {
         for (let x = 0; x < cols; x++, unit++) {
           if (restartInterval && unit && unit % restartInterval === 0) {
+            bitBuf = 0;
             bits = 0;
+            streamBlocked = false;
             for (const channel of scan) channel.predictor = 0;
             if (marker() !== 0xd0 + (restart++ & 7)) invalid();
           }
           for (const channel of scan) {
+            const dcTable = channel.dc;
+            const acTable = channel.ac;
             for (let v = 0; v < channel.v; v++) {
               for (let h = 0; h < channel.h; h++) {
-                const dcSize = symbol(channel.dc);
+                const dcSize = symbol(dcTable);
                 if (dcSize > 11) invalid();
                 let delta = 0;
-                for (let i = 0; i < dcSize; i++) delta = 2 * delta + bit();
-                if (dcSize && delta < (1 << (dcSize - 1))) delta -= (1 << dcSize) - 1;
+                if (dcSize) {
+                  delta = readBits(dcSize);
+                  if (delta < (1 << (dcSize - 1))) delta -= (1 << dcSize) - 1;
+                }
                 channel.predictor += delta;
                 block.fill(0);
                 for (let k = 1; k < 64;) {
-                  const ac = symbol(channel.ac), run = ac >> 4, size = ac & 15;
+                  const ac = symbol(acTable);
                   if (ac === 0) break;
                   if (ac === 0xf0) {
                     k += 16;
                     if (k > 64) invalid();
                     continue;
                   }
+                  const run = ac >> 4, size = ac & 15;
                   k += run;
                   if (k >= 64 || !size || size > 10) invalid();
-                  let magnitude = 0;
-                  for (let i = 0; i < size; i++) magnitude = (magnitude << 1) | bit();
+                  const magnitude = readBits(size);
                   block[k++] = magnitude < (1 << (size - 1)) ? magnitude - (1 << size) + 1 : magnitude;
                 }
                 const bx = x * channel.h + h, by = y * channel.v + v;
