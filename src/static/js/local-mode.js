@@ -44,7 +44,7 @@ const evidenceCategoryRank = new Map(evidenceCategoryOrder.map((name, index) => 
 // Group evidence by category for the gallery, sidebar and report. Available
 // outputs come before unavailable ones inside a group, and groups follow the
 // canonical order above.
-export function groupEvidenceFiles(files = []) {
+export function groupEvidenceFiles(files = [], isUnavailable = (file) => Boolean(file.unavailableReason)) {
   const groups = new Map();
   for (const file of files) {
     const category = file.category || "Evidence";
@@ -55,8 +55,8 @@ export function groupEvidenceFiles(files = []) {
     .map(([category, items]) => ({
       category,
       files: items.slice().sort((a, b) =>
-        Number(Boolean(a.unavailableReason)) - Number(Boolean(b.unavailableReason)) ||
-        String(a.label || a.name).localeCompare(String(b.label || b.name))
+        Number(isUnavailable(a)) - Number(isUnavailable(b)) ||
+        String(a.label || a.name || "").localeCompare(String(b.label || b.name || ""))
       ),
     }))
     .sort((a, b) =>

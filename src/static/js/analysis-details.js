@@ -44,14 +44,10 @@ function formatRatio(value) {
   return Number.isFinite(value) ? `${value.toPrecision(3)}×` : null;
 }
 
-export function clampUnit(value) {
+function clampUnit(value) {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(1, value));
 }
-
-// ---------------------------------------------------------------------------
-// 1. JPEG compression & ghost
-// ---------------------------------------------------------------------------
 
 export function renderDctPeriodicityChart(dct) {
   const scores = Array.isArray(dct?.periodicity_scores) ? dct.periodicity_scores : [];
@@ -157,7 +153,7 @@ export function renderGhostClusterSummary(ghost) {
   return block;
 }
 
-export function renderBagSummary(bag) {
+function renderBagSummary(bag) {
   if (!bag?.available) return null;
   const block = panelBlock(
     "Block-artifact grid",
@@ -175,10 +171,6 @@ export function renderBagSummary(bag) {
   }
   return block;
 }
-
-// ---------------------------------------------------------------------------
-// 2. Copy-move (spatial clusters + ORB feature check)
-// ---------------------------------------------------------------------------
 
 export function renderCopyMoveDetails(metrics) {
   if (!metrics || metrics.quantized_preview) return [];
@@ -253,10 +245,6 @@ export function renderCopyMoveDetails(metrics) {
   }
   return blocks;
 }
-
-// ---------------------------------------------------------------------------
-// 3. Frequency analysis & PCA
-// ---------------------------------------------------------------------------
 
 function correlationCellColor(value) {
   if (!Number.isFinite(value)) return "transparent";
@@ -383,10 +371,6 @@ export function renderPcaDetails(pca) {
   return block;
 }
 
-// ---------------------------------------------------------------------------
-// 4. Error level analysis (ELA)
-// ---------------------------------------------------------------------------
-
 export function renderElaDetails(metrics) {
   if (!metrics || metrics.available === false) return [];
   const block = panelBlock(
@@ -417,10 +401,6 @@ export function renderElaDetails(metrics) {
   return [block];
 }
 
-// ---------------------------------------------------------------------------
-// 5. Blue-channel LSB bias gauge
-// ---------------------------------------------------------------------------
-
 export function renderLsbGauge(lsb) {
   if (!lsb?.available) return null;
   const ratio = Number.isFinite(lsb.lsb_one_ratio) ? lsb.lsb_one_ratio : null;
@@ -443,10 +423,6 @@ export function renderLsbGauge(lsb) {
   }
   return block;
 }
-
-// ---------------------------------------------------------------------------
-// 6. Shadow & solar compass
-// ---------------------------------------------------------------------------
 
 export function renderSolarCompass(sun) {
   const az = Number(sun?.azimuth);
@@ -495,10 +471,6 @@ export function renderSolarCompass(sun) {
   return block;
 }
 
-// ---------------------------------------------------------------------------
-// 7. Reference residuals (PRNU)
-// ---------------------------------------------------------------------------
-
 export function renderReferenceCorrelations(metrics, references = []) {
   const scores = Array.isArray(metrics?.reference_correlations) ? metrics.reference_correlations : [];
   const block = panelBlock(
@@ -539,10 +511,6 @@ export function renderReferenceCorrelations(metrics, references = []) {
   return [block];
 }
 
-// ---------------------------------------------------------------------------
-// 8. Pairwise ORB correspondence summary
-// ---------------------------------------------------------------------------
-
 export function renderPairwiseSummary(metrics) {
   if (!metrics || metrics.comparison) return [];
   const block = panelBlock("Pairwise correspondence", metrics.geometry_status || "ORB matching");
@@ -580,10 +548,6 @@ export function renderPairwiseSummary(metrics) {
   }
   return [block];
 }
-
-// ---------------------------------------------------------------------------
-// Dispatcher for renderResultSummary
-// ---------------------------------------------------------------------------
 
 export function renderAnalysisDetails(entry, options = {}) {
   const key = entry?.key;

@@ -5,7 +5,7 @@ import GhostWorker from "./jpeg-ghost.worker.js?worker";
 import { ghostLaneCount, scanGhostLane, strongestGhost } from "./jpeg-ghost.js";
 import { readBaselineCoefficients } from "./jpeg-coefficients.js";
 import { jpegWithoutExif, readHiddenPng } from "./hidden-pixels.js";
-import { ForensicCanvasEngine, alignThumbnailProof, blendPixels, compareThumbnailLuminance, jpegRecompressionFrame, renderThumbnailProofOverlay } from "./forensic_canvas.js";
+import { ForensicCanvasEngine, alignThumbnailProof, blendPixels, jpegRecompressionFrame, renderThumbnailProofOverlay } from "./forensic_canvas.js";
 import { extractPlane } from "./steg-planes.js";
 import { cloneSettings } from "./clone-settings.js";
 import { findApproximateClonePairs, paintQuantizedCloneBlock } from "./spatial-clone-features.js";

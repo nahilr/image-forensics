@@ -1,5 +1,5 @@
-export const PRACTICE_WIDTH = 800;
-export const PRACTICE_HEIGHT = 600;
+const PRACTICE_WIDTH = 800;
+const PRACTICE_HEIGHT = 600;
 
 export const PRACTICE_EDITS = {
   cloneSource: { x: 168, y: 404, width: 96, height: 84 },
@@ -7,7 +7,7 @@ export const PRACTICE_EDITS = {
   spliceObject: { cx: 618, cy: 186, r: 24 },
 };
 
-export const PRACTICE_SUMMARY =
+const PRACTICE_SUMMARY =
   "Loaded offline practice pair (1 cloned terrain patch, 1 inserted bright marker, re-encoded at Q84 vs Q95). Open Pairwise matching → Difference to inspect.";
 
 function mulberry32(seed) {

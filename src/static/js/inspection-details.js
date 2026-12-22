@@ -121,7 +121,7 @@ export function compareTags(tags) {
   };
 }
 
-const chunks = new Map(Object.entries({
+export const chunkDescriptions = new Map(Object.entries({
   IHDR: "Image header", PLTE: "Palette", IDAT: "Image data", IEND: "Image end",
   iCCP: "ICC profile", ICCP: "ICC profile", sRGB: "Standard RGB", gAMA: "Gamma",
   cHRM: "Chromaticities", tRNS: "Transparency", pHYs: "Pixel density", tIME: "Modification time",
@@ -146,7 +146,7 @@ export function chunkExplorer(root, meta) {
     const body = table.createTBody();
     const query = filter.value.trim().toLowerCase();
     for (const {type, offset, length} of entries) {
-      const description = chunks.get(type.trim()) || "Other chunk";
+      const description = chunkDescriptions.get(type.trim()) || "Other chunk";
       if (![type, description, String(offset)].some(s => s.toLowerCase().includes(query))) continue;
       const row = body.insertRow();
       for (const value of [type, description, offset, length.toLocaleString()]) row.insertCell().textContent = value;

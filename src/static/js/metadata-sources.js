@@ -48,6 +48,8 @@ const enumLabels = {
   ycbcrpositioning: { 1: "Centered", 2: "Co-sited" },
 };
 
+export const orientationLabels = enumLabels.orientation;
+
 export function formatMetadataValue(path, rawValue, raw = false) {
   if (rawValue === null || rawValue === undefined) return "";
   if (raw) return typeof rawValue === "object" ? JSON.stringify(rawValue) : String(rawValue);

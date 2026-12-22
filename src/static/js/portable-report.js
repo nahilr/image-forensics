@@ -1,5 +1,6 @@
-import { composition, sharedTags } from "./inspection-details.js";
-import { metadataGroups } from "./metadata-sources.js";
+import { chunkDescriptions, composition, sharedTags } from "./inspection-details.js";
+import { groupEvidenceFiles, statusLabels } from "./local-mode.js";
+import { metadataGroups, orientationLabels } from "./metadata-sources.js";
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -16,45 +17,6 @@ const safeSlug = (value) => String(value ?? "item")
   .toLowerCase()
   .replace(/[^a-z0-9]+/g, "-")
   .replace(/^-+|-+$/g, "") || "item";
-
-const EVIDENCE_CATEGORY_ORDER = [
-  "Frequency Analysis",
-  "Color Decomposition",
-  "Compression Grid",
-  "Recompression Analysis",
-  "Bit-Plane Analysis",
-  "Metadata comparison",
-  "Recompression",
-  "Copy-move",
-  "Feature matching",
-  "Reference residuals",
-  "Shadow geometry",
-  "Evidence",
-];
-
-const EVIDENCE_CATEGORY_RANK = new Map(EVIDENCE_CATEGORY_ORDER.map((name, index) => [name, index]));
-
-const STATUS_LABELS = {
-  complete: "Complete",
-  unavailable: "Unavailable",
-  error: "Failed",
-};
-
-const CHUNK_DESCRIPTIONS = new Map(Object.entries({
-  IHDR: "Image header", PLTE: "Palette", IDAT: "Image data", IEND: "Image end",
-  iCCP: "ICC profile", ICCP: "ICC profile", sRGB: "Standard RGB", gAMA: "Gamma",
-  cHRM: "Chromaticities", tRNS: "Transparency", pHYs: "Pixel density", tIME: "Modification time",
-  iTXt: "International text", tEXt: "Text", zTXt: "Compressed text", eXIf: "EXIF metadata",
-  caBX: "JUMBF container", C2PA: "Content credentials", EXIF: "EXIF metadata", XMP: "XMP metadata",
-  VP8: "Lossy image", VP8L: "Lossless image", VP8X: "Extended header", ALPH: "Alpha channel",
-  ANIM: "Animation control", ANMF: "Animation frame", acTL: "Animation control", fcTL: "Frame control", fdAT: "Frame data",
-}));
-
-const ORIENTATION_LABELS = {
-  1: "Horizontal (normal)", 2: "Mirror horizontal", 3: "Rotate 180°",
-  4: "Mirror vertical", 5: "Mirror horizontal and rotate 270° CW",
-  6: "Rotate 90° CW", 7: "Mirror horizontal and rotate 90° CW", 8: "Rotate 270° CW",
-};
 
 const MAX_CHUNK_ROWS = 200;
 const MAX_STRING_ROWS = 120;
@@ -82,29 +44,6 @@ function formatAspect(width, height) {
   const rw = Math.round(width) / g;
   const rh = Math.round(height) / g;
   return rw <= 64 && rh <= 64 ? `${rw}:${rh} (${(width / height).toFixed(2)})` : (width / height).toFixed(3);
-}
-
-function groupEvidence(items = []) {
-  const groups = new Map();
-  for (const item of items) {
-    const category = item.category || "Evidence";
-    if (!groups.has(category)) groups.set(category, []);
-    groups.get(category).push(item);
-  }
-  return [...groups.entries()]
-    .map(([category, files]) => ({
-      category,
-      files: files.slice().sort((a, b) =>
-        Number(Boolean(a.unavailableReason && !isImageDataUrl(a.dataUrl || ""))) -
-        Number(Boolean(b.unavailableReason && !isImageDataUrl(b.dataUrl || ""))) ||
-        String(a.label || a.name || "").localeCompare(String(b.label || b.name || ""))
-      ),
-    }))
-    .sort((a, b) =>
-      (EVIDENCE_CATEGORY_RANK.get(a.category) ?? EVIDENCE_CATEGORY_ORDER.length) -
-      (EVIDENCE_CATEGORY_RANK.get(b.category) ?? EVIDENCE_CATEGORY_ORDER.length) ||
-      a.category.localeCompare(b.category)
-    );
 }
 
 function renderFactsList(rows, className = "facts-list") {
@@ -311,7 +250,7 @@ function renderMetadataSection(meta, strings) {
       ["Modified date", meta.date_modified, { mono: true }],
       ["Capture time (UTC)", meta.capture_time_utc, { mono: true }],
       ["GPS coordinates", meta.gps?.formatted, { mono: true }],
-      ["Orientation", ORIENTATION_LABELS[meta.orientation] ? `${ORIENTATION_LABELS[meta.orientation]} (${meta.orientation})` : meta.orientation],
+      ["Orientation", orientationLabels[meta.orientation] ? `${orientationLabels[meta.orientation]} (${meta.orientation})` : meta.orientation],
       ["Thumbnail", meta.thumbnail_present ? `Present (${formatBytes(meta.thumbnail_bytes)})` : (meta.thumbnail_present === false ? "Absent" : null)],
       ["C2PA store", meta.c2pa_present ? `Found (${meta.c2pa_details?.segments ?? 1} segment${(meta.c2pa_details?.segments ?? 1) === 1 ? "" : "s"}, unverified)` : (meta.c2pa_present === false ? "Not detected" : null)],
       ["Trailing bytes", meta.trailing_bytes > 0 ? `${meta.trailing_bytes.toLocaleString()} B${meta.trailing_payload_type ? ` (${meta.trailing_payload_type})` : ""}` : (meta.image_end_found === true ? "None after primary terminator" : null)],
@@ -396,7 +335,7 @@ function renderMetadataSection(meta, strings) {
     if (Array.isArray(chunks) && chunks.length) {
       const shown = chunks.slice(0, MAX_CHUNK_ROWS);
       const rows = shown.map((chunk) => {
-        const desc = CHUNK_DESCRIPTIONS.get(String(chunk.type || "").trim()) || "Other chunk";
+        const desc = chunkDescriptions.get(String(chunk.type || "").trim()) || "Other chunk";
         return `<tr><th class="mono" scope="row">${escapeHtml(chunk.type)}</th><td>${escapeHtml(desc)}</td><td class="mono">${escapeHtml(chunk.offset)}</td><td class="mono">${escapeHtml(Number.isFinite(chunk.length) ? chunk.length.toLocaleString() : chunk.length)}</td></tr>`;
       }).join("");
       const total = meta.container_layout.count ?? chunks.length;
@@ -471,7 +410,7 @@ function renderAnalysesSection(reportAnalyses, liveAnalyses, evidenceAnchorByNam
   const cards = entries.map((entry) => {
     const key = entry.key || "";
     const status = entry.status || "complete";
-    const statusLabel = STATUS_LABELS[status] || status;
+    const statusLabel = statusLabels[status] || status;
     const statusClass = status === "error" ? "status-error" : status === "unavailable" ? "status-neutral" : "status-ok";
     const live = liveAnalyses?.[key];
     const metrics = live?.metrics ?? entry.metrics;
@@ -1329,7 +1268,7 @@ export function portableReport(imageDataUrl, filename, markdown, report, evidenc
   const downloadFilename = escapeHtml(safeDownloadName(filename, "original_image"));
   const previewSrc = isImageDataUrl(previewDataUrl) ? previewDataUrl : imageDataUrl;
 
-  const groupedEvidence = groupEvidence(evidence);
+  const groupedEvidence = groupEvidenceFiles(evidence, (item) => Boolean(item.unavailableReason && !isImageDataUrl(item.dataUrl || "")));
   const evidenceAnchorByName = new Map();
   let availableCount = 0;
   for (const group of groupedEvidence) {
@@ -1468,7 +1407,7 @@ export function portableReport(imageDataUrl, filename, markdown, report, evidenc
 </div></body></html>`;
 }
 
-export function imageDataUrl(file) {
+function imageDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
