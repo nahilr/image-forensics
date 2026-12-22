@@ -886,7 +886,7 @@ function initRibbonUploads() {
     if (input && out) input.addEventListener("input", () => { out.value = input.value; });
   }
   const requestPairwiseOutput = (outputName) => {
-    if (!state.currentImage || !state.keypointReferenceId || state.intakeBusy || advancedViews.active()) return;
+    if (!state.currentImage || !state.keypointReferenceId || state.intakeBusy) return;
     const job = state.analysisJob;
     if (job?.runningKeys.has("keypoint-pairwise")) {
       job.selectedOutputs.set("keypoint-pairwise", outputName);
@@ -1311,7 +1311,7 @@ function syncPairwiseControls(pairwiseMode, pairwiseTab) {
   const runPairwise = document.querySelector('[data-run-module="keypoint-pairwise"]');
   if (runPairwise) {
     runPairwise.classList.toggle("hidden", !pairwiseMode || isStaticTab);
-    runPairwise.disabled = !state.currentImage || state.intakeBusy || advancedViews.active() || !state.keypointReferenceId
+    runPairwise.disabled = !state.currentImage || state.intakeBusy || !state.keypointReferenceId
       || Boolean(state.analysisJob?.has("keypoint-pairwise"));
   }
   const swapBtn = document.getElementById("pairwise-swap-btn");
@@ -1345,13 +1345,14 @@ function updateCaseControls() {
   }
   disable("btn-clear-local", state.intakeBusy || !state.sessionImages.length);
   const suiteBusy = Boolean(state.analysisJob);
-  const runAllDisabled = state.intakeBusy || !state.currentImage || suiteBusy || advancedViews.active();
+  const runAllDisabled = state.intakeBusy || !state.currentImage || suiteBusy;
   const runAll = document.getElementById("btn-run-all");
   runAll.disabled = runAllDisabled;
   setRunButtonBusy(runAll, suiteBusy);
   const runMenuToggle = document.getElementById("btn-run-menu-toggle");
-  if (runMenuToggle) runMenuToggle.disabled = runAllDisabled;
-  if (runAllDisabled) {
+  const runMenuDisabled = state.intakeBusy || !state.currentImage;
+  if (runMenuToggle) runMenuToggle.disabled = runMenuDisabled;
+  if (runMenuDisabled) {
     const runMenu = document.getElementById("run-analysis-menu");
     if (runMenu?.matches?.(":popover-open")) runMenu.hidePopover();
   }
@@ -1363,7 +1364,7 @@ function updateCaseControls() {
     if (metadataTab) {
       btn.classList.toggle("hidden", !["meta-tab-structure", "meta-tab-pixels", "meta-tab-c2pa"].includes(metadataTab.id));
     }
-    btn.disabled = state.intakeBusy || !state.currentImage || advancedViews.active() || busy;
+    btn.disabled = state.intakeBusy || !state.currentImage || busy;
     setRunButtonBusy(btn, busy);
     for (const applyBtn of document.querySelectorAll(`[data-apply-module="${key}"]`)) {
       applyBtn.disabled = btn.disabled;
@@ -3622,28 +3623,52 @@ function getAvailableRunContext(image = state.currentImage) {
 function updateRunMenuState() {
   const menu = document.getElementById("run-analysis-menu");
   if (!menu) return;
+  const activeJob = state.analysisJob;
   const { hasCompare, hasResiduals } = getAvailableRunContext();
+  const allBtn = menu.querySelector('[data-run-action="all-available"]');
+  const quickBtn = menu.querySelector('[data-run-action="quick"]');
+  if (allBtn) allBtn.disabled = Boolean(activeJob);
+  if (quickBtn) quickBtn.disabled = Boolean(activeJob);
   const desc = document.getElementById("run-all-available-desc");
   if (desc) {
-    desc.textContent = hasCompare && hasResiduals
-      ? "Full suite, pairwise matching & reference residuals"
-      : hasCompare
-        ? "Full suite & pairwise matching"
-        : hasResiduals
-          ? "Full suite & reference residuals"
-          : "Full suite, incl. JPEG ghost & copy-move";
+    desc.textContent = activeJob
+      ? "Analyses already running"
+      : hasCompare && hasResiduals
+        ? "Full suite, pairwise matching & reference residuals"
+        : hasCompare
+          ? "Full suite & pairwise matching"
+          : hasResiduals
+            ? "Full suite & reference residuals"
+            : "Full suite, incl. JPEG ghost & copy-move";
   }
-  const setModuleState = (mod, enabled, disabledHint) => {
-    const btn = menu.querySelector(`[data-module="${mod}"]`);
-    const hint = menu.querySelector(`[data-module-hint="${mod}"]`);
-    if (btn) btn.disabled = !enabled;
-    if (hint) {
-      hint.textContent = enabled ? "" : disabledHint;
-      hint.hidden = enabled;
+  for (const btn of menu.querySelectorAll("[data-module]")) {
+    const mod = btn.dataset.module;
+    const isRunning = Boolean(activeJob?.runningKeys?.has(mod));
+    const isQueued = !isRunning && Boolean(activeJob?.pending?.has(mod));
+    if (mod === "keypoint-pairwise" || mod === "prnu") {
+      const eligible = mod === "keypoint-pairwise" ? hasCompare : hasResiduals;
+      const hint = menu.querySelector(`[data-module-hint="${mod}"]`);
+      btn.disabled = !eligible || isRunning || isQueued;
+      if (hint) {
+        const text = isRunning ? "Running…" : isQueued ? "Queued" : eligible ? "" : mod === "keypoint-pairwise" ? "Select a comparison image first" : "Add a matching-size reference first";
+        hint.textContent = text;
+        hint.hidden = !text;
+      }
+    } else {
+      btn.disabled = isRunning || isQueued;
+      let status = btn.querySelector(".run-menu-state");
+      if (isRunning || isQueued) {
+        if (!status) {
+          status = document.createElement("span");
+          status.className = "run-menu-desc run-menu-state";
+          btn.append(status);
+        }
+        status.textContent = isRunning ? "Running…" : "Queued";
+      } else {
+        status?.remove();
+      }
     }
-  };
-  setModuleState("keypoint-pairwise", hasCompare, "Select a comparison image first");
-  setModuleState("prnu", hasResiduals, "Add a matching-size reference first");
+  }
 }
 
 function initRunAnalysisMenu() {
@@ -3778,7 +3803,7 @@ function stopRunningAnalyses() {
 }
 
 function runAllAnalyses() {
-  if (!state.currentImage || state.intakeBusy || advancedViews.active() || state.analysisJob) return;
+  if (!state.currentImage || state.intakeBusy || state.analysisJob) return;
   const { hasCompare, hasResiduals } = getAvailableRunContext(state.currentImage);
   const keys = [...suiteKeys];
   if (hasCompare) keys.push("keypoint-pairwise");
@@ -3858,7 +3883,7 @@ function queueAnalysis(job, keys, outputName) {
 }
 
 function runAnalysisSuite(key = "all", outputName) {
-  if (!state.currentImage || state.intakeBusy || advancedViews.active()) return;
+  if (!state.currentImage || state.intakeBusy) return;
   if (state.analysisJob) {
     if (key !== "all" && key !== "quick") queueAnalysis(state.analysisJob, [key], outputName);
     updateCaseControls();
@@ -3889,11 +3914,21 @@ function executeAnalysis(keys, { skipGhost = false, outputName } = {}) {
 
   function updateStatus(announce = true) {
     if (state.analysisJob !== job) return;
+    job.sweep = sweep;
     const done = job.completed.size;
     const detail = sweep ? `JPEG sweep ${sweep.done}/${sweep.total}` : "";
     updateProgress(done + (sweep ? sweep.done / sweep.total : 0), job.total, detail);
     if (announce && job.runningKeys.size) {
       setSystemStatus(`Analyzing ${done}/${job.total}`, "running");
+    }
+    if (isFindingsDrawerOpen()) {
+      dirtyViews.delete("triage");
+      patchExecutiveTriageProgress();
+    } else {
+      dirtyViews.add("triage");
+    }
+    if (document.getElementById("run-analysis-menu")?.matches?.(":popover-open")) {
+      updateRunMenuState();
     }
   }
 
@@ -4149,12 +4184,12 @@ function outputTabLabel(file, fallback = "") {
 
 const analysisTabOrder = {
   statistical: [
-    statisticalOutputs.fft.name, "region-spectra", statisticalOutputs.local.name,
-    statisticalOutputs.radial.name, statisticalOutputs.directional.name, "detail-map", "resampling-map",
+    statisticalOutputs.fft.name, statisticalOutputs.radial.name, statisticalOutputs.directional.name,
+    statisticalOutputs.local.name, "detail-map", "region-spectra", "resampling-map",
   ],
   "jpeg-compression": [
-    jpegOutputs.bag.name, jpegOutputs.dct.name, "coefficient-histogram", jpegOutputs.ghost.name, jpegOutputs.ghostQuality.name,
-    "regional-ghost", "quantization-comparison", "shifted-jpeg",
+    jpegOutputs.bag.name, jpegOutputs.dct.name, jpegOutputs.ghost.name, jpegOutputs.ghostQuality.name,
+    "quantization-comparison", "coefficient-histogram", "regional-ghost", "shifted-jpeg",
   ],
 };
 
@@ -4724,7 +4759,7 @@ function renderDeepDiveModules(analyses, onlyTool) {
       if (state.comparingTools.has(tool)) setToolComparison(tool, null);
       const image = state.currentImage;
       if (activeTab.onDemand && image && state.activeTab === MODULE_TAB_MAP[tool] &&
-          !state.intakeBusy && !advancedViews.active() && !state.analysisJob?.has(key) &&
+          !state.intakeBusy && !state.analysisJob?.has(key) &&
           !automaticGhostSweeps.get(image)?.has(activeTab.fileName)) {
         const requested = automaticGhostSweeps.get(image) ?? new Set();
         requested.add(activeTab.fileName);
@@ -5060,6 +5095,7 @@ function renderResultSummary(entry, options = {}) {
         ? `${available} available · ${unavailable} unavailable`
         : `${available} output${available === 1 ? "" : "s"}`}</span>` : ""}
     </div>
+    <div class="analysis-details-mount"></div>
     ${rows.length ? `<dl class="result-metrics">${rows.map(({ label, value }) => `
       <div class="result-metric"><dt class="result-metric-label">${escapeHtml(label)}</dt><dd class="result-metric-value">${escapeHtml(value)}</dd></div>`).join("")}</dl>` : ""}
     ${observations.length ? `
@@ -5992,27 +6028,216 @@ function syncExecutiveTriageToggle(triage) {
   else toggle.removeAttribute("aria-description");
 }
 
+function buildTriageModuleSection(triage) {
+  const image = state.currentImage;
+  if (!image) return null;
+  const analyses = state.analysisResults?.analyses || {};
+  const extraKeys = ["keypoint-pairwise", "prnu"].filter(k => Boolean(analyses[k]));
+  const keys = [...suiteKeys, ...extraKeys];
+  const doneCount = keys.filter(k => analyses[k]?.status === "complete").length;
+
+  const section = document.createElement("section");
+  section.className = "triage-section";
+  const header = document.createElement("div");
+  header.className = "triage-section-head";
+  const heading = document.createElement("h4");
+  heading.textContent = "Modules";
+  const progress = document.createElement("span");
+  progress.className = "triage-section-meta";
+  progress.textContent = `${doneCount} / ${keys.length}`;
+  header.append(heading, progress);
+
+  const list = document.createElement("div");
+  list.className = "triage-module-list";
+  list.setAttribute("role", "list");
+  list.setAttribute("aria-label", "Module analysis status");
+  for (const key of keys) {
+    const entry = analyses[key];
+    const running = Boolean(state.analysisJob?.runningKeys?.has(key));
+    const queued = !running && Boolean(state.analysisJob?.pending?.has(key));
+    const statusKey = running ? "running" : queued ? "queued" : entry?.status || "pending";
+    const sweep = running && key === "jpeg-compression" ? state.analysisJob?.sweep : null;
+    const statusText = running
+      ? (sweep ? `Sweep ${sweep.done}/${sweep.total}` : "Running")
+      : queued ? "Queued"
+      : entry ? (statusLabels[entry.status] || entry.status) : "Pending";
+    const obsList = !running && !queued && entry?.status === "complete" ? (entry.observations || []) : [];
+    const flags = obsList.length;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `triage-module-row is-${statusKey}`;
+    btn.setAttribute("role", "listitem");
+    btn.dataset.triageKey = key;
+    btn.dataset.triageGoto = MODULE_TAB_MAP[key] || "tab-case";
+    if (key === "keypoint-pairwise" || key === "keypoint") {
+      btn.dataset.triageMode = key === "keypoint-pairwise" ? "pairwise" : "copy-move";
+    }
+    if (flags === 1) {
+      const subtab = reviewFlagSubtabs.get(obsList[0].id);
+      if (subtab) btn.dataset.triageSubtab = subtab;
+    }
+    const dot = document.createElement("span");
+    dot.className = "triage-module-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.className = "triage-module-name";
+    label.textContent = moduleLabels[key] || key;
+    btn.append(dot, label);
+    if (flags > 0) {
+      const flagBadge = document.createElement("span");
+      flagBadge.className = "triage-module-flag";
+      flagBadge.textContent = `${flags}`;
+      flagBadge.title = `${flags} review flag${flags === 1 ? "" : "s"}`;
+      btn.append(flagBadge);
+    }
+    const meta = document.createElement("span");
+    meta.className = "triage-module-meta";
+    meta.textContent = !running && !queued && entry?.seconds != null && entry.status === "complete"
+      ? `${entry.seconds.toFixed(2)}s`
+      : statusText;
+    const chevron = document.createElement("span");
+    chevron.className = "triage-module-chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    chevron.textContent = "›";
+    btn.append(meta, chevron);
+    btn.title = `${moduleLabels[key] || key}: ${statusText}${entry?.seconds != null && !running ? ` (${entry.seconds.toFixed(2)}s)` : ""}${flags ? ` · ${flags} flag${flags === 1 ? "" : "s"}` : ""}`;
+    list.append(btn);
+  }
+  section.append(header, list);
+  return section;
+}
+
+function buildTriageCoverageBar() {
+  const analyses = state.analysisResults?.analyses || {};
+  const extraKeys = ["keypoint-pairwise", "prnu"].filter(k => Boolean(analyses[k]));
+  const keys = [...suiteKeys, ...extraKeys];
+  const counts = { complete: 0, running: 0, queued: 0, error: 0, unavailable: 0, pending: 0 };
+  for (const key of keys) {
+    if (state.analysisJob?.runningKeys?.has(key)) counts.running++;
+    else if (state.analysisJob?.pending?.has(key)) counts.queued++;
+    else if (analyses[key]?.status === "complete") counts.complete++;
+    else if (analyses[key]?.status === "error") counts.error++;
+    else if (analyses[key]?.status === "unavailable") counts.unavailable++;
+    else counts.pending++;
+  }
+  const bar = document.createElement("div");
+  bar.className = "triage-coverage-bar";
+  bar.setAttribute("role", "img");
+  bar.setAttribute("aria-label", `${counts.complete} completed, ${counts.running} running, ${counts.queued} queued, ${counts.unavailable} unavailable, ${counts.error} failed of ${keys.length} modules`);
+  for (const key of ["complete", "running", "queued", "error", "unavailable", "pending"]) {
+    if (!counts[key]) continue;
+    const seg = document.createElement("span");
+    seg.className = `is-${key}`;
+    seg.style.flexGrow = String(counts[key]);
+    bar.append(seg);
+  }
+  return bar;
+}
+
+function patchExecutiveTriageProgress() {
+  const mount = document.getElementById("executive-triage-mount");
+  const badge = document.getElementById("findings-selected-badge");
+  const list = mount?.querySelector(".triage-module-list");
+  if (!mount || !list || !state.currentImage) {
+    renderExecutiveTriage(state.analysisResults?.triage);
+    return;
+  }
+  const activeJob = state.analysisJob;
+  const triage = state.analysisResults?.triage;
+  const analyses = state.analysisResults?.analyses || {};
+  const count = triage?.observations.length ?? 0;
+  if (badge) {
+    badge.textContent = activeJob
+      ? `Running ${activeJob.completed.size}/${activeJob.total}`
+      : triage ? `${count} flag${count === 1 ? "" : "s"}` : "Pending";
+    badge.className = `ml-2 text-[10px] px-2 py-0.5 rounded font-mono ${activeJob ? "badge-neutral" : triage ? (count ? "badge-warning" : "badge-clean") : "badge-neutral"}`;
+  }
+  const oldBar = mount.querySelector(".triage-coverage-bar");
+  if (oldBar) oldBar.replaceWith(buildTriageCoverageBar());
+  const countsRow = mount.querySelector(".triage-counts");
+  if (countsRow) {
+    countsRow.textContent = activeJob
+      ? `Analyzing ${activeJob.completed.size}/${activeJob.total}${activeJob.sweep ? ` · JPEG sweep ${activeJob.sweep.done}/${activeJob.sweep.total}` : ""}`
+      : triage ? `${triage.completed} completed · ${triage.unavailable} unavailable · ${triage.failed} failed` : "";
+  }
+  const note = mount.querySelector(".triage-summary .triage-note");
+  if (note) {
+    note.textContent = activeJob
+      ? (triage ? "Updating live as modules finish." : activeJob.sweep ? `Running analyses · JPEG sweep ${activeJob.sweep.done}/${activeJob.sweep.total}` : `Running ${activeJob.completed.size} of ${activeJob.total} modules…`)
+      : triage ? (count ? "Measurements support manual review and do not establish authenticity." : "No review flags raised. Edits can leave no signal these checks detect.") : "Review flags appear as analysis modules finish.";
+  }
+  for (const row of list.querySelectorAll(".triage-module-row")) {
+    const key = row.dataset.triageKey;
+    if (!key) continue;
+    const entry = analyses[key];
+    const running = Boolean(activeJob?.runningKeys?.has(key));
+    const queued = !running && Boolean(activeJob?.pending?.has(key));
+    const statusKey = running ? "running" : queued ? "queued" : entry?.status || "pending";
+    const sweep = running && key === "jpeg-compression" ? activeJob?.sweep : null;
+    const statusText = running
+      ? (sweep ? `Sweep ${sweep.done}/${sweep.total}` : "Running")
+      : queued ? "Queued"
+      : entry ? (statusLabels[entry.status] || entry.status) : "Pending";
+    row.className = `triage-module-row is-${statusKey}`;
+    const meta = row.querySelector(".triage-module-meta");
+    if (meta) {
+      meta.textContent = !running && !queued && entry?.seconds != null && entry.status === "complete"
+        ? `${entry.seconds.toFixed(2)}s`
+        : statusText;
+    }
+    const flagBadge = row.querySelector(".triage-module-flag");
+    if (flagBadge) flagBadge.hidden = running || queued;
+  }
+}
+
 function renderExecutiveTriage(triage) {
   const mount = document.getElementById("executive-triage-mount");
   const badge = document.getElementById("findings-selected-badge");
   if (!mount) return;
+  const focusedKey = mount.contains(document.activeElement) ? document.activeElement?.dataset?.triageKey : null;
+  const restoreTriageFocus = () => {
+    if (!focusedKey) return;
+    mount.querySelector(`.triage-module-row[data-triage-key="${CSS.escape(focusedKey)}"]`)?.focus({ preventScroll: true });
+  };
   const count = triage?.observations.length ?? 0;
   syncExecutiveTriageToggle(triage);
-  if (!triage) {
+
+  if (!state.currentImage) {
     if (badge) {
-      badge.textContent = state.currentImage ? "Pending" : "No target";
+      badge.textContent = "No target";
       badge.className = "ml-2 text-[10px] px-2 py-0.5 rounded font-mono badge-neutral";
     }
-    mount.innerHTML = `
-      <div class="panel-card text-xs text-zinc-400 leading-relaxed">
-        ${state.currentImage ? "Review observations appear as analysis results become available." : "Open an image to populate cross-module triage observations."}
-      </div>
-    `;
+    mount.innerHTML = `<div class="triage-empty">Open an image to populate review flags and module status.</div>`;
     return;
   }
+
+  const activeJob = state.analysisJob;
+  if (!triage) {
+    if (badge) {
+      badge.textContent = activeJob ? `Running ${activeJob.completed.size}/${activeJob.total}` : "Pending";
+      badge.className = "ml-2 text-[10px] px-2 py-0.5 rounded font-mono badge-neutral";
+    }
+    mount.replaceChildren();
+    const summary = document.createElement("div");
+    summary.className = "triage-summary";
+    summary.append(buildTriageCoverageBar());
+    const note = document.createElement("p");
+    note.className = "triage-note";
+    note.textContent = activeJob
+      ? (activeJob.sweep ? `Running analyses · JPEG sweep ${activeJob.sweep.done}/${activeJob.sweep.total}` : `Running ${activeJob.completed.size} of ${activeJob.total} modules…`)
+      : "Review flags appear as analysis modules finish.";
+    summary.append(note);
+    mount.append(summary);
+    const modulesSection = buildTriageModuleSection(null);
+    if (modulesSection) mount.append(modulesSection);
+    return;
+  }
+
   if (badge) {
-    badge.textContent = `${count} flag${count === 1 ? "" : "s"}`;
-    badge.className = `ml-2 text-[10px] px-2 py-0.5 rounded font-mono ${count ? "badge-warning" : "badge-clean"}`;
+    badge.textContent = activeJob
+      ? `Running ${activeJob.completed.size}/${activeJob.total}`
+      : `${count} flag${count === 1 ? "" : "s"}`;
+    badge.className = `ml-2 text-[10px] px-2 py-0.5 rounded font-mono ${activeJob ? "badge-neutral" : count ? "badge-warning" : "badge-clean"}`;
   }
   const toolToTab = {
     [moduleLabels.metadata]: { tab: "tab-metadata" },
@@ -6024,27 +6249,55 @@ function renderExecutiveTriage(triage) {
     [moduleLabels.prnu]: { tab: "tab-prnu" },
     [moduleLabels.shadow]: { tab: "tab-shadow" },
   };
-  mount.innerHTML = `
-    <div class="panel-card space-y-2">
-      <div class="text-sm font-semibold text-zinc-100">${count} review flag${count === 1 ? "" : "s"}</div>
-      <div class="text-xs font-mono text-zinc-400">${triage.completed} completed · ${triage.unavailable} unavailable · ${triage.failed} failed</div>
-      <p class="text-xs text-zinc-400 leading-relaxed">Measurements support manual review and do not establish authenticity.</p>
-    </div>
-    ${count ? `<ul class="space-y-2.5">
-      ${triage.observations.map(({ id, label, description, tool }) => {
-        const subtab = reviewFlagSubtabs.get(id);
-        const subtabLabel = subtab && document.getElementById(subtab)?.firstChild?.textContent.trim();
-        const dest = toolToTab[tool];
-        return `
-          <li class="rounded-lg border border-white/20 bg-white/[0.04] p-3 space-y-1.5">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-semibold text-zinc-100">${escapeHtml(label)}</span>
-              ${tool ? `<span class="text-[10px] font-mono text-zinc-400">${escapeHtml(tool)}</span>` : ""}
-            </div>
-            <p class="text-xs text-zinc-300 leading-relaxed">${escapeHtml(description)}</p>
-            ${dest ? `<button type="button" class="inline-copy-btn" data-triage-goto="${dest.tab}" ${subtab ? `data-triage-subtab="${subtab}"` : ""} ${dest.mode ? `data-triage-mode="${dest.mode}"` : ""}>${subtabLabel ? `Inspect ${escapeHtml(subtabLabel)}` : "Inspect in module"}</button>` : ""}
-          </li>`;
-      }).join("")}
-    </ul>` : `<div class="panel-card text-xs text-zinc-400">Completed modules reported no review flags. Edits can leave no signal these checks detect.</div>`}
-  `;
+
+  mount.replaceChildren();
+  const summary = document.createElement("div");
+  summary.className = "triage-summary";
+  summary.append(buildTriageCoverageBar());
+  const countsRow = document.createElement("div");
+  countsRow.className = "triage-counts";
+  countsRow.textContent = activeJob
+    ? `Analyzing ${activeJob.completed.size}/${activeJob.total}${activeJob.sweep ? ` · JPEG sweep ${activeJob.sweep.done}/${activeJob.sweep.total}` : ""}`
+    : `${triage.completed} completed · ${triage.unavailable} unavailable · ${triage.failed} failed`;
+  const disclaimer = document.createElement("p");
+  disclaimer.className = "triage-note";
+  disclaimer.textContent = activeJob
+    ? "Updating live as modules finish."
+    : count
+      ? "Measurements support manual review and do not establish authenticity."
+      : "No review flags raised. Edits can leave no signal these checks detect.";
+  summary.append(countsRow, disclaimer);
+  mount.append(summary);
+
+  if (count) {
+    const flagsSection = document.createElement("section");
+    flagsSection.className = "triage-section";
+    flagsSection.innerHTML = `
+      <div class="triage-section-head">
+        <h4>Review flags</h4>
+        <span class="triage-section-meta">${count}</span>
+      </div>
+      <ul class="triage-flags-list">
+        ${triage.observations.map(({ id, label, description, tool }) => {
+          const subtab = reviewFlagSubtabs.get(id);
+          const subtabLabel = subtab && document.getElementById(subtab)?.firstChild?.textContent.trim();
+          const dest = toolToTab[tool];
+          return `
+            <li class="triage-flag-card">
+              <div class="triage-flag-head">
+                <span class="triage-flag-title">${escapeHtml(label)}</span>
+                ${tool ? `<span class="triage-flag-tool">${escapeHtml(tool)}</span>` : ""}
+              </div>
+              <p class="triage-flag-desc">${escapeHtml(description)}</p>
+              ${dest ? `<button type="button" class="triage-flag-action" data-triage-goto="${dest.tab}" ${subtab ? `data-triage-subtab="${subtab}"` : ""} ${dest.mode ? `data-triage-mode="${dest.mode}"` : ""}>${subtabLabel ? `Inspect ${escapeHtml(subtabLabel)}` : "Open module"}</button>` : ""}
+            </li>`;
+        }).join("")}
+      </ul>
+    `;
+    mount.append(flagsSection);
+  }
+
+  const modulesSection = buildTriageModuleSection(triage);
+  if (modulesSection) mount.append(modulesSection);
+  restoreTriageFocus();
 }
